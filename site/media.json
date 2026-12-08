@@ -1,0 +1,402 @@
+{
+  "mint:0x23356e4960e00314949049ecf4651bd284294639:1": {
+    "src": null,
+    "text": "changeme\nfill in the blank with one word. leave room for the next person."
+  },
+  "mint:0x23356e4960e00314949049ecf4651bd284294639:2": {
+    "src": null,
+    "text": "changeme\nbuild n ascii smiley in the center of the screen that winks with the cursor over it, select the characters"
+  },
+  "mint:0x23356e4960e00314949049ecf4651bd284294639:3": {
+    "src": null,
+    "text": "changeme\nstart fresh: a 3d island drawn in ascii characters, drag to orbit. the smiley is the sun, no box around it. no headline."
+  },
+  "mint:0x23356e4960e00314949049ecf4651bd284294639:4": {
+    "src": null,
+    "text": "changeme\nremove the changeme title, remove the \"drag to orbit and tap the sun text\" remove the buttons. add colors to the island so it stands out"
+  },
+  "mint:0x23356e4960e00314949049ecf4651bd284294639:5": {
+    "src": null,
+    "text": "changeme\nadd dolphins swimming around and jumping out of the water occasionally"
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:1": {
+    "src": "media/671397535a99f809a95fd0a0b198c3f94fccc82e1e482d6eb235935a845aa05c.webp",
+    "text": "fivewords #1 - slifer\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:10": {
+    "src": "media/78a06249a3c70e224c900382c46d62588c0f5395107906cd147d98ca44411a3f.webp",
+    "text": "fivewords #10 - avocado\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:11": {
+    "src": "media/edfbf2ab435b05c01887212c8f847a0a182622d032431648e2ed10e5393e9171.webp",
+    "text": "fivewords #11 - meadow\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:12": {
+    "src": "media/67585188aa1f03f4ac925a42fc2c7b34bd113d0aabd98e0d02185f82f2dd6781.webp",
+    "text": "fivewords #12 - hikari\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:13": {
+    "src": "media/f830c0440370ed6890f38fe9d6b97b0b8e4f148ab6d074b4ea3a8a5e712f5dc0.webp",
+    "text": "fivewords #13 - transformator\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:14": {
+    "src": "media/4bebcd4e99077d180f9c084cd864a8d5d96205bc5e50eefb467dd22ef2526a4d.webp",
+    "text": "fivewords #14 - tempus\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:15": {
+    "src": "media/a9d1051492b76716e0cef3784587d48410758042ee489344b068e6138b8a8527.webp",
+    "text": "fivewords #15 - portafoglio\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:16": {
+    "src": "media/1ae58091cafb96d32fa596e2c6cf881368bec829d25962b11f2c4da5524b8b4a.webp",
+    "text": "fivewords #16 - zillyhooesque\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:17": {
+    "src": "media/804fe0679ef097086d2ea85b1e39a8170a4dcd62e21ebb49d3a39c465bc5ff0d.webp",
+    "text": "fivewords #17 - pepe\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:18": {
+    "src": "media/97b5c3d869b706d240063101a036f001212bff1be41dc7a845788293cccbd0e5.webp",
+    "text": "fivewords #18 - armed\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:19": {
+    "src": "media/9de075f334c65851508e0a4c1d4e988f90fe7c504d49f2acafc9dd563deae6c2.webp",
+    "text": "fivewords #19 - violins\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:2": {
+    "src": "media/869bc99130c60224405f509a536b29bc799c495f1961bdd5984c0b442b4417b5.webp",
+    "text": "fivewords #2 - parade\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:20": {
+    "src": "media/3ec439b15d925bf118975da188497778da748aa044db0daa63266c2ced1803fd.webp",
+    "text": "fivewords #20 - singularity\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:21": {
+    "src": "media/f2fc1718702f56d87213fd283b995e10605a77b207fb661465b6deed79cd87e0.webp",
+    "text": "fivewords #21 - cypherpunk\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:22": {
+    "src": "media/87677f1cd7181aab77695383214952d387106f1c2befe9f97c5fe8b37c4a181a.webp",
+    "text": "fivewords #22 - matrix\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:23": {
+    "src": "media/09990addd03ee899e93fd22debf3a23e67a0afa91b57129e7384640b0e7488fb.webp",
+    "text": "fivewords #23 - journey\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:24": {
+    "src": "media/4988512b2d041767e0ed03d64112d12c240b18fb0430589514de98cc6c794a0e.webp",
+    "text": "fivewords #24 - bullrun\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:25": {
+    "src": "media/c0ac99f818b217c717f1242a008be7f05fa17ffe0496074fe769eb76ff216da4.webp",
+    "text": "fivewords #25 - qwerty\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:3": {
+    "src": "media/cf5405b23f00ffad55484939329d07eb8597cf56d913da687857fe4176de8cf9.webp",
+    "text": "fivewords #3 - everlight\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:4": {
+    "src": "media/1c943dd5c7fdc61460b1856d72ae3527cd8ab49b4069b7d6187a2c091e750b66.webp",
+    "text": "fivewords #4 - garden\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:5": {
+    "src": "media/42257035fae4ca363af116dbe8b4e40dda0572e4ccd271b6d8f05f51121f438d.webp",
+    "text": "fivewords #5 - candlelight\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:6": {
+    "src": "media/7f09b99324ca384ba8e856581775033142b02130087933f6fc6550f387927a97.webp",
+    "text": "fivewords #6 - turkey\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:7": {
+    "src": "media/1967abec3536b435223cedbce23444c46401f5f3000230ae1955a7ff106d1398.webp",
+    "text": "fivewords #7 - dudeism\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:8": {
+    "src": "media/f7d745f72028ef69d3af136446e330bbe557ada5967484f778e2467ee62fd4c3.webp",
+    "text": "fivewords #8 - swarming\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2:9": {
+    "src": "media/c5b6c16cc1337bba63812fc0f873793441c7deeb250d43fee92f3b6102921a64.webp",
+    "text": "fivewords #9 - galaxy\nfive strangers write one image prompt, one word each, and the imd swarm draws it. an onchain experiment: the nfts aren't worth anything."
+  },
+  "mint:0x71a94bba25c46d3a8cb834549d5cb738637f046c:71": {
+    "src": "media/a4ebba7e935919030f189eaf4991691e7e9a677b683b8153ef1393a10a8362da.webp",
+    "text": "SeedClock #71\nA clock from a recovered 1997-1998 Unix timestamp. Deterministic lrand48 seed particles, seven generative layers and motions. Art and animation live entirely on Ethereum."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:1": {
+    "src": "media/8c3f8d95c507a1ce95c3db26ff2ca43327428972df23cb79a305f7e3f44746b0.webp",
+    "text": "Swarmvent Calendar door 1 #1\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:10": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #10\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:11": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #11\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:12": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #12\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:13": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #13\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:14": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #14\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:15": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #15\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:16": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #16\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:17": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #17\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:18": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #18\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:19": {
+    "src": "media/f5f5a155b6d3f97116cc8ab1daf983ad2d473d3bb187c77dc4a504d70db01806.webp",
+    "text": "Swarmvent Calendar door 2 #19\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:2": {
+    "src": "media/f748af4ce476c250367299d6a96f81c5189f0b309169a4f4233104abf3f89799.webp",
+    "text": "Swarmvent Calendar door 1 #2\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:20": {
+    "src": "media/632049b1d4c6d7c80c1ed78db30067da874a9a3a2376b896909b76c0fc9c707b.webp",
+    "text": "Swarmvent Calendar door 2 #20\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:21": {
+    "src": "media/da23c271824cf65e98f75e4ac5f9b6ed5cd9fd4a6eb870204a88c4415e0501fe.webp",
+    "text": "Swarmvent Calendar door 2 #21\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:22": {
+    "src": "media/a9e2370a7a527474c1551749b899901b688922fff91c65e3ec9f5add0b958636.webp",
+    "text": "Swarmvent Calendar door 2 #22\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:23": {
+    "src": null,
+    "text": "Swarmvent Calendar door 2 #23\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:24": {
+    "src": null,
+    "text": "Swarmvent Calendar door 2 #24\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:25": {
+    "src": "media/fdc309bbbc0959caebd07c32435fedfccadb30a94e60f5e1640ff909db067570.webp",
+    "text": "Swarmvent Calendar door 3 #25\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:26": {
+    "src": "media/8ff5c1a874fabdf9d076b18b026f5483fa03e8bccf8b4efb39fd2c543d235ae1.webp",
+    "text": "Swarmvent Calendar door 3 #26\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:27": {
+    "src": "media/544fa3aa13d87b0fe3ddc3bba9bc3975c1b2ed8626205a999a2f1df673a7a29f.webp",
+    "text": "Swarmvent Calendar door 3 #27\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:28": {
+    "src": null,
+    "text": "Swarmvent Calendar door 3 #28\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:29": {
+    "src": null,
+    "text": "Swarmvent Calendar door 3 #29\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:3": {
+    "src": "media/033905b47c4971a24953a6a1df9803340a9d12166571580fac7f9e0bc57ee461.webp",
+    "text": "Swarmvent Calendar door 1 #3\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:30": {
+    "src": "media/27b3bf5be9e366327debc3d712f15d5ad005adb4f4e52e5ba5c7db15f32c7cc2.webp",
+    "text": "Swarmvent Calendar door 4 #30\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:31": {
+    "src": "media/678d9996263bc299cb10e179cac281be14abda63f6a444456f42f1dbfdd73e64.webp",
+    "text": "Swarmvent Calendar door 4 #31\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:32": {
+    "src": "media/224c59cc3cf5124eb0b4bce68668bdfae057c8f4991a462793c3e69783ff3647.webp",
+    "text": "Swarmvent Calendar door 4 #32\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:33": {
+    "src": "media/a5da57da5f1cb98b62a980f0366e9bf6cf722459d7c34e1c7801bcd6dcbf4a24.webp",
+    "text": "Swarmvent Calendar door 5 #33\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:34": {
+    "src": null,
+    "text": "Swarmvent Calendar door 5 #34\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:35": {
+    "src": null,
+    "text": "Swarmvent Calendar door 5 #35\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:36": {
+    "src": "media/6d46e9a9ebcea4a3aaf7ea038072017edae1da948c2f5e6980b8efb01178f98d.webp",
+    "text": "Swarmvent Calendar door 6 #36\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:37": {
+    "src": "media/0ec445b98d10fb2ef98c93f99fe36f4b9d4ba373615c8cd141877b9867d8a91c.webp",
+    "text": "Swarmvent Calendar door 6 #37\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:38": {
+    "src": null,
+    "text": "Swarmvent Calendar door 6 #38\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:39": {
+    "src": null,
+    "text": "Swarmvent Calendar door 6 #39\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:4": {
+    "src": "media/5070cdde6ab0dc6b16776c3b8723dbafaa13cad11450dc922725d638c9cbff2f.webp",
+    "text": "Swarmvent Calendar door 1 #4\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:40": {
+    "src": null,
+    "text": "Swarmvent Calendar door 6 #40\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:41": {
+    "src": "media/348f1d46d52af00cfa0d78ce1be7cd8def5dfa61cce95bf4d73b84b2ba1c60d0.webp",
+    "text": "Swarmvent Calendar door 7 #41\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:42": {
+    "src": "media/4f0d9f88567281f2106050cc007b0b4ce743446014c4e7597eb419909c31ccd6.webp",
+    "text": "Swarmvent Calendar door 7 #42\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:43": {
+    "src": "media/f5d00242e9a5f0d9dcaecada176ccb999f6395b0ada00837f5b9048b566cc91f.webp",
+    "text": "Swarmvent Calendar door 7 #43\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:44": {
+    "src": "media/aaf97a42fed6d4d227029fb4a6ceff40255da1e8640185db182bfc419f5051f3.webp",
+    "text": "Swarmvent Calendar door 7 #44\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:45": {
+    "src": "media/587bee92033d8d56b2e6b75846be04d4b25309c5b915fe17b7da830590245b8b.webp",
+    "text": "Swarmvent Calendar door 7 #45\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:46": {
+    "src": null,
+    "text": "Swarmvent Calendar door 7 #46\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:47": {
+    "src": null,
+    "text": "Swarmvent Calendar door 7 #47\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:48": {
+    "src": null,
+    "text": "Swarmvent Calendar door 7 #48\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:49": {
+    "src": null,
+    "text": "Swarmvent Calendar door 7 #49\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:5": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #5\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:50": {
+    "src": "media/36bb0dd5dac8daa6c187b0ad1885bc7081f5b2a370f325a020708260a2edfbdd.webp",
+    "text": "Swarmvent Calendar door 8 #50\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:51": {
+    "src": "media/ae87a178604b31b6e40126cd0e292950624ccfca5401237611367f044c6f157d.webp",
+    "text": "Swarmvent Calendar door 8 #51\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:6": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #6\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:7": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #7\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:8": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #8\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xa6c835f3791bea91820267155e1291b752128376:9": {
+    "src": null,
+    "text": "Swarmvent Calendar door 1 #9\nSwarmvent Calendar: an onchain advent calendar of 24 doors. Elves pay IMD and add a word, and the IdentityMD swarm paints the door."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:34": {
+    "src": "media/e40692e0dd1a31b835b197b1f94055dec1869911d8d682ef1c1e920484829829.webp",
+    "text": "The IMD Daily | Issue #35 | November 24, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:35": {
+    "src": "media/dc46dc98efc3e65f4b974cbc46d121adea03fbed648080874a719ec246300b8a.webp",
+    "text": "The IMD Daily | Issue #36 | November 25, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:36": {
+    "src": "media/c1666fb4a0689380a09f8069905fa115110f5c3ff9fa20e4382047a00003cfef.webp",
+    "text": "The IMD Daily | Issue #37 | November 26, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:37": {
+    "src": "media/cfd5e31bc5afacecd10db4146d9ff60cba29649135274b7d0d5c816e8ffa78f8.webp",
+    "text": "The IMD Daily | Issue #38 | November 27, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:38": {
+    "src": "media/9a9dfd3776133afb51c5bbfe81697fdf1442662a3695508a926d26557e93ee79.webp",
+    "text": "The IMD Daily | Issue #39 | November 28, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:39": {
+    "src": "media/a634f8ae24305e219b8af0494d94495b20a706e7fe22fe9d35d3c68dfc663c6f.webp",
+    "text": "The IMD Daily | Issue #40 | November 29, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:40": {
+    "src": "media/acc27dcb8d20aaed2bf9e36a355b1ba09e9439393d8d3cdbeb61585f8b7b9094.webp",
+    "text": "The IMD Daily | Issue #41 | November 30, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:41": {
+    "src": "media/b2a006754774360a8507f1a95606fe514508c468609b9f6fb68777b66028d50a.webp",
+    "text": "The IMD Daily | Issue #42 | December 1, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:42": {
+    "src": "media/9f17dd30ae7f88f9492fe37b23de6b09ab27f08f1f1b821ab49e37aa511db088.webp",
+    "text": "The IMD Daily | Issue #43 | December 2, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:43": {
+    "src": "media/9c8ad987f7d89fad574f3e28c16b17230497acd13798a95394668fe94dba9d78.webp",
+    "text": "The IMD Daily | Issue #44 | December 4, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:44": {
+    "src": "media/2117e6d96e23f6c793130ba8a104e50feffeed1bb4ecf132371aed8edab19e45.webp",
+    "text": "The IMD Daily | Issue #45 | December 5, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:45": {
+    "src": "media/7b3bae90a9eab207c78a8c9f8f6daa66beee1d8da1472b2c1d419834e25c0032.webp",
+    "text": "The IMD Daily | Issue #46 | December 6, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "mint:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5:47": {
+    "src": "media/f88f22aa2fa6c1643cab3d738a1d5077560a435e89f398746509d44b8533b266.webp",
+    "text": "The IMD Daily | Issue #48 | December 8, 2026\nA collectible copy of The IMD Daily. Ownership conveys no copyright or entitlement to financial returns."
+  },
+  "preview:0x23356e4960e00314949049ecf4651bd284294639": {
+    "src": "media/991867d423e56706ce94f212ff86723189dfafe29f1d32eed0833c58b321262f.webp",
+    "text": "Changeme"
+  },
+  "preview:0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2": {
+    "src": "media/f85473f9380362c0150c05e3f64b8041c906513e0691dc4ef9d3bf81421903c8.webp",
+    "text": "FiveWords"
+  },
+  "preview:0x3343692c3667852a1d4a7d8052c24862e6c523c0": {
+    "src": "media/6d75cc2e372678f5b0ebe482da946610e9dba2d4e901a8a46626b25b5906355e.webp",
+    "text": "IMDDailyVault"
+  },
+  "preview:0x512c9c2f5705fa0f049df5f47192f38edc1afa54": {
+    "src": "media/f50899dc222dafd5043e43b3a63c0f76455772b5fb22a94a0a168d8599b507ac.webp",
+    "text": "FlashLoanArbitrage"
+  },
+  "preview:0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5": {
+    "src": "media/6d75cc2e372678f5b0ebe482da946610e9dba2d4e901a8a46626b25b5906355e.webp",
+    "text": "IMDDaily"
+  }
+}
