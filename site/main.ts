@@ -7,7 +7,9 @@ import { readEvents as readEventsJs, getBlock, DEFAULT_RPC } from './chain.mjs';
 import { expandSnapshot } from './lib/snapfile.mjs';
 
 type Args = Record<string, unknown>;
-const readEvents = readEventsJs as unknown as (o: { apps: string[]; abis: Record<string, unknown[]>; fromBlock: number; toBlock: number; rpcUrl: string }) => Promise<unknown[]>;
+interface RpcOpts { rpcUrl: string; timeoutMs: number; retries: number; signal: AbortSignal }
+const readEvents = readEventsJs as unknown as (o: { apps: string[]; abis: Record<string, unknown[]>; fromBlock: number; toBlock: number } & RpcOpts) => Promise<unknown[]>;
+const getBlockLive = getBlock as unknown as (tag: string, o: RpcOpts) => Promise<{ number: number; hash: string; time: number }>;
 interface Ev { app: string; block: number; logIndex: number; tx: string; time: number | null; event: string; args: Args; person: string; tokenId: string | null }
 interface App {
   name: string; launchNumber: number; kind: string; launchBlock: number | null; launchTime: number | null; launchTx: string | null;
@@ -18,12 +20,18 @@ interface Media { src: string | null; text: string | null }
 interface Digest {
   toBlock: number | null; blockHash: string | null; cutoffTime: number | null; count: number; visible: number;
   recent: Ev[]; apps: Record<string, { total: number; week: number; last: number }>; peopleTotal: number;
+  /** per app: timestamps of its visible events in the 7 days before the cutoff, so counts can age out */
+  weekTimes?: Record<string, number[]>;
   people: [string, number, Record<string, number>][]; names: Record<string, string>;
 }
 type Item = ({ kind: 'event' } & Ev) | { kind: 'launch'; app: string; block: number; logIndex: number; time: number | null; tx: string | null; launchNumber: number };
 
 const PAGE = 30;
+const GROUP = 20; // rows per app group on a profile before "show more"
 const WEEK = 7 * 24 * 3600;
+const LIVE_REQUEST_MS = 10000; // one RPC request that has not answered by then is aborted
+const LIVE_DEADLINE_MS = 60000; // the whole live read gives up after this (progress so far is kept)
+const LIVE_CHUNK = 50000; // blocks committed per step, so a retry resumes where a read stopped
 const MAKER = '0xb9aae5df8205c0393e58782cd437bdeb94f1421d';
 const CREDITED = new Set(['changeme', 'fivewords']);
 
@@ -39,6 +47,8 @@ const S = {
   liveTo: null as number | null,
   liveError: '',
   shown: PAGE,
+  olderError: false,
+  groupShown: new Map<string, number>(),
 };
 
 // ---------- DOM helpers (text nodes only)
@@ -133,24 +143,55 @@ async function readLive() {
   S.liveState = 'reading';
   S.liveError = '';
   renderStatus();
+  const ctrl = new AbortController();
+  const deadline = setTimeout(() => ctrl.abort(), LIVE_DEADLINE_MS);
+  const rpc: RpcOpts = { rpcUrl: DEFAULT_RPC, timeoutMs: LIVE_REQUEST_MS, retries: 1, signal: ctrl.signal };
+  let added = 0;
   try {
     abiPromise ??= getJson<Record<string, unknown[]>>('./abi-events.json');
     const abis = await abiPromise.catch((e) => { abiPromise = null; throw e; });
-    const latest = await getBlock('latest', { rpcUrl: DEFAULT_RPC });
-    const from = (S.liveTo ?? S.digest.toBlock) + 1;
-    if (latest.number >= from) {
-      const evs = (await readEvents({ apps: Object.keys(abis), abis, fromBlock: from, toBlock: latest.number, rpcUrl: DEFAULT_RPC })) as Ev[];
+    const latest = await getBlockLive('latest', rpc);
+    let from = (S.liveTo ?? S.digest.toBlock) + 1;
+    while (from <= latest.number) {
+      const to = Math.min(latest.number, from + LIVE_CHUNK - 1);
+      // every catalogue address goes into the log filter; abis only decide what can be decoded
+      const evs = (await readEvents({ apps: Object.keys(S.apps), abis, fromBlock: from, toBlock: to, ...rpc })) as Ev[];
       const known = new Set(S.live.map(keyOf));
-      S.live = [...evs.filter((e) => !known.has(keyOf(e))), ...S.live];
+      const fresh = evs.filter((e) => !known.has(keyOf(e)));
+      S.live = [...fresh, ...S.live];
+      added += fresh.length;
+      S.liveTo = to;
+      from = to + 1;
     }
-    S.liveTo = Math.max(latest.number, from - 1);
+    S.liveTo = Math.max(S.liveTo ?? 0, from - 1);
     S.liveState = 'done';
   } catch (e) {
     S.liveState = 'failed';
-    S.liveError = e instanceof Error ? e.message : String(e);
+    S.liveError = ctrl.signal.aborted ? `no answer within ${LIVE_DEADLINE_MS / 1000} s` : e instanceof Error ? e.message : String(e);
+  } finally {
+    clearTimeout(deadline);
   }
-  render();
+  // nothing new: only the status changes, so focus and scroll positions stay where they are
+  if (added) rerender(); else renderStatus();
 }
+
+/** Re-render the current route, keeping the focused control, the strip's and the page's scroll. */
+function rerender(focus?: () => HTMLElement | null | undefined) {
+  const active = document.activeElement instanceof HTMLElement && main.contains(document.activeElement) ? document.activeElement : null;
+  const was = active ? { tag: active.tagName, href: active.getAttribute('href'), text: active.textContent, cls: active.className } : null;
+  const left = main.querySelector('.cards')?.scrollLeft ?? 0;
+  const y = window.scrollY;
+  render();
+  const cards = main.querySelector('.cards');
+  if (cards) cards.scrollLeft = left;
+  window.scrollTo(0, y);
+  const target = focus?.() ?? (was ? [...main.querySelectorAll<HTMLElement>(was.tag)].find((el) =>
+    el.getAttribute('href') === was.href && el.textContent === was.text && el.className === was.cls) : null);
+  target?.focus({ preventScroll: !focus });
+}
+/** The first link of the feed row at `index` (used to move focus to the first newly shown row). */
+const rowLink = (scope: ParentNode, index: number) =>
+  scope.querySelectorAll<HTMLElement>(':scope > li')[index]?.querySelector<HTMLElement>('a.chip');
 
 // ---------- pictures
 function nameTile(text: string, big = false) {
@@ -209,15 +250,21 @@ function feedItem(it: Item, index: number) {
   return h('li', { class: `item${big ? ' item-art' : ''}${wish ? ' wish' : ''}${it.kind === 'launch' ? ' item-launch' : ''}` }, pic, body);
 }
 
-function feedList(items: Item[], opts: { more: () => void; total: number; canLoadOlder: boolean; empty: string }) {
+function feedList(items: Item[], opts: { more: () => void; total: number; canLoadOlder: boolean; empty: string; olderError?: () => void }) {
   const sec = h('section', { class: 'feed', 'aria-labelledby': 'feed-title' });
   const shown = items.slice(0, S.shown);
   if (!shown.length) sec.append(h('p', { class: 'empty' }, opts.empty));
   const ul = h('ol', { class: 'items' });
   shown.forEach((it, i) => ul.append(feedItem(it, i)));
   sec.append(ul);
-  if (items.length > S.shown || opts.canLoadOlder) {
-    const b = h('button', { type: 'button', class: 'btn btn-wide' }, 'show more');
+  if (opts.olderError) {
+    // the rows already shown stay; only the request for older ones is retried
+    const retry = opts.olderError;
+    const b = h('button', { type: 'button', class: 'btn btn-wide pager' }, 'try again');
+    b.addEventListener('click', () => { b.disabled = true; b.textContent = 'loading…'; retry(); });
+    sec.append(h('p', { class: 'note older-error', role: 'alert' }, 'Older events could not be loaded.'), b);
+  } else if (items.length > S.shown || opts.canLoadOlder) {
+    const b = h('button', { type: 'button', class: 'btn btn-wide pager' }, 'show more');
     b.addEventListener('click', () => { b.disabled = true; b.textContent = 'loading…'; opts.more(); });
     sec.append(b);
   }
@@ -247,33 +294,41 @@ function renderStatus() {
 // ---------- pages
 const main = document.getElementById('main') as HTMLElement;
 
-function stripCard(a: string, eager: boolean) {
+/** Visible events of app `a` in the 7 days before now: timestamped snapshot events plus live ones. */
+function weekCount(a: string, now = Math.floor(Date.now() / 1000)): number {
+  const since = now - WEEK;
+  let n = 0;
+  for (const t of S.digest?.weekTimes?.[a] ?? []) if (t >= since) n++;
+  for (const e of S.live) if (e.app === a && e.time != null && e.time >= since) n++;
+  return n;
+}
+
+function stripCard(a: string, eager: boolean, week: number) {
   const app = S.apps[a];
   const site = safeUrl(app.siteUrl)!;
-  const week = S.digest?.apps[a]?.week ?? 0;
   return h('li', { class: 'card' },
     h('a', { href: `#/app/${a}`, class: 'shot', 'aria-label': `${app.name} details` }, appPicture(a, eager)),
     h('div', { class: 'card-body' },
       h('h2', { class: 'card-name' }, loc(`#/app/${a}`, app.name)),
       h('p', { class: 'card-line' }, oneLine(a)),
       h('div', { class: 'card-foot' },
-        h('span', { class: 'note' }, week ? `${week} this week` : 'quiet this week'),
+        h('span', { class: 'note' }, week ? `${week} in 7 days` : 'quiet for 7 days'),
         ext(site, 'open', 'btn btn-invert'))));
 }
 
-function rankedSiteApps(): string[] {
+function rankedSiteApps(): [string, number][] {
   const now = Math.floor(Date.now() / 1000);
-  const liveWeek: Record<string, number> = {};
-  for (const e of S.live) if (e.time && e.time >= now - WEEK) liveWeek[e.app] = (liveWeek[e.app] || 0) + 1;
+  const counts = new Map<string, number>();
+  const score = (x: string) => { if (!counts.has(x)) counts.set(x, weekCount(x, now)); return counts.get(x)!; };
   const bySite = new Map<string, string>();
-  const score = (x: string) => (S.digest?.apps[x]?.week ?? 0) + (liveWeek[x] ?? 0);
   for (const [addr, a] of Object.entries(S.apps)) {
     const site = safeUrl(a.siteUrl);
     if (!site) continue;
     const cur = bySite.get(site);
     if (!cur || score(addr) > score(cur) || (score(addr) === score(cur) && (S.digest?.apps[addr]?.total ?? 0) > (S.digest?.apps[cur]?.total ?? 0))) bySite.set(site, addr);
   }
-  return [...bySite.values()].sort((x, y) => score(y) - score(x) || S.apps[y].launchNumber - S.apps[x].launchNumber);
+  // the card shows the same count the strip is sorted by
+  return [...bySite.values()].sort((x, y) => score(y) - score(x) || S.apps[y].launchNumber - S.apps[x].launchNumber).map((x) => [x, score(x)]);
 }
 
 function homePage() {
@@ -281,7 +336,7 @@ function homePage() {
     h('h1', { id: 'strip-title', class: 'strip-title' }, 'apps to play with'));
   const ranked = rankedSiteApps();
   const cards = h('ul', { class: 'cards' });
-  ranked.forEach((a, i) => cards.append(stripCard(a, i < 2)));
+  ranked.forEach(([a, week], i) => cards.append(stripCard(a, i < 2, week)));
   strip.append(ranked.length ? cards : h('p', { class: 'empty' }, 'No app with a verified site yet.'));
   const items = feedItems();
   const head = h('div', { class: 'feed-head' }, h('h2', { id: 'feed-title' }, 'everything, newest first'), statusEl);
@@ -289,14 +344,27 @@ function homePage() {
     total: items.length,
     canLoadOlder: !S.full && (S.digest?.visible ?? 0) > (S.digest?.recent.length ?? 0),
     empty: 'Nothing in the feed yet.',
+    olderError: S.olderError ? () => loadOlder(Math.min(S.shown - PAGE * 2, items.length)) : undefined,
     more: () => {
+      const before = Math.min(S.shown, items.length);
       S.shown += PAGE * 2;
-      if (!S.full && S.shown > items.length) loadFull().then(render, () => fail('The full snapshot could not be loaded.'));
-      else render();
+      if (!S.full && S.shown > items.length) loadOlder(before);
+      else rerender(() => rowLink(main.querySelector('.feed .items')!, before));
     },
   });
   list.prepend(head);
   main.replaceChildren(strip, list);
+}
+
+/** Load the full snapshot for older rows. On failure the rows on screen stay and the pager offers a retry. */
+function loadOlder(before: number) {
+  loadFull().then(() => {
+    S.olderError = false;
+    rerender(() => rowLink(main.querySelector('.feed .items')!, before));
+  }, () => {
+    S.olderError = true;
+    rerender(() => main.querySelector<HTMLElement>('.feed .pager'));
+  });
 }
 
 function appsPage() {
@@ -338,7 +406,7 @@ function appPage(a: string) {
   const items = feedItems((it) => it.app === a);
   const list = feedList(items, {
     total: items.length, canLoadOlder: false, empty: S.full ? 'No events for this app.' : 'Loading this app’s events…',
-    more: () => { S.shown += PAGE * 2; render(); },
+    more: () => { const before = S.shown; S.shown += PAGE * 2; rerender(() => rowLink(main.querySelector('.feed .items')!, before)); },
   });
   list.prepend(h('div', { class: 'feed-head' }, h('h2', { id: 'feed-title' }, 'feed'), statusEl));
   main.replaceChildren(head, list);
@@ -375,10 +443,27 @@ function profilePage(p: string) {
   if (!mine.length) sec.append(h('p', { class: 'empty' }, 'No events from this wallet.'));
   for (const [a, evs] of [...groups].sort((x, y) => y[1].length - x[1].length)) {
     const ol = h('ol', { class: 'items' });
-    evs.slice(0, 20).forEach((e, i) => ol.append(feedItem({ kind: 'event', ...e }, i)));
-    sec.append(h('section', { class: 'group' },
-      h('h2', null, loc(`#/app/${a}`, appName(a)), h('span', { class: 'note' }, ` · ${evs.length}`)), ol,
-      evs.length > 20 ? h('p', { class: 'note' }, `Showing the newest 20 of ${evs.length}.`) : null));
+    let n = 0;
+    const add = (count: number) => {
+      const start = n;
+      n = Math.min(evs.length, n + count);
+      evs.slice(start, n).forEach((e, i) => ol.append(feedItem({ kind: 'event', ...e }, start + i)));
+      S.groupShown.set(a, n);
+      return start;
+    };
+    add(Math.max(GROUP, S.groupShown.get(a) ?? 0));
+    const note = h('p', { class: 'note' });
+    const more = h('button', { type: 'button', class: 'btn btn-wide' }, 'show more');
+    const update = () => {
+      note.textContent = n < evs.length ? `Showing the newest ${n.toLocaleString('en-US')} of ${evs.length.toLocaleString('en-US')}.` : '';
+      if (n >= evs.length) more.remove();
+    };
+    // appends the next rows of this app only and moves focus to the first of them
+    more.addEventListener('click', () => { const start = add(PAGE * 2); update(); rowLink(ol, start)?.focus(); });
+    const group = h('section', { class: 'group' },
+      h('h2', null, loc(`#/app/${a}`, appName(a)), h('span', { class: 'note' }, ` · ${evs.length}`)), ol, more, note);
+    update();
+    sec.append(group);
   }
 }
 
@@ -392,7 +477,7 @@ function fail(msg: string) {
 let lastRoute = '';
 function render() {
   const r = location.hash.replace(/^#\/?/, '');
-  if (r !== lastRoute) { S.shown = PAGE; }
+  if (r !== lastRoute) { S.shown = PAGE; S.olderError = false; S.groupShown.clear(); }
   const changed = r !== lastRoute;
   lastRoute = r;
   renderStatus();
@@ -434,4 +519,10 @@ async function boot() {
 }
 
 window.addEventListener('hashchange', render);
+// "Skip to content" moves focus to <main> itself: following #main would be read as a route by the router
+document.querySelector('.skip')?.addEventListener('click', (ev) => {
+  ev.preventDefault();
+  main.focus({ preventScroll: true });
+  main.scrollIntoView({ block: 'start' });
+});
 void boot();

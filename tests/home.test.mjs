@@ -1,7 +1,7 @@
 // node --test tests/home.test.mjs  (no dependencies; tiny DOM shim below)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderHome, buildFeed, rankApps, describeEvent, shortAddr, safeUrl, txUrl, walletLabel, start } from '../site/home.mjs';
+import { renderHome, buildFeed, rankApps, describeEvent, shortAddr, safeUrl, txUrl, walletLabel, start, visibleEvents, isMint } from '../site/home.mjs';
 
 class Node_ {
   constructor(doc) { this.ownerDocument = doc; this.childNodes = []; this.parentNode = null; }
@@ -169,4 +169,15 @@ test('start: no data at all shows error and try again', async () => {
   await start(el, { location: { hash: '' } });
   assert.ok(el.textContent.includes('could not load the snapshot'));
   assert.equal(el.byClass('retry').length, 1);
+});
+
+test('an ERC-1155 mint in an older snapshot reads as a mint by its recipient', () => {
+  const Z = '0x0000000000000000000000000000000000000000';
+  const op = '0xfa530b7f1557f944b7f028d0a0cc0505ece84b61', to = '0xa4ad5765f70cb2349bf674271c0fbeb9f4375717';
+  const app = '0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5';
+  const [ev] = visibleEvents([{ app, block: 1, logIndex: 1, tx: '0x' + '1'.repeat(64), time: 1, event: 'TransferSingle',
+    args: { operator: op, from: Z, to, id: '47', value: '1' }, person: op, tokenId: '47' }]);
+  assert.ok(isMint(ev));
+  assert.equal(ev.person, to);
+  assert.equal(describeEvent(ev, { [app]: { name: 'IMDDaily' } }, {}), '0xa4ad…5717 minted IMDDaily #47');
 });

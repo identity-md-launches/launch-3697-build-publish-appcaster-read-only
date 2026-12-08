@@ -121,9 +121,11 @@ export async function runSnapshot({
     }
     if (from > cutoff.number) return keepOrEmpty('empty', `earliest deployment ${from} is after cutoff ${cutoff.number}`);
 
-    log(`snapshot: scanning ${relevant.length} apps, blocks ${from}-${cutoff.number}`);
+    // every catalogue address goes into the eth_getLogs filter; only `relevant` ones decode
+    const allApps = [...new Set(Object.keys(apps).map((a) => a.toLowerCase()))];
+    log(`snapshot: scanning ${allApps.length} app addresses (${relevant.length} with event ABIs), blocks ${from}-${cutoff.number}`);
     const events = await readEvents({
-      apps: relevant,
+      apps: allApps,
       abis: lowerAbis,
       fromBlock: from,
       toBlock: cutoff.number,

@@ -35,11 +35,12 @@ if (snap.toBlock != null) {
 }
 
 const appStats = {};
+const weekTimes = {}; // app -> timestamps of visible events in the 7 days before the cutoff (the page ages them out)
 const people = new Map();
 for (const e of vis) {
   const s = (appStats[e.app] ||= { total: 0, week: 0, last: 0 });
   s.total++;
-  if (cutoffTime && e.time >= cutoffTime - WEEK) s.week++;
+  if (cutoffTime && e.time >= cutoffTime - WEEK) { s.week++; (weekTimes[e.app] ||= []).push(e.time); }
   if (e.time > s.last) s.last = e.time;
   if (!e.person || apps[e.person]) continue; // a contract is not a person
   const p = people.get(e.person) || { n: 0, apps: {} };
@@ -93,6 +94,7 @@ const digest = {
   visible: vis.length,
   recent: vis.slice(0, RECENT),
   apps: appStats,
+  weekTimes,
   peopleTotal: people.size,
   people: ranked.slice(0, TOP_PEOPLE).map(([a, p]) => [a, p.n, p.apps]),
   names,

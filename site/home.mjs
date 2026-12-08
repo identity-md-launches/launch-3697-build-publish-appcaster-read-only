@@ -37,8 +37,18 @@ export function txUrl(tx) {
 
 export function isAddress(a) { return typeof a === 'string' && ADDR.test(a); }
 
+// A mint is an ERC-721 Transfer or an ERC-1155 TransferSingle from the zero address.
 export function isMint(ev) {
-  return ev?.event === 'Transfer' && String(ev?.args?.from ?? '').toLowerCase() === ZERO;
+  return (ev?.event === 'Transfer' || ev?.event === 'TransferSingle') && String(ev?.args?.from ?? '').toLowerCase() === ZERO;
+}
+
+// The person of an ERC-1155 mint is its recipient. Snapshots written before ERC-1155 mints were
+// recognised stored the operator (the first address field), so this is applied on read as well.
+export function withMintPerson(ev) {
+  if (ev?.event !== 'TransferSingle' || !isMint(ev)) return ev;
+  const to = String(ev.args?.to ?? '').toLowerCase();
+  if (!ADDR.test(to)) return ev;
+  return { ...ev, person: to, tokenId: ev.tokenId ?? (ev.args?.id != null ? String(ev.args.id) : null) };
 }
 
 export function appName(apps, addr) {
@@ -100,7 +110,7 @@ function num(v) {
 // Visible events: drop approvals and non-mint transfers.
 export function visibleEvents(events) {
   return (Array.isArray(events) ? events : []).filter((ev) =>
-    ev && typeof ev === 'object' && isAddress(ev.app) && (!HIDDEN.has(ev.event) || isMint(ev)));
+    ev && typeof ev === 'object' && isAddress(ev.app) && (!HIDDEN.has(ev.event) || isMint(ev))).map(withMintPerson);
 }
 
 // One "new app" item per launch plus visible events, newest first.

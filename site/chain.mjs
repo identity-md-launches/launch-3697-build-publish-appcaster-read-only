@@ -22,9 +22,10 @@ export class RangeMissingError extends Error {
 }
 
 class RpcError extends Error {
-  constructor(message, { code = null, status = null, rangeLimit = false } = {}) {
+  constructor(message, { code = null, status = null, rangeLimit = false, aborted = false } = {}) {
     super(message);
     this.name = 'RpcError';
+    this.aborted = aborted;
     this.code = code;
     this.status = status;
     this.rangeLimit = rangeLimit;
@@ -42,16 +43,29 @@ const toHex = (n) => '0x' + n.toString(16);
 let rpcId = 0;
 
 /** One JSON-RPC call. Throws RpcError; rangeLimit marks errors that a smaller window may fix. */
-export async function rpcCall(rpcUrl, method, params, fetchImpl = globalThis.fetch) {
+export async function rpcCall(rpcUrl, method, params, fetchImpl = globalThis.fetch, { timeoutMs = 0, signal = null } = {}) {
+  if (signal && signal.aborted) throw new RpcError(`${method}: aborted`, { aborted: true });
+  // every request can be aborted: by the caller's deadline (signal) or by its own timeout
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs) : null;
+  const onAbort = () => ctrl.abort();
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
   let res;
   try {
     res = await fetchImpl(rpcUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
+      signal: ctrl.signal,
     });
   } catch (e) {
+    if (signal && signal.aborted) throw new RpcError(`${method}: aborted`, { aborted: true });
+    if (timedOut) throw new RpcError(`${method}: no answer within ${timeoutMs} ms`);
     throw new RpcError(`${method}: network error: ${e && e.message ? e.message : e}`);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
   }
   if (!res.ok) {
     let text = '';
@@ -78,7 +92,7 @@ async function withRetries(fn, { retries, retryDelayMs }) {
       return await fn();
     } catch (e) {
       last = e;
-      if (e && e.rangeLimit) throw e; // a smaller window is the fix, not a retry
+      if (e && (e.rangeLimit || e.aborted)) throw e; // a smaller window is the fix, not a retry
       if (attempt < retries) await sleep(retryDelayMs * 2 ** attempt);
     }
   }
@@ -118,6 +132,10 @@ export function normalizeLog(log, index, time = null) {
   } else {
     const idPos = inputs.findIndex((p) => /^(_?tokenId|_?id)$/i.test(p.name || '') && /^uint\d*$/.test(p.type));
     if (idPos >= 0) tokenId = decoded.values[idPos];
+    // an ERC-1155 mint is TransferSingle(operator, from = zero, to, id, value): the person is the recipient
+    if (decoded.name === 'TransferSingle' && lower(decoded.args && decoded.args.from) === ZERO_ADDRESS && decoded.args.to) {
+      person = decoded.args.to;
+    }
   }
 
   return {
@@ -141,8 +159,9 @@ export function newestFirst(a, b) {
 /**
  * Read and normalize events for all apps over the inclusive range [fromBlock, toBlock].
  * apps: contract-keyed map (or array of addresses). abis: contract-keyed map of ABI arrays.
+ * Every address in `apps` goes into each eth_getLogs filter; only apps with an event ABI are decoded.
  * Options: fetch, window (<= 10000), retries, retryDelayMs, concurrency, blockTimes (Map cache),
- * onProgress({from, to, done, total}).
+ * timeoutMs (per request), signal (AbortSignal for the whole read), onProgress({from, to, done, total}).
  */
 export async function readEvents({
   apps,
@@ -156,6 +175,8 @@ export async function readEvents({
   retryDelayMs = 500,
   concurrency = 6,
   blockTimes = new Map(),
+  timeoutMs = 0,
+  signal = null,
   onProgress = null,
 } = {}) {
   const from = toBlockNumber(fromBlock, 'fromBlock');
@@ -166,7 +187,8 @@ export async function readEvents({
   const abiMap = {};
   for (const [k, v] of Object.entries(abis || {})) abiMap[lower(k)] = v;
 
-  // apps without a verified ABI yield no decoded events, so they are not queried
+  // All app addresses go into the log filter together. The ABI indexes only gate decoding:
+  // logs of apps without a verified event ABI are returned by the node but not shown.
   const indexes = new Map();
   const topics = new Set();
   for (const a of new Set(appList)) {
@@ -180,16 +202,17 @@ export async function readEvents({
     }
   }
   if (!indexes.size || !topics.size) return [];
-  const addresses = [...indexes.keys()].sort();
+  const addresses = [...new Set(appList)].filter((a) => /^0x[0-9a-f]{40}$/.test(a)).sort();
   const topic0 = [...topics].sort();
   const opts = { retries, retryDelayMs };
+  const callOpts = { timeoutMs, signal };
 
   const logs = [];
   const total = to - from + 1;
   let done = 0;
   const getLogs = (a, b) => rpcCall(rpcUrl, 'eth_getLogs', [{
     address: addresses, topics: [topic0], fromBlock: toHex(a), toBlock: toHex(b),
-  }], fetchImpl);
+  }], fetchImpl, callOpts);
 
   // read [a, b]; on a range limit, split and read both halves
   const readRange = async (a, b) => {
@@ -242,7 +265,7 @@ export async function readEvents({
       const b = missing[next++];
       let block;
       try {
-        block = await withRetries(() => rpcCall(rpcUrl, 'eth_getBlockByNumber', [toHex(b), false], fetchImpl), opts);
+        block = await withRetries(() => rpcCall(rpcUrl, 'eth_getBlockByNumber', [toHex(b), false], fetchImpl, callOpts), opts);
       } catch (e) {
         throw new RangeMissingError(b, b, e);
       }
@@ -257,9 +280,9 @@ export async function readEvents({
 }
 
 /** Latest block of a tag ('latest', 'finalized', 'safe' or a number): {number, hash, time}. */
-export async function getBlock(tag, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch, retries = 3, retryDelayMs = 500 } = {}) {
+export async function getBlock(tag, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch, retries = 3, retryDelayMs = 500, timeoutMs = 0, signal = null } = {}) {
   const param = typeof tag === 'number' ? toHex(tag) : tag;
-  const block = await withRetries(() => rpcCall(rpcUrl, 'eth_getBlockByNumber', [param, false], fetchImpl), { retries, retryDelayMs });
+  const block = await withRetries(() => rpcCall(rpcUrl, 'eth_getBlockByNumber', [param, false], fetchImpl, { timeoutMs, signal }), { retries, retryDelayMs });
   if (!block) throw new Error(`block ${tag} not found`);
   return {
     number: toBlockNumber(block.number, 'number'),
