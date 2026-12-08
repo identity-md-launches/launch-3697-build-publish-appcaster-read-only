@@ -34,7 +34,7 @@ export function mintImageSrc(u) {
 }
 
 const cleanCardText = (t) => (typeof t === 'string' || typeof t === 'number')
-  ? String(t).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, 4000) : '';
+  ? String(t).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim() : '';
 
 function el(doc, tag, cls, text) {
   const e = doc.createElement(tag);

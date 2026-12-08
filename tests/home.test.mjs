@@ -71,7 +71,8 @@ test('helpers', () => {
 test('sentences', () => {
   assert.equal(describeEvent(events[0], apps), '0x1234…5678 made a wish: <img src=x onerror=alert(1)>');
   assert.equal(describeEvent(events[1], apps), '0x1234…5678 minted mintr #7');
-  assert.equal(describeEvent(events[6], apps), `${shortAddr(A)} · Poked · changeme`);
+  // a self-attributed event names the app itself as the actor, not its shortened address
+  assert.equal(describeEvent(events[6], apps), 'changeme · Poked · changeme');
   // template with a missing arg falls back
   assert.equal(describeEvent(ev({ args: { contributor: P } }), apps), '0x1234…5678 · Contributed · changeme');
 });

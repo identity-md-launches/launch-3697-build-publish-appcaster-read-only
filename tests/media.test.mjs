@@ -119,7 +119,8 @@ test('metadata is treated as plain untrusted text', () => {
   const m = parseMetadata(Buffer.from(JSON.stringify({ name: '<b>Hi</b>\u0007', description: 'x'.repeat(1000), image: 'ipfs://foo' })));
   assert.equal(m.image, 'ipfs://foo');
   assert.ok(m.text.startsWith('<b>Hi</b>\n')); // kept as literal text, renderer uses text nodes
-  assert.ok(m.text.length <= 280);
+  // the whole text is kept: the card makes the 280-character preview and its "more" toggle
+  assert.equal(m.text, `<b>Hi</b>\n${'x'.repeat(1000)}`);
   const onchain = parseMetadata(Buffer.from(JSON.stringify({ image_data: '<svg><text x="1">five &amp; words</text></svg>' })));
   assert.equal(onchain.text, 'five & words');
   assert.equal(svgText('<svg><text><tspan>a</tspan> b</text><text>c</text></svg>'), 'a b\nc');

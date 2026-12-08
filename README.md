@@ -20,7 +20,7 @@ price.
   The earlier Vite/TypeScript rewrite (`site/main.ts`, `digest.json`, `abi-events.json`, `data/reviewed.json`) is
   replaced by the trunk.
 - **Hosting status at the end of this job:** not yet live. `https://appcaster.imd.site/` answered
-  **HTTP 404** when checked during this job (2026-12-08). This job does not publish. The imd plane pins
+  **HTTP 404** when checked during this job and again during its revision (2026-12-08). This job does not publish. The imd plane pins
   the committed `dist/` to IPFS and names it `appcaster` after the job completes. No publishing
   command was run, no paid order was placed and no transaction was sent.
 - **Is anything in the export stopping it from being hosted?** Nothing was found. `dist/index.html`
@@ -49,18 +49,26 @@ price.
    answered 200. The card has a one-line description written from the app's README at its source
    commit `9030b81`. It is also in `PLAYABLE_LINES` in `scripts/catalogue.mjs`, and `siteOverride: true` keeps
    the link through a catalogue rebuild. It now appears in "apps to play with" (the busiest card in the
-   snapshot's last week).
+   snapshot's last week). Its card line is "One onchain door a day, December 1–24." (revision), short enough
+   that the whole date range shows inside the three-line card preview.
 3. **BatchMetadataUpdate and MetadataUpdate** are hidden from every feed: the snapshot
    (`site/home.mjs:10`) and live reads (`site/chain.mjs:12`). `site/first-screen.json` was regenerated
    (`node scripts/first-screen.mjs --cutoff-time 1796750807`): 304 such rows dropped, 67,211 items.
 4. **Text from the chain longer than 280 characters** (counted in code points) shows its first 280,
    cut at a word end, then "…" and a **more** button (`aria-expanded`). The button switches to **less** and folds the
    text again. It is used for feed sentences (`site/home.mjs:420`) and token text cards
-   (`site/mint-picture.mjs:62`, `:89`, `:103`). The text is still inserted as text nodes only. The card text
-   limit went from 600 to 4,000 characters, so **more** shows all of it.
-5. **"x ago" is measured from now**, the visitor's clock, not from the newest event on the page
-   (`site/home.mjs:598`, `:621`, `:630`). The "N this week" counts on the cards use the same clock, so they
-   cover the real trailing seven days.
+   (`site/mint-picture.mjs:62`, `:89`, `:103`). The text is still inserted as text nodes only. Since the
+   revision no reader shortens token text before the card sees it: the live reader (`site/live.mjs` `cleanText`,
+   `fromMetadata`) and the build-time cache (`scripts/media/token.mjs`) keep the whole sanitized text, including
+   the full `name` and `description`, and the card has no display cap. `clampText` alone makes the 280-character
+   preview, and **more** reveals the complete text (a user-written "price: 7 ETH" at character 290 stays readable).
+   The 118 cached token texts that the old 160/240-character caps had cut were read again from chain 1
+   (`tokenURI`) and are now complete in `site/media.json`.
+5. **"x ago" is measured from now**, the visitor's clock, not from the newest event on the page. The
+   "N this week" counts on the cards use the same clock, so they cover the real trailing seven days. Since the
+   revision the labels also age while the page stays open: each time label carries its timestamp
+   (`data-time`), and `updateTimes` (`site/home.mjs:440`) rewrites them in place every 15 s and when the page
+   becomes visible again (`site/home.mjs:898`), without a redraw and without moving focus.
 
 ## Fixes kept from this project's own build (the trunk lacked them)
 
@@ -74,7 +82,16 @@ price.
   `twitter:card` (`site/index.html:8-20`).
 - **Skip link** that focuses `<main>` without changing the hash route (`site/index.html:27`,
   `site/home.mjs:819`).
-- **Focus on route change:** the new page's `h1` (or `<main>`) receives focus. Live redraws never move focus (`site/home.mjs:805`).
+- **Focus on route change:** the new page's `h1` (or `<main>`) receives focus.
+- **Background reads keep your place** (revision): when the full history or a live read finishes, `keepPlace`
+  (`site/home.mjs:569`) keeps the strip element and the rows when they did not change and swaps only the status
+  line, so the strip's scroll position, a focused link and opened **more** toggles stay. When rows or cards do
+  change, the strip keeps its `scrollLeft` and focus returns to the same control by its destination (`href`).
+- **Self-attributed events name the app** (revision): when an event's actor is the app's own contract, the
+  sentence uses the app's name, e.g. "IMDDaily · IssuePublished · IMDDaily", also in `{person}` templates
+  (`actorLabel`, `site/home.mjs:74`).
+- **Named card links** (revision): a card without a screenshot shows an `aria-hidden` name tile; its link now has
+  the accessible name "View {app}" (`site/home.mjs:352`).
 - A single **Vite build** to `dist/` with `base: './'` (`vite.config.ts`). The trunk had no build step.
 
 ## Install, preview, rebuild
@@ -113,7 +130,10 @@ before the first paint.
   SwarmventCalendar gained its site, screenshot and description.
 - `written.json`: descriptions and sentences for the 8 busiest apps (unchanged).
 - `media.json` + `media/`: 6 app screenshots (SwarmventCalendar is new) and 2,772 mint entries (merged, see above).
-- `first-screen.json`: newest 50 rows and the weekly activity, regenerated for fix 3.
+- `first-screen.json`: newest 50 rows and the weekly activity, regenerated for fix 3 and again in the revision
+  (the Swarmvent description changes the catalogue key; rows and activity are byte-identical otherwise).
+- `media.json`: in the revision, 118 token texts re-read in full (see fix 4); 5 IMDenza tokens whose on-chain
+  JSON has a trailing comma now show their name and description instead of raw JSON (`parseJsonLoose`).
 
 ## Validation (run on this machine for this job)
 
@@ -121,9 +141,11 @@ before the first paint.
 |---|---|---|
 | production build | `npm run build` | passed (Vite 6.4; JS 58 kB + 2.7 kB, CSS 8 kB) |
 | typecheck | `npm run typecheck` | passed, exit 0. It covers `vite.config.ts` only: the trunk's site is plain ES modules (`.mjs`, not type-checked). The tests and the browser run below cover those modules |
-| unit tests | `npm test` | **142 tests, 138 pass, 4 fail.** Run here with `sharp` installed, the unmodified trunk fails the **same 4**: `catalogue.test.mjs:132`, `catalogue.test.mjs:155`, `events.test.mjs:172` (all three listed in the trunk README), and `media.test.mjs:141`, which expects an `image_data` SVG to stay unrasterised but sharp rasterises it. The new `tests/fixes.test.mjs` (6 tests, all pass) covers fixes 1–5 and the ERC-1155 mint. Two first-screen tests now give the page a fixed clock (`win.Date.now`), because fix 5 changes what "now" means |
+| unit tests (revision) | `npm test` | **147 tests, 143 pass, the same 4 inherited failures** (below). New `tests/revision.test.mjs` (5 tests, all pass) covers the review findings: a 293-character token text keeps " price: 7 ETH" behind **more** (live reader, metadata fields and build cache), a zero-change background render keeps the same strip and row elements, labels age from "just now" to "5m ago" in place, the "View {app}" link name, and self-attributed sentences |
+| browser check (revision) | Playwright / headless Chromium, 390×844, `dist/` served by request routing, RPC and launches API stubbed | Changeme's **open** link focused and the strip at `scrollLeft` 570: after `events.json` was released (history ready, 50 rows) and after a successful zero-event live read, `scrollLeft` stayed 570 and focus stayed on the same link. With the clock 30 s after the newest row, the first label read "just now" and, after advancing the clock 300 s without navigating, "5m ago". On `#/app/0xbe2b…42ca` with token 9's `tokenURI` stubbed to 280 "a" + " price: 7 ETH", its card had one **more** button and showed "a price: 7 ETH" after it. OGHook's tile link is named "View OGHook". Swarmvent's card line is not clipped. No page errors, no horizontal overflow at 390 |
+| unit tests (first round) | `npm test` | **142 tests, 138 pass, 4 fail.** Run here with `sharp` installed, the unmodified trunk fails the **same 4**: `catalogue.test.mjs:132`, `catalogue.test.mjs:155`, `events.test.mjs:172` (all three listed in the trunk README), and `media.test.mjs:141`, which expects an `image_data` SVG to stay unrasterised but sharp rasterises it. The new `tests/fixes.test.mjs` (6 tests, all pass) covers fixes 1–5 and the ERC-1155 mint. Two first-screen tests now give the page a fixed clock (`win.Date.now`), because fix 5 changes what "now" means |
 | interaction test | Playwright 1 / headless Chromium against `dist/` served at `/sub/`, all external requests answered 503, clock fixed at 2026-12-10 15:13:23 UTC, 390×844 and 1280×900 | **all 36 checks passed at both widths.** **open** on the first card is on the first screen (bottom y=412 at 390, 379 at 1280). SwarmventCalendar's card links to `https://swarmvent.imd.site`, and its 480×300 screenshot renders at the same 0.625 ratio. All 5 loaded card screenshots and the app-page screenshot render uncropped. The newest row reads "2d ago" (measured from the clock, fix 5). No "MetadataUpdate" text on home or on the SwarmventCalendar page. A 527-character MarginaliaHook note shows 277 characters + **more** → 527 + **less** (`aria-expanded` true); Enter folds it again. A failed live read keeps the 50 snapshot rows and shows **try again**; clicking it makes a new request. No horizontal overflow on `#/`, `#/people` or an app page. The skip link focuses `main` and keeps `#/people`. Clicking a person moves focus to the profile `h1`. No console errors besides the stubbed 503s |
-| design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` (320/390/1440) | **16/16** after two fixes (first run 14/16: muted `#666` on wish rows was 4.28:1, and token text cards were set in monospace). The 390 screenshot shows the bar, "apps to play with", SwarmventCalendar's whole screenshot, its line, "78 this week" and **open** on the first screen |
+| design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` (320/390/1440) | revision: **16/16**; the 390 screenshot shows the bar, the strip, SwarmventCalendar's screenshot, its whole line "One onchain door a day, December 1–24." and **open** on the first screen. First round: **16/16** after two fixes (first run 14/16: muted `#666` on wish rows was 4.28:1, and token text cards were set in monospace). The 390 screenshot shows the bar, "apps to play with", SwarmventCalendar's whole screenshot, its line, "78 this week" and **open** on the first screen |
 
 Not performed: a live read against the real RPC in the browser (the test stubs the network), screen-reader
 testing, and browsers other than headless Chromium.
@@ -159,8 +181,10 @@ the result was reviewed against its six domains. For the rendered checks, I used
 - `events.json` is 33 MB. Phones load it in the background after the first screen; a host that gzips JSON
   shrinks it to about 3 MB on the wire.
 - 230 contracts have no verified ABI, so their events cannot be shown.
-- Events whose person is a contract (for example Ponziramid's own events) show the shortened contract address in the
-  feed and on `#/people`.
+- Events whose person is another contract (not the app itself) still show the shortened contract address in the
+  feed, and `#/people` lists contracts by address. Self-attributed events now name the app.
 - Most apps still use the generic sentence `{person} · {Event} · {app}`, for example SwarmventCalendar's `Elfed`.
 - The 4 failing offline tests are inherited from the trunk (see Validation).
+- The 5 IMDenza mints (`0xd7fb…76ce`) have readable text now but still no cached picture: their art is an inline
+  SVG in malformed JSON that the cache had skipped. A rerun of `node scripts/cache-media.mjs` would cache it.
 - Of 2,854 distinct mints, 473 have a cached picture and 2,299 have a text card only. The remaining 82 have no cache entry and look up their art when they scroll into view.

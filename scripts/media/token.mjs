@@ -64,13 +64,23 @@ export async function readTokenUri(rpc, contract, tokenId, block) {
   return null;
 }
 
-/** Strip control characters and collapse whitespace; plain text only, bounded length. */
-export function cleanText(v, max = 280) {
+/**
+ * Plain text only: no control or bidi characters, whitespace collapsed. Never HTML-parsed.
+ * The whole text is kept by default: the card's clampText makes the 280-character preview
+ * and its "more" toggle reveals the rest (the token URI itself is already size-bounded).
+ */
+export function cleanText(v, max = Infinity) {
   if (typeof v !== 'string' && typeof v !== 'number') return '';
   let s = String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩]/g, '');
   s = s.replace(/[ \t\r]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
   if (s.length > max) s = s.slice(0, max - 1).trimEnd() + '…';
   return s;
+}
+
+/** JSON.parse, then once more without trailing commas (some on-chain metadata ends "},]}"). */
+export function parseJsonLoose(s) {
+  try { return JSON.parse(s); } catch { /* retry below */ }
+  try { return JSON.parse(String(s).replace(/,(\s*[\]}])/g, '$1')); } catch { return null; }
 }
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -110,7 +120,7 @@ export function parseMetadata(buf, mime = '') {
   }
   let j = null;
   if (trimmed.startsWith('{')) {
-    try { j = JSON.parse(trimmed); } catch { j = null; }
+    j = parseJsonLoose(trimmed);
   }
   if (!j || typeof j !== 'object' || Array.isArray(j)) {
     if (/^text\/html/.test(mime) || /^<(!doctype|html)/i.test(trimmed)) return { image: null, imageData: null, text: '' };
@@ -119,8 +129,8 @@ export function parseMetadata(buf, mime = '') {
   const pick = (...keys) => keys.map((k) => j[k]).find((v) => typeof v === 'string' && v.trim());
   const image = pick('image', 'image_url', 'imageUrl', 'imageURI') ?? null;
   const imageData = pick('image_data') ?? null;
-  const name = cleanText(pick('name', 'title') ?? '', 120);
-  const desc = cleanText(pick('description') ?? '', 240);
+  const name = cleanText(pick('name', 'title') ?? '');
+  const desc = cleanText(pick('description') ?? '');
   let text = [name, desc].filter(Boolean).join('\n');
   if (!text && imageData) text = svgText(imageData);
   return { image, imageData, text: cleanText(text) };

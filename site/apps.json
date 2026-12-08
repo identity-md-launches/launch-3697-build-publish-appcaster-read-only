@@ -50,7 +50,7 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-3555-swarmventcalendar",
     "sourceCommit": "9030b81671df6082ed821e1b2384381d5ff434ac",
     "previewUrl": "https://api.imd.fun/artifacts/f5e37edd5b4d9cc6872c1f30a9e498c399e918d42b5f552d69314795a18bfe9f",
-    "description": "Swarmvent Calendar: an onchain advent calendar whose 24 doors open on December 1–24; elves add a word to each day’s door and the IMD swarm draws its artwork.",
+    "description": "One onchain door a day, December 1–24.",
     "maker": null,
     "templates": {},
     "createdAt": "2026-11-30T23:05:35.807Z",

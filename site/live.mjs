@@ -152,13 +152,23 @@ export function decodeAbiString(hex, maxLen = 2 * 1024 * 1024) {
   return new TextDecoder().decode(b.subarray(off + 32, off + 32 + len));
 }
 
-/** Plain text only: no control or bidi characters, bounded. Never HTML-parsed. */
-export function cleanText(v, max = 280) {
+/**
+ * Plain text only: no control or bidi characters, whitespace collapsed. Never HTML-parsed.
+ * The whole text is kept by default: the card's clampText makes the 280-character preview
+ * and its "more" toggle reveals the rest (the token URI itself is already size-bounded).
+ */
+export function cleanText(v, max = Infinity) {
   if (typeof v !== 'string' && typeof v !== 'number') return '';
   let s = String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩]/g, '');
   s = s.replace(/[ \t\r]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
   if (s.length > max) s = s.slice(0, max - 1).trimEnd() + '…';
   return s;
+}
+
+/** JSON.parse, then once more without trailing commas (some on-chain metadata ends "},]}"). */
+export function parseJsonLoose(s) {
+  try { return JSON.parse(s); } catch { /* retry below */ }
+  try { return JSON.parse(String(s).replace(/,(\s*[\]}])/g, '$1')); } catch { return null; }
 }
 
 function svgText(svg) {
@@ -247,8 +257,8 @@ export function fromMetadata(j) {
     const enc = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(imageData.trim());
     src = imageSrc(enc);
   }
-  const name = cleanText(pick('name', 'title') ?? '', 120);
-  const desc = cleanText(pick('description') ?? '', 240);
+  const name = cleanText(pick('name', 'title') ?? '');
+  const desc = cleanText(pick('description') ?? '');
   let text = [name, desc].filter(Boolean).join('\n');
   if (!text && imageData) text = svgText(imageData);
   return { src, text: cleanText(text) };
@@ -285,7 +295,7 @@ export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl }
         const t = d.text.trim();
         if (/json/.test(d.mime) || t.startsWith('{')) {
           let j = null;
-          try { j = JSON.parse(t); } catch { j = null; }
+          j = parseJsonLoose(t);
           out = j ? fromMetadata(j) : { src: null, text: cleanText(t) };
         } else if (/^<svg[\s>]/i.test(t)) {
           out = { src: null, text: svgText(t) };
@@ -308,7 +318,7 @@ export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl }
           const body = await res.text();
           if (body.length > 2 * 1024 * 1024) return null;
           let j = null;
-          try { j = JSON.parse(body.trim()); } catch { j = null; }
+          j = parseJsonLoose(body.trim());
           if (j) out = fromMetadata(j);
           else if (/^\s*<svg[\s>]/i.test(body)) out = { src: url, text: svgText(body) };
           else if (type.startsWith('text/plain')) out = { src: null, text: cleanText(body) };

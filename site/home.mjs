@@ -69,9 +69,16 @@ function argValue(v, names) {
   return ADDR.test(s) ? walletLabel(s, names) : s;
 }
 
+// The actor of an event: the app's own name when the app itself is the actor
+// (a self-attributed event), else the wallet (ENS name checked both ways, or shortened).
+export function actorLabel(ev, apps, names) {
+  const who = String(ev?.person || ev?.app || '').toLowerCase();
+  return who && who === String(ev?.app || '').toLowerCase() ? appName(apps, who) : walletLabel(who, names);
+}
+
 // Fill "{field}" placeholders. Result is plain text; caller writes it as a text node.
 export function fillTemplate(tpl, ev, apps, names) {
-  const person = walletLabel(ev.person || ev.app, names);
+  const person = actorLabel(ev, apps, names);
   const app = appName(apps, ev.app);
   let missing = false;
   const out = String(tpl).replace(/\{([A-Za-z0-9_]+)\}/g, (_, k) => {
@@ -88,7 +95,7 @@ export function fillTemplate(tpl, ev, apps, names) {
 
 export function describeEvent(ev, apps, names) {
   const app = appName(apps, ev.app);
-  const person = walletLabel(ev.person || ev.app, names);
+  const person = actorLabel(ev, apps, names);
   if (isMint(ev)) {
     const id = ev.tokenId ?? ev.args?.tokenId ?? ev.args?.id;
     return id != null ? `${person} minted ${app} #${id}` : `${person} minted ${app}`;
@@ -341,7 +348,9 @@ function appCard(doc, { addr, app, recent, contracts }, media) {
   const site = safeUrl(app.siteUrl);
   const line = typeof app.description === 'string' && app.description.trim() ? app.description.trim() : null;
   return h(doc, 'li', { class: 'card' },
-    h(doc, 'a', { href: `#/app/${addr}`, class: 'shot' }, src ? img(doc, src, `screenshot of ${name}`) : nameTile(doc, name)),
+    // The tile's own text is aria-hidden, so the link carries the name itself.
+    h(doc, 'a', { href: `#/app/${addr}`, class: 'shot', 'aria-label': src ? null : `View ${name}` },
+      src ? img(doc, src, `screenshot of ${name}`) : nameTile(doc, name)),
     h(doc, 'div', { class: 'card-body' },
       link(doc, `#/app/${addr}`, name, 'name'),
       line ? h(doc, 'p', { class: 'line' }, line) : null,
@@ -415,7 +424,7 @@ export function feedItem(doc, it, apps, media, names, now, ctx = {}) {
   return h(doc, 'li', { class: cls },
     h(doc, 'div', { class: 'meta' },
       link(doc, `#/app/${it.app}`, name, 'name'),
-      h(doc, 'span', { class: 'label', title: it.block != null ? `block ${it.block}` : 'block unknown' }, timeText(it.time, now))),
+      h(doc, 'span', { class: 'label', 'data-time': num(it.time), title: it.block != null ? `block ${it.block}` : 'block unknown' }, timeText(it.time, now))),
     pic,
     clampText(doc, 'p', 'sentence', sentence),
     h(doc, 'div', { class: 'links' },
@@ -424,6 +433,18 @@ export function feedItem(doc, it, apps, media, names, now, ctx = {}) {
       ...contractLinks,
       site ? link(doc, site, 'site', 'btn', true) : null,
       tx ? link(doc, tx, 'tx', 'btn', true) : null));
+}
+
+// "x ago" labels age in place while a page stays open: every [data-time] label under
+// root is rewritten from `now` (the visitor's clock). Returns how many labels changed.
+export function updateTimes(root, now = Math.floor(Date.now() / 1000)) {
+  let changed = 0;
+  const labels = typeof root?.querySelectorAll === 'function' ? root.querySelectorAll('[data-time]') : [];
+  for (const el of labels) {
+    const text = timeText(el.getAttribute('data-time'), now);
+    if (el.textContent !== text) { el.textContent = text; changed++; }
+  }
+  return changed;
 }
 
 export function etherscanAddr(a) {
@@ -478,7 +499,7 @@ export function renderHome(root, opts = {}) {
   const limit = opts.limit ?? 200;
 
   const ranked = rankApps(apps, events, now, opts.activity);
-  const strip = h(doc, 'section', { class: 'strip', 'aria-label': 'apps to play with' },
+  let strip = h(doc, 'section', { class: 'strip', 'aria-label': 'apps to play with' },
     h(doc, 'h2', { class: 'strip-title' }, 'apps to play with'));
   if (ranked.length) {
     const ul = h(doc, 'ul', { class: 'cards' });
@@ -493,15 +514,24 @@ export function renderHome(root, opts = {}) {
   const pages = Math.max(1, Math.ceil(total / limit));
   const pageNo = Math.min(Math.max(1, num(opts.pageNo) ?? 1), pages);
   const start = (pageNo - 1) * limit;
-  const sec = h(doc, 'section', { class: 'feed', 'aria-label': 'feed' });
+  let sec = h(doc, 'section', { class: 'feed', 'aria-label': 'feed' });
   const bar = statusBar(doc, opts.status, opts.onRetry);
   if (bar) sec.appendChild(bar);
+  // What the strip and the rows show, so a background read that changes neither keeps
+  // the visitor's place: only the status line is swapped (see keepPlace below).
+  strip.homeSig = JSON.stringify(ranked.map((r) => [r.addr, r.recent, appName({ [r.addr]: r.app }, r.addr),
+    r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
+  const pageItems = feed.slice(start, start + limit);
+  sec.homeSig = JSON.stringify([pageNo, pages, total, start, pageItems.map((it) => [it.kind, it.app, it.block, it.logIndex, it.tx ?? null, it.time ?? null,
+    it.kind === 'launch' ? [it.contracts, previewOf(it.app, apps[it.app], media)] : [describeEvent(it, apps, names), it.person ?? null,
+      mintId(it) != null ? media[`mint:${String(it.app).toLowerCase()}:${mintId(it)}`] ?? null : null],
+    appName(apps, it.app), apps[it.app]?.siteUrl ?? null, (it.person || it.app) && isAddress(it.person || it.app) ? walletLabel(it.person || it.app, names) : null])]);
   if (feed.length) {
     const ol = h(doc, 'ol', { class: 'items', start: start + 1 });
     // The first few mint pictures load at once; later art is lazy (and looked up as it nears view).
     let mints = 0;
     const eagerMints = opts.eagerMints ?? 3;
-    for (const it of feed.slice(start, start + limit)) {
+    for (const it of pageItems) {
       const nft = it.kind === 'event' && isMint(it) && mintId(it) != null;
       const ctx = { loader: opts.mintLoader, onMedia: opts.onMedia, eager: nft && mints < eagerMints };
       if (nft) mints++;
@@ -517,8 +547,71 @@ export function renderHome(root, opts = {}) {
   } else {
     sec.appendChild(h(doc, 'p', { class: 'empty' }, 'nothing in the feed yet'));
   }
-  root.replaceChildren(strip, sec);
+  ({ strip, sec } = keepPlace(root, strip, sec, bar));
   return { apps: ranked.length, items: total, launches: feed.filter((i) => i.kind === 'launch').length, page: pageNo };
+}
+
+// parent.replaceChild(next, old) (or remove old when next is null), with a fallback for
+// minimal DOMs that only have replaceChildren.
+function swap(parent, next, old) {
+  if (next && typeof parent.replaceChild === 'function') { parent.replaceChild(next, old); return; }
+  if (!next && typeof old.remove === 'function') { old.remove(); return; }
+  parent.replaceChildren(...Array.from(parent.childNodes || []).flatMap((k) => (k === old ? (next ? [next] : []) : [k])));
+}
+
+// Put a new home render into root without losing the visitor's place.
+// - Unchanged strip (same cards, order, counts): the old strip element stays, with its
+//   scroll position and any focused link.
+// - Unchanged rows: the old rows stay (open "more" toggles, loaded pictures, focus);
+//   only the status line is replaced.
+// - Changed: the new elements go in, the strip keeps its scrollLeft, and focus returns
+//   to the same control by its destination (href) or, for buttons, its class and label.
+function keepPlace(root, strip, sec, bar) {
+  const doc = root.ownerDocument;
+  const kids = Array.from(root.childNodes || []);
+  const oldStrip = kids.find((k) => k && k.homeSig !== undefined && k !== strip && /\bstrip\b/.test(k.className || ''));
+  const oldSec = kids.find((k) => k && k.homeSig !== undefined && /\bfeed\b/.test(k.className || ''));
+  const active = doc?.activeElement;
+  const within = active && typeof root.contains === 'function' && active !== root && root.contains(active);
+  const was = within ? { href: active.getAttribute?.('href'), cls: active.className, text: active.textContent,
+    tag: active.tagName, inStrip: Boolean(oldStrip?.contains?.(active)) } : null;
+  const oldCards = oldStrip?.querySelector?.('.cards');
+  const scrollLeft = oldCards ? oldCards.scrollLeft : 0;
+  if (oldStrip && oldStrip.homeSig === strip.homeSig) strip = oldStrip;
+  if (oldSec && oldSec.homeSig === sec.homeSig) {
+    // Swap only the status line; the rows are never detached (detaching drops focus).
+    const oldBar = Array.from(oldSec.childNodes || []).find((k) => /\bstatus\b/.test(k?.className || ''));
+    if (oldBar && bar) swap(oldSec, bar, oldBar);
+    else if (oldBar) swap(oldSec, null, oldBar);
+    else if (bar) {
+      if (typeof oldSec.insertBefore === 'function') oldSec.insertBefore(bar, oldSec.firstChild || null);
+      else oldSec.replaceChildren(bar, ...Array.from(oldSec.childNodes || []));
+    }
+    sec = oldSec;
+  }
+  // Replace only what changed, so a kept strip is never detached (that resets its scroll).
+  if (kids.length === 2 && kids[0] === strip && kids[1] === sec) { /* nothing to place */ }
+  else if (kids.length === 2 && kids[0] === strip) swap(root, sec, kids[1]);
+  else if (kids.length === 2 && kids[1] === sec) swap(root, strip, kids[0]);
+  else root.replaceChildren(strip, sec);
+  const cards = strip.querySelector?.('.cards');
+  if (cards && cards !== oldCards && scrollLeft) cards.scrollLeft = scrollLeft;
+  if (was && !(typeof root.contains === 'function' && root.contains(doc.activeElement))) {
+    const scope = was.inStrip ? strip : sec;
+    const all = Array.from(scope.querySelectorAll?.(was.tag === 'A' ? 'a[href]' : 'button') || []);
+    const match = all.find((e) => (was.href != null ? e.getAttribute('href') === was.href : e.textContent === was.text) && e.className === was.cls) ||
+      all.find((e) => was.href != null && e.getAttribute('href') === was.href);
+    if (match) {
+      match.focus?.({ preventScroll: true });
+      if (was.inStrip && cards) {
+        // The same card may have moved: bring it back into the strip's view.
+        const card = match.closest?.('.card');
+        const r = card?.getBoundingClientRect?.(); const box = cards.getBoundingClientRect?.();
+        if (r && box && (r.left < box.left || r.right > box.right)) cards.scrollLeft += r.left - box.left;
+      }
+    }
+  }
+  return { strip, sec };
 }
 
 // ---------- startup (browser only) ----------
@@ -800,6 +893,13 @@ export async function start(root, win = globalThis) {
   ready = true;
   if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = draw; o.renderHome = renderHome; }
   draw();
+  // Age the visible "x ago" labels in place (no redraw, focus untouched), every 15 s and
+  // whenever the page becomes visible again.
+  const tick = () => { state.now = clock(); updateTimes(root, state.now); };
+  if (typeof win.setInterval === 'function') state.ticker = win.setInterval(tick, 15000);
+  win.document?.addEventListener?.('visibilitychange', () => { if (win.document.visibilityState !== 'hidden') tick(); });
+  win.addEventListener?.('pageshow', tick);
+  win.addEventListener?.('focus', tick);
   win.addEventListener?.('hashchange', () => {
     draw(); win.scrollTo?.(0, 0);
     // A route change moves focus to the new page's heading (or <main>), so keyboard and

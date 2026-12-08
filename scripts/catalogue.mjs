@@ -50,7 +50,7 @@ export const PLAYABLE_LINES = {
   '0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2': 'fivewords: five strangers write one image prompt, one word each, and the IMD swarm draws it.',
   '0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5': 'The IMD Daily: newspaper issues published onchain as ERC-1155 collectible copies.',
   '0x3343692c3667852a1d4a7d8052c24862e6c523c0': 'The IMD Daily vault: the contract that holds what copies of The IMD Daily collect for the publisher.',
-  '0xa6c835f3791bea91820267155e1291b752128376': 'Swarmvent Calendar: an onchain advent calendar whose 24 doors open on December 1–24; elves add a word to each day’s door and the IMD swarm draws its artwork.',
+  '0xa6c835f3791bea91820267155e1291b752128376': 'One onchain door a day, December 1–24.',
 };
 
 // Lays site/written.json (contract -> {description, siteUrl, templates}) over apps.
