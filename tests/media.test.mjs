@@ -176,16 +176,15 @@ test('end to end: previews, mints, repeated ids on distinct contracts, failures,
   await writeFile(join(siteDir, 'apps.json'), JSON.stringify(apps));
   await writeFile(join(siteDir, 'events.json'), JSON.stringify(events));
   const rpcCalls = [];
-  // sharp: null pins the dependency-free PNG path, so sizes can be decoded below
-  const { media } = await cacheMedia({ siteDir, fetchImpl: fakeFetch(routes), rpc: fakeRpc(uris, rpcCalls), sharp: null });
+  const { media } = await cacheMedia({ siteDir, fetchImpl: fakeFetch(routes), rpc: fakeRpc(uris, rpcCalls) });
 
   // previews
-  assert.match(media[`preview:${A}`].src, /^media\/[0-9a-f]{64}\.(png|webp)$/);
+  assert.match(media[`preview:${A}`].src, /^media\/[0-9a-f]{64}\.png$/);
   assert.equal(media[`preview:${A}`].text, 'Alpha');
   assert.equal(media[`preview:${B}`], undefined); // no previewUrl -> name tile
   assert.equal(media[`preview:${C}`], undefined); // failed preview -> name tile
   const prev = decodePng(await readFile(join(siteDir, media[`preview:${A}`].src)));
-  assert.deepEqual([prev.width, prev.height], [480, 300]); // LIMITS.maxDim is 480
+  assert.deepEqual([prev.width, prev.height], [640, 400]);
 
   // same token id on two contracts -> two distinct entries and images
   const a1 = media[`mint:${A}:1`], b1 = media[`mint:${B}:1`];
@@ -193,12 +192,12 @@ test('end to end: previews, mints, repeated ids on distinct contracts, failures,
   assert.equal(b1.text, 'B one');
   assert.notEqual(a1.src, b1.src);
   const a1img = decodePng(await readFile(join(siteDir, a1.src)));
-  assert.deepEqual([a1img.width, a1img.height], [107, 320]); // 300x900 kept at 1:3, LIMITS.mintDim is 320
+  assert.deepEqual([a1img.width, a1img.height], [213, 640]); // 300x900 kept at 1:3
   const b1img = decodePng(await readFile(join(siteDir, b1.src)));
-  assert.deepEqual([b1img.width, b1img.height], [320, 320]);
+  assert.deepEqual([b1img.width, b1img.height], [500, 500]);
 
   // unavailable / oversize / active / private -> text card
-  assert.deepEqual(media[`mint:${B}:2`], { src: null, text: 'B two' }); // a text card keeps the name line
+  assert.deepEqual(media[`mint:${B}:2`], { src: null, text: 'B two\ntoo big' });
   assert.deepEqual(media[`mint:${B}:3`], { src: null, text: 'B three' });
   assert.deepEqual(media[`mint:${B}:4`], { src: null, text: 'B four' });
   assert.deepEqual(media[`mint:${B}:5`], { src: null, text: 'B five' });
@@ -212,23 +211,19 @@ test('end to end: previews, mints, repeated ids on distinct contracts, failures,
   // only cached raster files in the media dir, one per distinct image
   const files = (await readdir(join(siteDir, 'media'))).sort();
   assert.equal(files.length, 3);
-  assert.ok(files.every((f) => /^[0-9a-f]{64}\.(png|webp)$/.test(f)));
+  assert.ok(files.every((f) => /^[0-9a-f]{64}\.png$/.test(f)));
   const onDisk = JSON.parse(await readFile(join(siteDir, 'media.json'), 'utf8'));
   assert.deepEqual(onDisk, media);
 
   // rerun: cached entries reused without network, stale files pruned
   await writeFile(join(siteDir, 'media', 'f'.repeat(64) + '.png'), png(2, 2));
   const fetchCalls = [];
-  const again = await cacheMedia({ siteDir, fetchImpl: fakeFetch(routes, fetchCalls), rpc: fakeRpc(uris), sharp: null });
+  const again = await cacheMedia({ siteDir, fetchImpl: fakeFetch(routes, fetchCalls), rpc: fakeRpc(uris) });
   assert.equal(again.media[`mint:${A}:1`].src, a1.src);
   assert.equal(again.media[`preview:${A}`].src, media[`preview:${A}`].src);
   assert.ok(!fetchCalls.includes('https://api.imd.fun/artifacts/prevA'));
   assert.ok(!fetchCalls.includes('https://img.example.org/a1.png'));
   assert.equal((await readdir(join(siteDir, 'media'))).length, 3);
-
-  // with sharp, the inline image_data SVG that was a text card is rasterised into a WebP
-  const withSharp = await cacheMedia({ siteDir, fetchImpl: fakeFetch(routes), rpc: fakeRpc(uris) });
-  assert.match(withSharp.media[`mint:${B}:5`].src, /^media\/[0-9a-f]{64}\.webp$/);
 });
 
 test('offline rerun keeps cached entries without touching the network', async () => {

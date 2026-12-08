@@ -7,6 +7,7 @@
 //   node scripts/catalogue.mjs            build and write
 //   node scripts/catalogue.mjs --dry      build and print the report only
 //   --abi-budget=<seconds>                stop Sourcify lookups after this long (rest: unchecked)
+//   --overlay                             offline: reapply written.json to the committed apps.json
 //   --refetch-abis                        look up ABIs already present in site/abis.json again
 //
 // A summary report is written to stdout as JSON; docs/catalogue.md records the last real run.
@@ -16,7 +17,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const API = 'https://api.imd.fun';
-export const SOURCIFY = 'https://sourcify.dev/server/files/any/1/';
+export const SOURCIFY = 'https://sourcify.dev/server/v2/contract/1/';
+export const SOURCIFY_QUERY = '?fields=abi';
 export const RPC = 'https://rpc.mevblocker.io';
 export const CHAIN_ID = 1;
 
@@ -33,11 +35,53 @@ export const SITE_MAP = {};
 // Reviewed text the requester gave verbatim. Applied only when the ABI really has the event.
 export const REVIEWED = {
   changeme: { templates: { Contributed: '{contributor} made a wish: {wish}' } },
+  fivewords: { templates: {
+    WordAdded: '{wallet} wrote the word "{word}" into image {image} of {app}',
+    ImageOrdered: '{payer} asked the swarm to draw image {image} of {app}',
+    ImageDelivered: 'the swarm drew image {image} of {app}',
+  } },
 };
+
+// One-line descriptions for the playable apps (those with a site), each read from the
+// launch's sourceRepoUrl README (see docs/written.md). Applied only where none is set.
+export const PLAYABLE_LINES = {
+  '0x512c9c2f5705fa0f049df5f47192f38edc1afa54': 'Flash loan arbitrage: an executor that borrows, swaps two to four times and repays in one transaction, or reverts.',
+  '0x23356e4960e00314949049ecf4651bd284294639': 'changeme: a website anyone can change by contributing a short wish; each wish mints a receipt and the swarm rebuilds the page.',
+  '0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2': 'fivewords: five strangers write one image prompt, one word each, and the IMD swarm draws it.',
+  '0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5': 'The IMD Daily: newspaper issues published onchain as ERC-1155 collectible copies.',
+  '0x3343692c3667852a1d4a7d8052c24862e6c523c0': 'The IMD Daily vault: the contract that holds what copies of The IMD Daily collect for the publisher.',
+  '0xa6c835f3791bea91820267155e1291b752128376': 'Swarmvent Calendar: an onchain advent calendar whose 24 doors open on December 1–24; elves add a word to each day’s door and the IMD swarm draws its artwork.',
+};
+
+// Lays site/written.json (contract -> {description, siteUrl, templates}) over apps.
+// A null or missing field keeps what apps.json had (real previews, templates, site links).
+// Only plain strings and https site URLs are taken; unknown contracts are ignored.
+export function applyWritten(apps, written, playable = PLAYABLE_LINES) {
+  let applied = 0;
+  if (written && typeof written === 'object' && !Array.isArray(written)) {
+    for (const [k, w] of Object.entries(written)) {
+      const a = apps[String(k).toLowerCase()];
+      if (!a || !w || typeof w !== 'object') continue;
+      applied++;
+      if (typeof w.description === 'string' && w.description.trim()) a.description = w.description.trim();
+      if (typeof w.siteUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(w.siteUrl.trim())) a.siteUrl = w.siteUrl.trim().replace(/\/+$/, '');
+      if (w.templates && typeof w.templates === 'object' && !Array.isArray(w.templates)) {
+        a.templates = { ...(a.templates && typeof a.templates === 'object' ? a.templates : {}) };
+        for (const [ev, t] of Object.entries(w.templates)) if (typeof t === 'string' && t.trim()) a.templates[ev] = t;
+      }
+    }
+  }
+  for (const [k, line] of Object.entries(playable || {})) {
+    const a = apps[k];
+    if (a && !a.description && typeof line === 'string') a.description = line;
+  }
+  return applied;
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const APPS_PATH = path.join(ROOT, 'site', 'apps.json');
 const ABIS_PATH = path.join(ROOT, 'site', 'abis.json');
+const WRITTEN_PATH = path.join(ROOT, 'site', 'written.json');
 
 const lower = (s) => (typeof s === 'string' ? s.toLowerCase() : s);
 export const norm = (s) => (typeof s === 'string' ? s.toLowerCase().replace(/[^a-z0-9]/g, '') : '');
@@ -194,6 +238,7 @@ export function joinSites(apps, sites, siteMap = SITE_MAP) {
 
 // Sourcify returns {status, files:[{name, path, content}]}; the ABI is metadata.json output.abi.
 export function abiFromSourcify(body) {
+  if (body && Array.isArray(body.abi)) return body.abi; // v2 /contract/1/<addr>?fields=abi
   const files = body && Array.isArray(body.files) ? body.files : Array.isArray(body) ? body : null;
   if (!files) return null;
   const meta = files.find((f) => f && f.name === 'metadata.json') || files.find((f) => /metadata\.json$/.test(f?.path || ''));
@@ -230,7 +275,7 @@ export async function fetchAbis(addresses, fetchJson, prior = {}, opts = {}) {
     if (!refetch && Array.isArray(prior[addr])) { abis[addr] = prior[addr]; return; }
     if (now() - start > budgetMs) { unchecked.push(addr); return; }
     try {
-      const body = await fetchJson(SOURCIFY + addr, { allow404: true });
+      const body = await fetchJson(SOURCIFY + addr + SOURCIFY_QUERY, { allow404: true });
       const abi = body ? abiFromSourcify(body) : null;
       if (abi) abis[addr] = abi; else missing.push(addr);
     } catch {
@@ -286,9 +331,10 @@ export function eventNames(abi) {
 export function applyReviewed(apps, abis) {
   for (const [addr, a] of Object.entries(apps)) {
     const key = norm(a.launchSlug) || norm(a.name);
-    const hit = Object.entries(MAKERS).find(([k]) => k === key || norm(a.name) === k);
-    if (hit) a.maker = hit[1];
-    const rev = REVIEWED[key] || REVIEWED[norm(a.name)];
+    // Maker only for apps named exactly changeme / fivewords; no other maker is guessed.
+    const hit = Object.entries(MAKERS).find(([k]) => norm(a.name) === k);
+    a.maker = hit ? hit[1] : null;
+    const rev = REVIEWED[norm(a.name)] || REVIEWED[key];
     if (!rev) continue;
     const ev = eventNames(abis[addr]);
     for (const [name, t] of Object.entries(rev.templates || {})) {
@@ -299,7 +345,7 @@ export function applyReviewed(apps, abis) {
 
 // ---------------------------------------------------------------- build
 
-export async function build({ fetchJson, rpcCall, priorApps = {}, priorAbis = {}, abiOptions = {} }) {
+export async function build({ fetchJson, rpcCall, priorApps = {}, priorAbis = {}, abiOptions = {}, written = null }) {
   const report = { builtAt: new Date().toISOString(), unavailable: [] };
   const { launches, pages, duplicates } = await fetchLaunches(fetchJson);
   report.launchPages = pages;
@@ -333,6 +379,7 @@ export async function build({ fetchJson, rpcCall, priorApps = {}, priorAbis = {}
   mergePrior(apps, priorApps, { knownLaunchNumbers: known });
   for (const addr of Object.keys(apps)) if (!abis[addr] && Array.isArray(priorAbis[addr])) abis[addr] = priorAbis[addr];
   applyReviewed(apps, abis);
+  report.writtenApplied = applyWritten(apps, written);
   return { apps: sortApps(apps), abis: sortKeys(abis), report };
 }
 
@@ -373,6 +420,18 @@ export function makeRpc(fetchImpl = fetch, url = RPC) {
   };
 }
 
+export function catalogueCounts(apps, written, applied) {
+  const v = Object.values(apps);
+  return {
+    contracts: v.length,
+    launches: new Set(v.map((a) => a.launchNumber)).size,
+    contractsWithSite: v.filter((a) => a.siteUrl).length,
+    sites: new Set(v.map((a) => a.siteUrl).filter(Boolean)).size,
+    reviewedApps: applied ?? Object.keys(written || {}).length,
+    described: v.filter((a) => a.description).length,
+  };
+}
+
 async function readJson(p) {
   try { return JSON.parse(await fs.readFile(p, 'utf8')); } catch { return {}; }
 }
@@ -381,6 +440,15 @@ async function main() {
   const dry = process.argv.includes('--dry');
   const priorApps = await readJson(APPS_PATH);
   const priorAbis = await readJson(ABIS_PATH);
+  const written = await readJson(WRITTEN_PATH);
+  if (process.argv.includes('--overlay')) {
+    // Offline: reapply reviewed text and written.json to the committed apps.json only.
+    applyReviewed(priorApps, priorAbis);
+    const n = applyWritten(priorApps, written);
+    if (!dry) await fs.writeFile(APPS_PATH, JSON.stringify(priorApps, null, 2) + '\n');
+    console.log(JSON.stringify(catalogueCounts(priorApps, written, n), null, 2));
+    return;
+  }
   let result;
   try {
     const budgetArg = process.argv.find((a) => a.startsWith('--abi-budget='));
@@ -388,7 +456,7 @@ async function main() {
       refetch: process.argv.includes('--refetch-abis'),
       budgetMs: budgetArg ? Number(budgetArg.split('=')[1]) * 1000 : Infinity,
     };
-    result = await build({ fetchJson: makeFetchJson(), rpcCall: makeRpc(), priorApps, priorAbis, abiOptions });
+    result = await build({ fetchJson: makeFetchJson(), rpcCall: makeRpc(), priorApps, priorAbis, abiOptions, written });
   } catch (e) {
     // Failed refresh: the prior apps.json / abis.json stay as they are.
     console.error(`catalogue: refresh failed, kept prior files: ${e.message}`);

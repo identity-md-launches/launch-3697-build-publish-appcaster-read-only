@@ -21,18 +21,7 @@ export function decodeAbiString(hex, maxLen = 4 * 1024 * 1024) {
 
 export function makeRpc({ url = DEFAULT_RPC, fetchImpl = globalThis.fetch, timeoutMs = 15000 } = {}) {
   let id = 0;
-  // HTTP 429 (rate limit) is retried with a growing pause; anything else fails at once
   return async function rpc(method, params) {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await once(method, params);
-      } catch (e) {
-        if (!/rpc HTTP 429/.test(e.message) || attempt >= 4) throw e;
-        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
-      }
-    }
-  };
-  async function once(method, params) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -48,7 +37,7 @@ export function makeRpc({ url = DEFAULT_RPC, fetchImpl = globalThis.fetch, timeo
     } finally {
       clearTimeout(timer);
     }
-  }
+  };
 }
 
 /** Read the token's URI at `block` (falling back to latest), trying tokenURI then uri. */

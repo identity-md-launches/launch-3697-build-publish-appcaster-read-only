@@ -12,7 +12,7 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-3652-flashloanarbitrage",
     "sourceCommit": "4252862a5f47bff2c19ca22c439c4581a4bf132e",
     "previewUrl": "https://api.imd.fun/artifacts/a4ff3e8492d8cc38d78a0fdb3d2955ea305cbe1cdd243d9edf3e12b7bb82faec",
-    "description": "A flash-loan executor that borrows, swaps two to four times and repays in one transaction.",
+    "description": "Flash loan arbitrage: an executor that borrows, swaps two to four times and repays in one transaction, or reverts.",
     "maker": null,
     "templates": {},
     "createdAt": "2026-12-05T20:19:12.144Z"
@@ -30,12 +30,10 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-3609-workflow-contract-stage-context",
     "sourceCommit": "e39e30dbcdb197dea7d43357eef35eeb94a332a8",
     "previewUrl": "https://api.imd.fun/artifacts/06174d2093f320b4abd7a3b1e68b6958ea9c73d7d4e222be8bb068e2bbdff5af",
-    "description": "A website anyone can change: contribute a short wish and the swarm rebuilds the page.",
+    "description": "changeme: a website anyone can change by contributing a short wish; each wish mints a receipt and the swarm rebuilds the page.",
     "maker": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
     "templates": {
-      "Contributed": "{contributor} made a wish: {wish}",
-      "RoundBuilt": "{app} rebuilt the page for round {round}",
-      "WishOmitted": "A wish in round {round} of {app} was left out"
+      "Contributed": "{contributor} made a wish: {wish}"
     },
     "createdAt": "2026-12-03T05:52:24.228Z"
   },
@@ -48,14 +46,15 @@
     "launchBlock": 26531275,
     "launchTime": 1796080007,
     "launchTx": "0xe0508890b8fb56958d1c8c33a404a2b6d0e54be82e855a31c8984dd7a36f3acd",
-    "siteUrl": null,
+    "siteUrl": "https://swarmvent.imd.site",
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-3555-swarmventcalendar",
     "sourceCommit": "9030b81671df6082ed821e1b2384381d5ff434ac",
-    "previewUrl": null,
-    "description": null,
+    "previewUrl": "https://api.imd.fun/artifacts/f5e37edd5b4d9cc6872c1f30a9e498c399e918d42b5f552d69314795a18bfe9f",
+    "description": "Swarmvent Calendar: an onchain advent calendar whose 24 doors open on December 1–24; elves add a word to each day’s door and the IMD swarm draws its artwork.",
     "maker": null,
     "templates": {},
-    "createdAt": "2026-11-30T23:05:35.807Z"
+    "createdAt": "2026-11-30T23:05:35.807Z",
+    "siteOverride": true
   },
   "0xa1988b43dafb75f25adfaa6752bdc5d966038e98": {
     "name": "ImdPicksEscrow",
@@ -106,12 +105,12 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-3460-workflow-contract-stage-context",
     "sourceCommit": "29c4264743a89978beb3af53dc78fcded3ffe804",
     "previewUrl": "https://api.imd.fun/artifacts/9eaa843cb1616c68d83caf8f7b1ee79407a6e2b46c67c74cbe7c0c851e699742",
-    "description": "Five strangers write one image prompt, one word each, and the IMD swarm draws it.",
+    "description": "fivewords: five strangers write one image prompt, one word each, and the IMD swarm draws it.",
     "maker": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
     "templates": {
-      "WordAdded": "{wallet} added the word “{word}” to image {image}",
-      "ImageDelivered": "The swarm drew image {image} in {app}",
-      "ImageOrdered": "{payer} ordered image {image} from {app}"
+      "WordAdded": "{wallet} wrote the word \"{word}\" into image {image} of {app}",
+      "ImageOrdered": "{payer} asked the swarm to draw image {image} of {app}",
+      "ImageDelivered": "the swarm drew image {image} of {app}"
     },
     "createdAt": "2026-11-26T04:23:49.515Z"
   },
@@ -740,16 +739,15 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-2843-launch-imduel-imduel-launch-json",
     "sourceCommit": "26db0b3fae25495b9f4abe1069a375c7752ef6f6",
     "previewUrl": null,
-    "description": "Chess played by swaps: trades through the IMDuel pool bid on and play the next move.",
+    "description": "IMDuel: chess played by swaps, where each swap bids on or plays the next move.",
     "maker": null,
     "templates": {
-      "Moved": "{owner} played move {ply} in IMDuel game {gameNo}",
-      "Bid": "{owner} bid on move {ply} in IMDuel game {gameNo}",
-      "GameStarted": "IMDuel game {gameNo} started",
-      "GameOver": "IMDuel game {gameNo} ended after {plies} moves",
-      "HookSwap": "{sender} swapped through {app}",
-      "MatePaid": "{owner} was paid for checkmate in IMDuel game {gameNo}",
-      "Withdrawn": "{who} withdrew from {app}"
+      "Moved": "{owner} played move {ply} in game {gameNo} of {app}",
+      "Bid": "{owner} bid on move {ply} in game {gameNo} of {app}",
+      "MatePaid": "{owner} gave checkmate in game {gameNo} of {app}",
+      "GameStarted": "{app} started game {gameNo}",
+      "GameOver": "{app} finished game {gameNo} after {plies} moves",
+      "HookSwap": "{sender} swapped on {app}"
     },
     "createdAt": "2026-11-01T19:34:55.674Z"
   },
@@ -2152,7 +2150,7 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-2368-the-imd-daily",
     "sourceCommit": "d5063fa05882a292f2dccf9defeb57c09bcb9387",
     "previewUrl": "https://api.imd.fun/artifacts/ea2eded205369b02f1441649210f573eccd90614ddfefc4e3c48cb8022ad17e9",
-    "description": "The vault contract behind The IMD Daily newspaper collectibles.",
+    "description": "The IMD Daily vault: the contract that holds what copies of The IMD Daily collect for the publisher.",
     "maker": null,
     "templates": {},
     "createdAt": "2026-10-21T07:07:44.093Z"
@@ -2170,12 +2168,9 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-2368-the-imd-daily",
     "sourceCommit": "d5063fa05882a292f2dccf9defeb57c09bcb9387",
     "previewUrl": "https://api.imd.fun/artifacts/ea2eded205369b02f1441649210f573eccd90614ddfefc4e3c48cb8022ad17e9",
-    "description": "The IMD Daily: non-upgradeable ERC-1155 newspaper collectibles on Ethereum.",
+    "description": "The IMD Daily: newspaper issues published onchain as ERC-1155 collectible copies.",
     "maker": null,
-    "templates": {
-      "CopiesMinted": "{recipient} collected issue #{issueId} of The IMD Daily",
-      "IssuePublished": "The IMD Daily published issue #{issueId}"
-    },
+    "templates": {},
     "createdAt": "2026-10-21T07:07:44.093Z"
   },
   "0x8309e5734cb8df4139878c74e2114a87ebc2af5c": {
@@ -3127,21 +3122,15 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-2260-build-hamster-hour-v2",
     "sourceCommit": "49f53ca0f278fe4edf6431f68a51468552372af7",
     "previewUrl": null,
-    "description": "Pari-mutuel betting on the Squeekchain hamster wheel, settled by IMD oracle attestations.",
+    "description": "Hamster Hour: guess how far the Squeekchain hamster runs each hour and bet IMD on the result.",
     "maker": null,
     "templates": {
-      "BinaryBet": "{bettor} bet on hamster window {k} in {app}",
-      "TicketBought": "{bettor} bought a jackpot ticket for window {k}, guessing {guess}",
-      "Claimed": "{account} claimed winnings from window {k} in {app}",
-      "Withdrawn": "{account} withdrew from {app}",
-      "WindowCreated": "Hamster window {k} opened in {app}",
-      "Settled": "Hamster window {k} settled at {result} in {app}",
-      "JackpotFinalized": "The jackpot of window {k} in {app} closed with {winners} winners",
-      "LossHistory": "{app} recorded the losses of window {k}",
-      "OracleRequested": "{app} asked the oracle about window {k}",
-      "OracleRequestFailed": "The oracle request for window {k} in {app} failed",
-      "TimedOut": "Window {k} in {app} timed out",
-      "MarketVoided": "A market in window {k} of {app} was voided"
+      "TicketBought": "{bettor} guessed {guess} for hour {k} on {app}",
+      "BinaryBet": "{bettor} placed a bet on hour {k} on {app}",
+      "Claimed": "{account} collected winnings from hour {k} on {app}",
+      "Fed": "{from} fed the hamster on {app}",
+      "Settled": "{settler} settled hour {k} on {app}",
+      "WindowCreated": "{app} opened hour {k}"
     },
     "createdAt": "2026-10-19T21:47:06.928Z"
   },
@@ -4922,12 +4911,13 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-1716-keel-notes-erc-721-banknote",
     "sourceCommit": "406ca66d4b43aa3f2b61ede7189e6e83e3725814",
     "previewUrl": null,
-    "description": "ERC-721 banknotes for the Keel launchpad; a note can later be backed by a token.",
+    "description": "Keel Notes: ERC-721 banknotes for the Keel launchpad, each with onchain art.",
     "maker": null,
     "templates": {
-      "NoteMinted": "{to} printed Keel note #{noteId}",
-      "NoteUpgraded": "{creator} backed Keel note #{noteId} with {symbol}",
-      "MintOpenSet": "{app} changed whether minting is open"
+      "NoteMinted": "{to} minted Keel Note #{noteId}",
+      "NoteUpgraded": "{creator} upgraded Keel Note #{noteId} to back {symbol}",
+      "NoteRedeemed": "{owner} redeemed Keel Note #{noteId}",
+      "Transfer": "{to} minted {app} #{id}"
     },
     "createdAt": "2026-10-14T09:42:29.308Z"
   },
@@ -5772,17 +5762,13 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-1509-workflow-contract-stage-context",
     "sourceCommit": "e7a3968e3b4f655cc70d4d2ad6b67fc5c41f5f1f",
     "previewUrl": null,
-    "description": "A pyramid game of bricks: most of every brick is refundable and prizes come from other players' fees.",
+    "description": "Ponziramid: a pyramid game where players place bricks in rounds and the last brick of a round makes its pharaoh.",
     "maker": null,
     "templates": {
       "BrickPlaced": "{player} placed brick #{brickId} in round {roundId} of {app}",
-      "MortarAllocated": "Brick #{brickId} set its mortar in round {roundId} of {app}",
-      "BrickDeactivated": "Brick #{brickId} left the pyramid in {app}",
-      "BrickETHClaimed": "{player} claimed back brick #{brickId} in {app}",
-      "ETHClaimed": "{player} collected a refund from {app}",
-      "RoundStarted": "Round {roundId} of {app} started",
+      "BrickETHClaimed": "{player} claimed from brick #{brickId} in {app}",
       "RoundFinalized": "{pharaoh} became pharaoh of round {roundId} in {app}",
-      "DiamondDustRecycled": "Round {roundId} of {app} recycled its diamond dust"
+      "RoundStarted": "{app} started round {roundId}"
     },
     "createdAt": "2026-10-13T06:26:51.348Z"
   },
@@ -6789,12 +6775,12 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-1341-launch-bmc-illuminati-community",
     "sourceCommit": "2ed3ce6407811d4ac0d12e246075b154adf94257",
     "previewUrl": null,
-    "description": "The BMC Illuminati hook: part of each buy goes to the community wallet and part of each sale is burned.",
+    "description": "The Uniswap v4 hook of BMC Illuminati, which sends a share of each buy to the community wallet and burns a share of each sale.",
     "maker": null,
     "templates": {
-      "BuyFeeTaken": "A buy through {app} sent a fee to the community wallet",
-      "SellBurn": "A sale through {app} burned BMC",
-      "PoolAttached": "{app} attached its pool"
+      "SellBurn": "{app} burned BMC from a sale",
+      "BuyFeeTaken": "{app} sent a buy fee to the community wallet",
+      "FeesCollected": "{app} collected fees and burned BMC"
     },
     "createdAt": "2026-10-11T22:28:07.031Z"
   },
@@ -6829,20 +6815,13 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-1283-marginalia-x-com-marginalia-md-notes-mar",
     "sourceCommit": "f99868c781b4844b1e45837932ad73c790f7b288",
     "previewUrl": null,
-    "description": "Notes in the margin of every trade: buy MARG with a falsifiable call attached and get scored when it settles.",
+    "description": "Marginalia: post a public note with a market call in the margin of a trade, and get scored when it settles.",
     "maker": null,
     "templates": {
-      "NotePosted": "{author} posted a note in {app}: {text}",
-      "SwapFee": "{trader} traded through {app}",
-      "Accrued": "{app} added to the pot of day {day}",
-      "Sealed": "{author} sealed a thesis in {app}",
-      "Revealed": "A sealed thesis was revealed in {app}",
-      "ThesisReleased": "A thesis was released in {app}",
-      "ThesisForfeited": "A thesis was forfeited in {app}",
-      "Observed": "{app} observed the price behind a note",
-      "Settled": "{keeper} settled a note in {app}",
-      "DepositClaimed": "{to} took back a note deposit from {app}",
-      "RefundClaimed": "{wallet} claimed a refund from {app}"
+      "NotePosted": "{author} wrote a note: {text}",
+      "Sealed": "{author} sealed a note on {app}",
+      "Settled": "{keeper} settled a note on {app}",
+      "SwapFee": "{trader} traded on {app}"
     },
     "createdAt": "2026-10-11T13:39:23.057Z"
   },
@@ -7885,13 +7864,12 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-1076-pepeolithic-one-erc-721-contract",
     "sourceCommit": "504076cf80f1f8cc51c838c08e5ff7adfe9af37b",
     "previewUrl": null,
-    "description": "737 ERC-721 pieces of a wall painted live by workers, bought with ZTO.",
+    "description": "Pepeolithic: 737 numbered pieces of one cave wall painted live, each an ERC-721.",
     "maker": null,
     "templates": {
-      "Bought": "{buyer} bought piece #{id} of {app}",
-      "Claimed": "{wallet} claimed piece #{id} of {app}",
-      "Swept": "Piece #{id} of {app} was swept",
-      "UnclaimedReleased": "{app} released its unclaimed pieces"
+      "Bought": "{buyer} took Pepeolithic piece #{id}",
+      "Claimed": "{wallet} claimed Pepeolithic piece #{id}",
+      "Transfer": "{to} minted {app} #{id}"
     },
     "createdAt": "2026-10-08T19:01:02.508Z"
   },
@@ -7958,16 +7936,15 @@
     "launchBlock": 26147432,
     "launchTime": 1791459503,
     "launchTx": "0x091cf7f8c7452403bba49c9e7922a51dc86537020a2f5da456b705c23cdfb946",
-    "siteUrl": null,
+    "siteUrl": "https://og.sites.imd.fun",
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-1040-og-symbol-og-the-launch-s-standard-token",
     "sourceCommit": "2b618def940c6686b92f10261a03eaca29e8f8ce",
     "previewUrl": null,
-    "description": "The Uniswap v4 hook of the OG launch; it splits each swap fee between SPEPE rewards and the team.",
+    "description": "The Uniswap v4 hook of the OG token pool, which splits swap fees between holder rewards and the team.",
     "maker": null,
     "templates": {
-      "FeeSplit": "A swap through {app} split its fee between rewards and the team",
-      "TeamPaid": "{app} paid out the team share",
-      "PoolOpened": "The {app} pool opened"
+      "FeeSplit": "{router} routed a swap through the {app} pool",
+      "PoolOpened": "{app} opened its pool"
     },
     "createdAt": "2026-10-08T11:36:34.754Z"
   },

@@ -1,0 +1,186 @@
+// appcaster mint pictures: an image-only source check, the whole-picture figure with a
+// square plain-text fallback, and a deduplicated, bounded loader for mints entering view.
+// Read-only. Nothing here parses chain text as HTML: text goes in as text nodes, image
+// sources go in through setAttribute only after mintImageSrc accepted them.
+
+export const MAX_DATA_IMAGE = 512 * 1024;
+const DATA_IMAGE = /^data:image\/(png|jpeg|jpg|gif|webp|avif|svg\+xml)(;[a-z0-9=._+-]+)*(;base64)?,/i;
+
+/**
+ * An image source the page may load for a mint, else null:
+ *  - a bundled relative path (media/…), no scheme, no protocol-relative //host;
+ *  - a public https URL;
+ *  - a bounded data:image/(png|jpeg|gif|webp|avif|svg+xml) URI.
+ * Used for pictures only; ordinary links keep home.mjs's safeUrl (http(s) only).
+ */
+export function mintImageSrc(u) {
+  if (typeof u !== 'string') return null;
+  const s = u.trim();
+  if (!s || /[\u0000-\u001f\u007f]/.test(s)) return null;
+  if (/^data:/i.test(s)) {
+    if (s.length > MAX_DATA_IMAGE || !DATA_IMAGE.test(s)) return null;
+    if (/[\s<>"`\\]/.test(s)) return null;
+    return s;
+  }
+  if (/[\s<>"'`\\]/.test(s)) return null;
+  if (/^https:\/\/[^/?#\s]+/i.test(s)) {
+    let url;
+    try { url = new URL(s); } catch { return null; }
+    if (url.protocol !== 'https:' || url.username || url.password || !url.hostname.includes('.')) return null;
+    return s;
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s) || s.startsWith('//') || s.startsWith('/\\')) return null;
+  return s; // relative path to a picture copied into the site at build time
+}
+
+const cleanCardText = (t) => (typeof t === 'string' || typeof t === 'number')
+  ? String(t).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, 4000) : '';
+
+function el(doc, tag, cls, text) {
+  const e = doc.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.appendChild(doc.createTextNode(String(text)));
+  return e;
+}
+
+export const MORE_AT = 280;
+
+/** The first MORE_AT characters (code points), cut at a word end when one is near, plus "…". */
+export function shortText(text, max = MORE_AT) {
+  const chars = Array.from(String(text ?? ''));
+  if (chars.length <= max) return null;
+  let cut = chars.slice(0, max).join('');
+  const sp = cut.search(/\s\S*$/);
+  if (sp > max * 0.7) cut = cut.slice(0, sp);
+  return `${cut.replace(/\s+$/, '')}…`;
+}
+
+/**
+ * A <tag> holding chain text as a text node. Text longer than 280 characters shows its
+ * first 280 and a "more" button that reveals the rest ("less" folds it again).
+ */
+export function clampText(doc, tag, cls, text) {
+  const full = String(text ?? '');
+  const node = el(doc, tag, cls);
+  const short = shortText(full);
+  if (short == null) { node.appendChild(doc.createTextNode(full)); return node; }
+  const span = el(doc, 'span', 'clamped', short);
+  const btn = el(doc, 'button', 'more', 'more');
+  btn.setAttribute('type', 'button');
+  btn.setAttribute('aria-expanded', 'false');
+  if (typeof btn.addEventListener === 'function') {
+    btn.addEventListener('click', () => {
+      const open = btn.getAttribute('aria-expanded') !== 'true';
+      setChildren(span, [doc.createTextNode(open ? full : short)]);
+      setChildren(btn, [doc.createTextNode(open ? 'less' : 'more')]);
+      btn.setAttribute('aria-expanded', String(open));
+      node.setAttribute('data-open', String(open));
+    });
+  }
+  node.appendChild(span);
+  node.appendChild(doc.createTextNode(' '));
+  node.appendChild(btn);
+  return node;
+}
+
+/** Square plain-text card (the mint's own text, else its label). */
+export function textCard(doc, text, label) {
+  const fig = el(doc, 'figure', 'pic textcard');
+  fig.appendChild(clampText(doc, 'p', null, cleanCardText(text) || cleanCardText(label) || 'no picture'));
+  return fig;
+}
+
+function setChildren(node, kids) {
+  if (typeof node.replaceChildren === 'function') { node.replaceChildren(...kids); return; }
+  while (node.firstChild) node.removeChild(node.firstChild);
+  for (const k of kids) node.appendChild(k);
+}
+
+/** Turn `fig` into the square text card in place (keeps its place in the feed). */
+export function toTextCard(fig, text, label) {
+  const doc = fig.ownerDocument;
+  fig.className = 'pic textcard';
+  setChildren(fig, [clampText(doc, 'p', null, cleanCardText(text) || cleanCardText(label) || 'no picture')]);
+  return fig;
+}
+
+/**
+ * Fill `fig` with a mint's picture: the whole image in its own shape (CSS: contain, never
+ * cropped), or the square text card when there is no valid image or the image fails to load.
+ * m: {src, text} from media.json or live.mjs mintMedia. Returns true when an <img> was placed.
+ */
+export function fillMint(fig, m, { label = '', eager = false } = {}) {
+  const doc = fig.ownerDocument;
+  const src = m && typeof m === 'object' ? mintImageSrc(m.src) : null;
+  const text = m && typeof m === 'object' ? m.text : null;
+  if (!src) { toTextCard(fig, text, label); return false; }
+  const img = doc.createElement('img');
+  img.setAttribute('alt', label || 'minted picture');
+  img.setAttribute('loading', eager ? 'eager' : 'lazy');
+  img.setAttribute('decoding', 'async');
+  img.setAttribute('referrerpolicy', 'no-referrer');
+  if (typeof img.addEventListener === 'function') {
+    img.addEventListener('error', () => toTextCard(fig, text, label), { once: true });
+  }
+  img.setAttribute('src', src);
+  fig.className = 'pic mint-pic';
+  setChildren(fig, [img]);
+  return true;
+}
+
+/** A new figure for a mint with known media (null m -> text card). */
+export function mintFigure(doc, m, opts = {}) {
+  const fig = doc.createElement('figure');
+  fillMint(fig, m, opts);
+  return fig;
+}
+
+/**
+ * Deduplicated lookups with bounded concurrency.
+ * load(app, id) -> Promise<{src,text}|null>; each key is looked up at most once.
+ * watch(node, app, id, apply): look up when `node` enters view (IntersectionObserver when the
+ * page has one, else at once), then apply(result) — also for later nodes with the same key.
+ */
+export function createMintLoader({ load, concurrency = 3, Observer = globalThis.IntersectionObserver, rootMargin = '600px 0px' } = {}) {
+  const results = new Map(); // key -> Promise
+  const queue = [];
+  let running = 0; let peak = 0; let calls = 0;
+  const pump = () => {
+    while (running < Math.max(1, concurrency) && queue.length) {
+      const job = queue.shift();
+      running++; peak = Math.max(peak, running); calls++;
+      Promise.resolve().then(() => load(job.app, job.id)).then((r) => r || null, () => null)
+        .then((r) => { running--; job.resolve(r); pump(); });
+    }
+  };
+  const get = (app, id) => {
+    const key = `mint:${String(app).toLowerCase()}:${id}`;
+    let p = results.get(key);
+    if (!p) {
+      p = new Promise((resolve) => queue.push({ app: String(app).toLowerCase(), id: String(id), resolve }));
+      results.set(key, p);
+      pump();
+    }
+    return p;
+  };
+  const pending = new Map(); // node -> fn
+  let io = null;
+  if (typeof Observer === 'function') {
+    try {
+      io = new Observer((entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          io.unobserve(e.target);
+          const fn = pending.get(e.target);
+          pending.delete(e.target);
+          if (fn) fn();
+        }
+      }, { rootMargin });
+    } catch { io = null; }
+  }
+  const watch = (node, app, id, apply) => {
+    const run = () => get(app, id).then((r) => { try { apply(r); } catch { /* keep the card */ } });
+    if (io && node) { pending.set(node, run); io.observe(node); } else run();
+  };
+  return { get, watch, stats: () => ({ calls, peak, running, queued: queue.length, keys: results.size }) };
+}

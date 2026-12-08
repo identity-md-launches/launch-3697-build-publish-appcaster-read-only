@@ -1,47 +1,77 @@
 # appcaster design
 
-Taken from the final source: `site/style.css`, `site/main.ts` and `site/index.html`.
+Taken from the final source: `site/style.css`, `site/index.html`, `site/home.mjs`, `site/views.mjs` and
+`site/mint-picture.mjs` (trunk `56f92bc` plus this job's fixes).
 
 ## Tokens (`site/style.css` `:root`)
 
 | token | value | use |
 |---|---|---|
-| `--ink` | `#000` | black bar, app strip, app page header, text |
-| `--paper` | `#fff` | feed items, rows, tiles, text on black |
-| `--feed` | `#f0f0f0` | page background (light grey feed) |
-| `--rule` | `#d0d0d0` | 1 px lines on light surfaces |
-| `--line-dark` | `#4a4a4a` | 1 px lines on black |
-| `--mute` | `#555` | meta text on light surfaces |
-| `--mute-dark` | `#b8b8b8` | meta text on black |
-| `--wish` | `#BFE3FF` | changeme wishes; focus ring on black; hover of "open" |
-| `--focus` | `#0047c2` | focus ring on light surfaces |
-| `--s-xs`…`--s-xl` | 12 / 14 / 16 / 20 / 28 px | the type scale, five sizes |
-| `--gap` | 16 px | page gutter, main spacing step (other steps: 4, 6, 8, 12, 20, 24, 40 px) |
+| `--ink` | `#000` | top bar, app strip, section bars, text, primary button |
+| `--paper` | `#fff` | feed rows, heads, text cards, text on black |
+| `--grey` | `#eeeeee` | page background, picture frames |
+| `--rule` | `#c8c8c8` | 1 px lines on light surfaces |
+| `--mute` | `#555` | meta text (times, counts, empty states) on white, grey and wish backgrounds |
+| `--wish` | `#BFE3FF` | changeme wish rows and their text cards; focus ring on black |
+| `--mono` | IBM Plex Mono, ui-monospace… | brand, nav, names, labels, buttons, status |
+| `--sans` | system-ui stack | sentences, one-liners, token text |
+| focus | `#0047c2` | 2 px `:focus-visible` outline, offset 2 px, on light surfaces |
+| dark-surface greys | `#111` card, `#222` shot frame, `#333`/`#444` lines, `#ccc` card line, `#999`/`#aaa`/`#bbb` meta on black | strip and section bars |
 
-Corners are square everywhere (`border-radius: 0`). Lines are 1 px. There are no shadows and no gradients.
+Spacing steps: 2, 4, 6, 8, 10, 12, 16, 20, 24, 48 px. The page gutter is 16 px (12 px at ≤680 px).
+Corners are square everywhere (`border-radius: 0 !important`), lines are 1 px, and there are no shadows or gradients.
 
 ## Typography
 
-- `--mono` IBM Plex Mono 400/600 (bundled woff2, `font-display: swap`): brand, nav, headings, app names, labels, chips, buttons, status line and times.
-- `--sans` system-ui stack: feed sentences, one-liners, ledes and the footer.
-- h1 is 28/1.2 mono 600, h2 is 20/1.3 mono 600, and body text is 16/1.5 sans. Meta text is 12 mono and buttons are 14 mono 600. Headings use `text-wrap: balance` and paragraphs use `pretty`.
+- Two families: IBM Plex Mono 400/600 (bundled woff2, `font-display: swap`) and the system sans.
+- Five sizes: **12** (labels, buttons, chips, status, "more", footer), **14** (nav, strip title, card
+  name and line, feed app name, section bars, empty states, text cards, skip link), **16** (body and
+  sentences, line height 1.45), **18** (tile names; page title at ≤680 px), **22** (page title `h1`).
+- Weights 400 and 600. No letter-spacing and no all-caps; labels are lowercase.
+- Chain text keeps its line breaks (`white-space: pre-wrap`) and wraps anywhere (`overflow-wrap: anywhere`).
 
 ## Components
 
-- **Top bar** (`.top`): black, 52 px minimum height, brand on the left, nav (feed / apps / people) on the right. Each nav link is a 44 px target, and the current page is underlined 2 px.
-- **App strip** (`.strip`, `.cards`, `.card`): black band with 40 px top padding and the heading "apps to play with". Each card has a 16:10 screenshot (cropped to the top) or a name tile, the name as an h2, a one-liner in `--mute-dark`, an "N in 7 days" note (visible events in the trailing 7 days, counted at render time; the strip is sorted by the same number) and a white **open** button that opens the site in a new tab.
-- **Feed** (`.feed`, `.items`, `.item`): 720 px column; the heading "everything, newest first" with the status line (snapshot block · live block, with a "try again" button after a failure). Each item is a white row with a 1 px line. It has a 64 px (96 px at ≥900) thumbnail of the app screenshot or initials tile, one sentence, and chips for app, person, site, tx and the relative time. Mint items (`.item-art`) put the art full width and uncropped (`object-fit: contain`, at most 75vh). Missing art gets a square `.textcard` with the token name and text. Wish items use the `--wish` background. "new app" items use the same sans sentence as every other item; only their chips are mono. Below the list, `.pager` is "show more"; if older events fail to load, the rows stay and a `.older-error` alert ("Older events could not be loaded.") sits beside a "try again" pager.
-- **Buttons** (`.btn`): 44 px tall, 1 px border, mono 600 14 px. Variants: `.btn-invert` (white on black), `.btn-solid`, `.btn-small` (32 px, 12 px, the status line's "try again") and `.btn-wide` ("show more").
-- **Chips** (`.chip`): 28 px tall, 1 px `--rule` border, mono 12 px, wrap within the item.
-- **App header** (`.app-head`): black. On phones the screenshot sits above the info. At ≥900 px it is a 480 px screenshot column beside the info: h1, one line, maker credit (changeme and fivewords only), launch number and event count, then the open / contract / source buttons.
-- **Rows** (`.rows`, `.row`): white list rows for apps and people, with a mono name, a sans one-liner and a mono count. People rows have a tabular-number rank.
-- **Group** (`.group`): a profile section per app (h2 link with a count) holding a feed list of the newest 20 events, a wide "show more" button that appends the next 60 rows of that app (focus moves to the first new row) and a "Showing the newest N of M." note.
-- **Tiles** (`.tile`): white square with the app name in mono 600. Thumbnails use the name's initials. These are never generated art.
-- **Skip link** (`.skip`): hidden above the viewport until focused. Activating it focuses `<main>` without changing the hash route.
+- **Skip link** (`.skip`): sits above the viewport until focused, then shows white on black-bordered at top left.
+  Activating it focuses `<main>` without changing the hash route.
+- **Top bar** (`.top`): black, brand on the left, nav (home / people) on the right. The brand and nav links are 44 px targets.
+- **App strip** (`.strip`, `.cards`, `.card`): a black band titled "apps to play with". The cards sit in a horizontal
+  scroll-snap row, 220 px wide (70vw at ≤680 px). Each card has the app's **whole screenshot at its own aspect
+  ratio** (`.shot img`: `width: 100%; height: auto`, never cropped), or a 16:10 white name tile.
+  Below it are the name, a three-line clamp of the one-liner, "N this week" (visible events in the seven days before
+  now), and an **open** button to the app's site (new tab). Only apps with a site URL get a card, busiest first.
+- **Status line** (`.status`): white bar above the feed, `role="status"`, e.g. "live · snapshot to block …".
+  After a failure it reads "live data failed · showing the snapshot to block …" with a **try again** button.
+- **Feed** (`.feed`, `.items`, `.item`): a 640 px column of white rows with 1 px rules. Each row has a meta line (app
+  name, relative time measured from now), an optional picture, one sentence, and link buttons (person,
+  app, site, tx). Mint rows (`.mint`) show the art full width at its own shape (`object-fit: contain`, at
+  most 80vh). Mints without a picture get a square **text card** (`.textcard`, sans 14 px, centred).
+  Wish rows (`.wish`) use the wish blue. "new app" rows (`.launch`) show the screenshot at up to 320 px.
+- **More toggle** (`.more`): chain text over 280 characters shows its first 280, "…", and an underlined mono
+  12 px **more** button (`aria-expanded`). It turns into **less**. An expanded text card drops its square ratio and grows.
+- **Pager** (`.pager`): "← newer", "rows a–b of n" and "older →" as anchors (`#/?page=N`).
+- **Buttons** (`.btn`): mono 600 12 px, 1 px border, 9×12 px padding (about 32 px tall). They invert on hover and focus.
+  `.btn.primary` is solid black (the app page's **open**).
+- **App head** (`.head.app-head`): white box with the whole screenshot (280 px column, full width at ≤680 px),
+  `h1` name, one line, "launch #n · events · mints · people", the maker (changeme and fivewords only), and
+  open / contract / source.
+- **Section bar** (`.section-title`): black bar with a mono 14 px title and a count, heading each profile group and the app feed.
+- **People** (`.people`, `.person`): ranked rows of rank, wallet (checked ENS name or `0x1234…abcd`), top apps and a count.
+- **Footer** (`.foot`): "read-only · no wallet · no prices".
 
 ## Responsive behaviour
 
-- Below 900 px: the strip is a horizontal scroll-snap row of cards `min(72vw, 280px)` wide, so the next card peeks. At 390 the first screen shows the bar, the heading, the first card and its **open** button (y≈395 px). Feed thumbnails are 64 px.
-- At 900 px and up: the strip becomes a 4-column grid, at most 1280 px wide; feed thumbnails grow to 96 px and items get 16 px padding; the app header becomes two columns.
-- Long names, addresses and chain text wrap (`overflow-wrap: anywhere`). No width from 320 to 1440 scrolls the page sideways.
-- Under `prefers-reduced-motion: reduce` there are no transitions. Otherwise only colour transitions run (150 ms).
+- **≤680 px:** the feed and heads go edge to edge (no side borders) and cards are 70vw so the next one
+  peeks. The app head stacks with the screenshot on top, and the title drops to 18 px. People rows drop the count column.
+  At 390 the first screen shows the bar, "apps to play with", the first card's screenshot, name, line
+  and **open** (bottom at y≈412 px).
+- **>680 px:** the feed is a centred 640 px column with side borders, cards are 220 px, and the app head is two columns.
+- No width from 320 to 1440 scrolls the page sideways; long names, addresses and chain text wrap.
+- Under `prefers-reduced-motion: reduce` there are no transitions. Otherwise only the background and
+  colour of buttons fade (150 ms).
+
+## Head and sharing
+
+`site/index.html` has the title "appcaster · what people make and mint in imd apps", a description, an SVG favicon,
+`theme-color` black, `og:title`, `og:description`, `og:url`, `og:image` (`https://appcaster.imd.site/og.png`,
+1200×630, black brand card) and `twitter:card`. The CSP allows only same-origin scripts, styles and fonts.

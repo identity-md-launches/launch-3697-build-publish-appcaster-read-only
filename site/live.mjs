@@ -1,0 +1,508 @@
+// appcaster live reader. Registers window.appcaster.live(state) as it loads.
+// Called once the snapshot shows; returns what is newer than the snapshot:
+//   {apps, events, media, names, fromBlock, toBlock}
+// Read-only: GET requests and JSON-RPC reads (eth_getLogs, eth_getBlockByNumber, eth_call).
+// It never signs or sends anything and never reads balances or prices.
+//
+// Calls, in order:
+//   1. GET https://api.imd.fun/launches?limit=500 (then &before=<launchNumber> while a page is all new)
+//   2. GET ./abis.json (unless state.abis is already set)
+//   3. eth_getBlockByNumber("latest")
+//   4. readEvents (chain.mjs): eth_getLogs over all app addresses in 10,000-block windows from
+//      events.json's toBlock + 1 (or the first launch block when toBlock is null) to latest,
+//      then eth_getBlockByNumber per block with events for its time
+//   5. per new mint (newest first, at most maxMints): eth_call tokenURI(id), then GET its metadata
+//   6. import('./ens.mjs') and resolveNames(up to 40 wallets on screen, {rpcUrl})
+// Steps 1-4 throw on failure (the page keeps the snapshot and offers "try again").
+// Steps 5-6 never throw: a failed mint read leaves that mint without a picture, a missing or
+// failing ens.mjs leaves names out.
+
+import { readEvents as chainReadEvents, getBlock as chainGetBlock, rpcCall, DEFAULT_RPC } from './chain.mjs';
+
+export const API = 'https://api.imd.fun';
+export const RPC = DEFAULT_RPC; // https://rpc.mevblocker.io
+export const IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
+export const ARWEAVE_GATEWAY = 'https://arweave.net/';
+export const MAX_NAMES = 40;
+export const MAX_MINTS = 24;
+const ZERO = '0x0000000000000000000000000000000000000000';
+const ADDR = /^0x[0-9a-f]{40}$/;
+const SEL_TOKEN_URI = '0xc87b56dd'; // tokenURI(uint256)
+const SEL_URI = '0x0e89341c'; // uri(uint256), ERC-1155
+const IMAGE_DATA = /^data:image\/(png|jpeg|jpg|gif|webp|avif|svg\+xml)[;,]/i;
+const MAX_DATA_IMAGE = 512 * 1024;
+
+const lower = (s) => (typeof s === 'string' ? s.toLowerCase() : s);
+const isAddr = (s) => typeof s === 'string' && ADDR.test(s.toLowerCase());
+const num = (v) => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) ? n : null;
+};
+
+// ------------------------------------------------------------------ fetch with a time limit
+export function timedFetch(fetchImpl = globalThis.fetch, timeoutMs = 20000) {
+  return async (url, init = {}) => {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      return await fetchImpl(url, ctrl ? { ...init, signal: ctrl.signal } : init);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+}
+
+async function getJson(fetchImpl, url) {
+  const res = await fetchImpl(url, { headers: { accept: 'application/json' } });
+  if (!res || !res.ok) throw new Error(`GET ${url}: HTTP ${res ? res.status : 'no response'}`);
+  return res.json();
+}
+
+// ------------------------------------------------------------------ 1. launches
+export function keepLaunch(l) {
+  return Boolean(l) && l.status === 'live' && Number(l.chainId) === 1 && l.kind !== 'custom_token';
+}
+
+function repoSlug(url) {
+  if (typeof url !== 'string') return null;
+  const last = url.replace(/\/+$/, '').replace(/\.git$/, '').split('/').pop() || '';
+  const m = last.match(/^launch-\d+-(.+)$/);
+  return m ? m[1] : last || null;
+}
+
+/** Launches whose contracts are missing from `known` (apps.json), as apps.json-shaped entries. */
+export function launchesToNewApps(launches, known = {}) {
+  const out = {};
+  const sorted = [...launches].sort((a, b) => Number(a.launchNumber) - Number(b.launchNumber));
+  for (const l of sorted) {
+    if (!keepLaunch(l)) continue;
+    const slug = repoSlug(l.sourceRepoUrl);
+    const created = Date.parse(l.createdAt);
+    for (const a of Array.isArray(l.artifacts) ? l.artifacts : []) {
+      if (!a || !isAddr(a.address)) continue;
+      const addr = lower(a.address);
+      if (known[addr] || out[addr]) continue;
+      const name = typeof a.name === 'string' && a.name.trim() ? a.name.trim() : slug;
+      out[addr] = {
+        name: name ? String(name).slice(0, 80) : null,
+        launchNumber: num(l.launchNumber),
+        launchBlock: num(a.blockNumber),
+        launchTime: Number.isFinite(created) ? Math.floor(created / 1000) : null,
+        launchTx: typeof a.txHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(a.txHash) ? lower(a.txHash) : null,
+        siteUrl: null,
+        sourceRepoUrl: typeof l.sourceRepoUrl === 'string' && /^https:\/\//.test(l.sourceRepoUrl) ? l.sourceRepoUrl : null,
+        previewUrl: null,
+        description: null,
+        maker: null,
+        templates: {},
+        live: true, // came from the live read; no ABI in abis.json, so no events
+      };
+    }
+  }
+  return out;
+}
+
+/** Page through launches newest first until a page reaches launches already known. Throws on failure. */
+export async function readNewLaunches(known, { fetch: fetchImpl, api = API, maxPages = 5 } = {}) {
+  let knownMax = -Infinity;
+  for (const a of Object.values(known || {})) {
+    const n = num(a && a.launchNumber);
+    if (n != null && n > knownMax) knownMax = n;
+  }
+  const all = [];
+  let before = null;
+  for (let page = 0; page < maxPages; page++) {
+    const url = `${api}/launches?limit=500` + (before != null ? `&before=${before}` : '');
+    const body = await getJson(fetchImpl, url);
+    const list = Array.isArray(body) ? body : body && Array.isArray(body.launches) ? body.launches : null;
+    if (!list) throw new Error(`launches: unexpected body from ${url}`);
+    if (!list.length) break;
+    all.push(...list);
+    const nums = list.map((l) => num(l && l.launchNumber)).filter((n) => n != null);
+    if (!nums.length) break;
+    const oldest = Math.min(...nums);
+    if (oldest <= knownMax || list.length < 500 || (before != null && oldest >= before)) break;
+    before = oldest;
+  }
+  return launchesToNewApps(all, known || {});
+}
+
+// ------------------------------------------------------------------ 5. mint pictures
+function hexToBytes(hex) {
+  const s = hex.slice(2);
+  const out = new Uint8Array(s.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.substr(i * 2, 2), 16);
+  return out;
+}
+
+/** Decode an ABI-encoded `string` return value; null if malformed. */
+export function decodeAbiString(hex, maxLen = 2 * 1024 * 1024) {
+  if (typeof hex !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(hex) || hex.length < 2 + 128) return null;
+  const b = hexToBytes(hex);
+  const word = (o) => {
+    let n = 0n;
+    for (let i = o; i < o + 32; i++) n = (n << 8n) | BigInt(b[i]);
+    return n;
+  };
+  const off = Number(word(0));
+  if (!Number.isSafeInteger(off) || off + 32 > b.length) return null;
+  const len = Number(word(off));
+  if (!Number.isSafeInteger(len) || len > maxLen || off + 32 + len > b.length) return null;
+  return new TextDecoder().decode(b.subarray(off + 32, off + 32 + len));
+}
+
+/** Plain text only: no control or bidi characters, bounded. Never HTML-parsed. */
+export function cleanText(v, max = 280) {
+  if (typeof v !== 'string' && typeof v !== 'number') return '';
+  let s = String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁦-⁩]/g, '');
+  s = s.replace(/[ \t\r]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  if (s.length > max) s = s.slice(0, max - 1).trimEnd() + '…';
+  return s;
+}
+
+function svgText(svg) {
+  if (typeof svg !== 'string') return '';
+  const parts = [];
+  const re = /<text\b[^>]*>([\s\S]*?)<\/text>/gi;
+  let m;
+  while ((m = re.exec(svg)) && parts.length < 40) {
+    const t = m[1].replace(/<[^>]*>/g, ' ')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&')
+      .replace(/\s+/g, ' ').trim();
+    if (t) parts.push(t);
+  }
+  return cleanText(parts.join('\n'));
+}
+
+function publicHttps(u) {
+  let url;
+  try { url = new URL(u); } catch { return false; }
+  if (url.protocol !== 'https:' || url.username || url.password) return false;
+  if (url.port && url.port !== '443') return false;
+  const host = url.hostname.toLowerCase();
+  if (!host.includes('.') || /^[\d.]+$/.test(host) || host.startsWith('[')) return false;
+  if (/(^|\.)(localhost|local|internal|home\.arpa)$/.test(host)) return false;
+  return true;
+}
+
+/** A token/metadata URI as an https URL to fetch (ipfs:// and ar:// through public gateways). */
+export function gatewayUrl(uri) {
+  if (typeof uri !== 'string') return null;
+  const s = uri.trim();
+  if (/^ipfs:\/\//i.test(s)) {
+    const p = s.slice(7).replace(/^ipfs\//i, '');
+    return /^[A-Za-z0-9]{40,100}(\/[^\s"'<>\\]*)?$/.test(p) ? IPFS_GATEWAY + p : null;
+  }
+  if (/^ar:\/\//i.test(s)) {
+    const id = s.slice(5);
+    return /^[A-Za-z0-9_-]{43}(\/[^\s"'<>\\]*)?$/.test(id) ? ARWEAVE_GATEWAY + id : null;
+  }
+  if (/[\s"'<>\\`]/.test(s)) return null;
+  return publicHttps(s) ? s : null;
+}
+
+/** An image src the page may load: public https (ipfs/ar via gateway) or a bounded data:image. */
+export function imageSrc(uri) {
+  if (typeof uri !== 'string') return null;
+  const s = uri.trim();
+  if (/^data:/i.test(s)) return IMAGE_DATA.test(s) && s.length <= MAX_DATA_IMAGE && !/[\s"'<>`]/.test(s) ? s : null;
+  return gatewayUrl(s);
+}
+
+function base64ToText(b64) {
+  const bin = atob(b64.replace(/\s+/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+/** Decode a data: URI to {mime, text}; null if not text-like or malformed. */
+function dataUriText(s) {
+  const comma = s.indexOf(',');
+  if (comma < 0) return null;
+  const meta = s.slice(5, comma).toLowerCase();
+  const body = s.slice(comma + 1);
+  const mime = meta.split(';')[0].trim() || 'text/plain';
+  try {
+    const text = meta.split(';').includes('base64') ? base64ToText(body) : decodeURIComponent(body);
+    return { mime, text };
+  } catch {
+    return null;
+  }
+}
+
+/** Metadata JSON (object) -> {src, text}. */
+export function fromMetadata(j) {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return { src: null, text: '' };
+  const pick = (...keys) => keys.map((k) => j[k]).find((v) => typeof v === 'string' && v.trim());
+  let src = null;
+  for (const k of ['image', 'image_url', 'imageUrl', 'imageURI']) {
+    src = imageSrc(j[k]);
+    if (src) break;
+  }
+  const imageData = pick('image_data');
+  if (!src && imageData && /^\s*<svg[\s>]/i.test(imageData)) {
+    // the token's own inline SVG, carried as a data:image (never inserted as markup)
+    const enc = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(imageData.trim());
+    src = imageSrc(enc);
+  }
+  const name = cleanText(pick('name', 'title') ?? '', 120);
+  const desc = cleanText(pick('description') ?? '', 240);
+  let text = [name, desc].filter(Boolean).join('\n');
+  if (!text && imageData) text = svgText(imageData);
+  return { src, text: cleanText(text) };
+}
+
+async function readTokenUri(rpcUrl, fetchImpl, contract, tokenId) {
+  const hexId = BigInt(tokenId).toString(16).padStart(64, '0');
+  let lastErr = null;
+  for (const sel of [SEL_TOKEN_URI, SEL_URI]) {
+    try {
+      const out = await rpcCall(rpcUrl, 'eth_call', [{ to: contract, data: sel + hexId }, 'latest'], fetchImpl);
+      const s = decodeAbiString(out);
+      if (s && s.trim()) return sel === SEL_URI ? s.replace(/\{id\}/gi, hexId) : s.trim();
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (lastErr) throw lastErr;
+  return null;
+}
+
+/** One mint's picture: {src, text, remote, lazy} or null. Never throws. */
+export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl } = {}) {
+  try {
+    const uri = await readTokenUri(rpcUrl, fetchImpl, app, tokenId);
+    if (!uri) return null;
+    let out = { src: null, text: '' };
+    if (/^data:/i.test(uri)) {
+      if (IMAGE_DATA.test(uri)) {
+        out = { src: imageSrc(uri), text: '' };
+      } else {
+        const d = dataUriText(uri);
+        if (!d) return null;
+        const t = d.text.trim();
+        if (/json/.test(d.mime) || t.startsWith('{')) {
+          let j = null;
+          try { j = JSON.parse(t); } catch { j = null; }
+          out = j ? fromMetadata(j) : { src: null, text: cleanText(t) };
+        } else if (/^<svg[\s>]/i.test(t)) {
+          out = { src: null, text: svgText(t) };
+        } else if (d.mime === 'text/plain') {
+          out = { src: null, text: cleanText(t) };
+        }
+      }
+    } else {
+      const url = gatewayUrl(uri);
+      if (!url) return null;
+      if (/\.(png|jpe?g|gif|webp|avif|svg)(\?.*)?$/i.test(url)) {
+        out = { src: url, text: '' };
+      } else {
+        const res = await fetchImpl(url, { headers: { accept: 'application/json,image/*' } });
+        if (!res || !res.ok) return null;
+        const type = String((res.headers && res.headers.get && res.headers.get('content-type')) || '').toLowerCase();
+        if (type.startsWith('image/')) {
+          out = { src: url, text: '' };
+        } else {
+          const body = await res.text();
+          if (body.length > 2 * 1024 * 1024) return null;
+          let j = null;
+          try { j = JSON.parse(body.trim()); } catch { j = null; }
+          if (j) out = fromMetadata(j);
+          else if (/^\s*<svg[\s>]/i.test(body)) out = { src: url, text: svgText(body) };
+          else if (type.startsWith('text/plain')) out = { src: null, text: cleanText(body) };
+        }
+      }
+    }
+    if (!out.src && !out.text) return null;
+    return { src: out.src || null, text: out.src ? (out.text || null) : out.text, remote: Boolean(out.src) && out.src.startsWith('https:'), lazy: true };
+  } catch {
+    return null;
+  }
+}
+
+export function isMintEvent(ev) {
+  return Boolean(ev) && ev.event === 'Transfer' && ev.tokenId != null && /^\d+$/.test(String(ev.tokenId)) &&
+    String(ev.args && ev.args.from || '').toLowerCase() === ZERO;
+}
+
+async function pool(items, n, fn) {
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; await fn(items[i], i); } };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, worker));
+}
+
+// ------------------------------------------------------------------ 6. ENS names
+/** Up to `max` distinct wallets in feed order (newest first): persons, then address args. */
+export function walletsOnScreen(events, apps = {}, max = MAX_NAMES, skip = {}) {
+  const out = [];
+  const seen = new Set();
+  const add = (a) => {
+    const s = lower(a);
+    if (!isAddr(s) || s === ZERO || seen.has(s) || (apps && apps[s]) || (skip && skip[s])) return;
+    seen.add(s);
+    out.push(s);
+  };
+  for (const ev of events || []) {
+    if (out.length >= max) break;
+    if (!ev) continue;
+    add(ev.person);
+    for (const v of Object.values(ev.args && typeof ev.args === 'object' ? ev.args : {})) {
+      if (out.length >= max) break;
+      if (typeof v === 'string') add(v);
+    }
+  }
+  return out.slice(0, max);
+}
+
+const defaultLoadEns = () => import('./ens.mjs');
+
+/** Names from ens.mjs, only for the wallets asked. Never throws. */
+export async function readNames(addresses, { rpcUrl = RPC, loadEns = defaultLoadEns } = {}) {
+  if (!addresses.length) return {};
+  try {
+    const mod = await loadEns();
+    if (!mod || typeof mod.resolveNames !== 'function') return {};
+    const got = await mod.resolveNames(addresses, { rpcUrl });
+    const asked = new Set(addresses);
+    const entries = got instanceof Map ? [...got.entries()] : Array.isArray(got) ? got : Object.entries(got || {});
+    const names = {};
+    for (const pair of entries) {
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      const a = lower(pair[0]);
+      const n = pair[1];
+      if (asked.has(a) && typeof n === 'string' && /^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(n)) names[a] = n.toLowerCase();
+    }
+    return names;
+  } catch {
+    return {};
+  }
+}
+
+// ------------------------------------------------------------------ 4. events in chunks
+// rpc.mevblocker.io answers a heavy 10,000-block eth_getLogs (hundreds of addresses, ~1,000
+// topics) with -32602 "invalid argument 0", which chain.mjs does not read as a range limit.
+// So the range is read in chunks; a chunk that fails that way is halved and read again.
+// Any other failure, or a chunk that still fails at minChunk blocks, throws.
+const SHRINKABLE = /invalid argument|-32602|more than|too many|range|limit|exceed|too large|response size|timeout|timed out/i;
+
+export async function readEventsChunked(readEv, { fromBlock, toBlock, chunk = 10000, minChunk = 50, ...rest }) {
+  const all = [];
+  let size = Math.max(1, Math.min(10000, chunk));
+  let a = fromBlock;
+  while (a <= toBlock) {
+    const b = Math.min(toBlock, a + size - 1);
+    let got;
+    try {
+      got = await readEv({ ...rest, fromBlock: a, toBlock: b, window: size });
+    } catch (e) {
+      const msg = `${e && e.message} ${e && e.cause && e.cause.message} ${e && e.cause && e.cause.code}`;
+      if (size > minChunk && b > a && SHRINKABLE.test(msg) && !/network error|HTTP 5\d\d|rate.?limit|too many requests/i.test(msg)) {
+        size = Math.max(minChunk, Math.floor(size / 2));
+        continue;
+      }
+      throw e;
+    }
+    if (!Array.isArray(got)) throw new Error('readEvents returned no list');
+    all.push(...got);
+    a = b + 1;
+    if (size < chunk) size = Math.min(chunk, size * 2); // grow back after a success
+  }
+  const seen = new Map();
+  for (const ev of all) seen.set(`${ev.tx}:${ev.logIndex}`, ev);
+  return [...seen.values()].sort((x, y) => y.block - x.block || y.logIndex - x.logIndex);
+}
+
+// ------------------------------------------------------------------ live
+/**
+ * Read what is newer than the snapshot. state: {apps, events, media, names, snapTo, abis?}.
+ * Options (for tests and scripts): fetch, rpcUrl, api, abisUrl, readEvents, getBlock, loadEns,
+ * maxMints, maxNames, onProgress.
+ */
+export async function live(state = {}, opts = {}) {
+  const rpcUrl = opts.rpcUrl || RPC;
+  const baseFetch = opts.fetch || globalThis.fetch;
+  const f = timedFetch(baseFetch, opts.timeoutMs || 20000);
+  const readEv = opts.readEvents || chainReadEvents;
+  const getBlk = opts.getBlock || chainGetBlock;
+  const known = state.apps && typeof state.apps === 'object' ? state.apps : {};
+
+  // 1. launches missing from apps.json (throws)
+  const apps = await readNewLaunches(known, { fetch: f, api: opts.api || API });
+
+  // 2. ABIs (throws)
+  let abis = state.abis;
+  if (!abis || typeof abis !== 'object') {
+    const abisUrl = opts.abisUrl || new URL('./abis.json', import.meta.url).href;
+    abis = await getJson(f, abisUrl);
+    if (!abis || typeof abis !== 'object' || Array.isArray(abis)) throw new Error('abis.json: not an object');
+    state.abis = abis;
+  }
+
+  // 3. block range (throws)
+  const latest = await getBlk('latest', { rpcUrl, fetch: f });
+  const allApps = { ...known, ...apps };
+  const snapTo = num(state.liveTo) ?? num(state.snapTo);
+  let fromBlock;
+  if (snapTo != null) {
+    fromBlock = snapTo + 1;
+  } else {
+    const blocks = Object.entries(allApps)
+      .filter(([addr]) => Array.isArray(abis[addr]))
+      .map(([, a]) => num(a && a.launchBlock)).filter((n) => n != null && n > 0);
+    fromBlock = blocks.length ? Math.min(...blocks) : latest.number + 1;
+  }
+  const toBlock = latest.number;
+
+  // 4. events (throws: readEvents raises RangeMissingError instead of a partial result)
+  let events = [];
+  if (fromBlock <= toBlock) {
+    events = await readEventsChunked(readEv, {
+      apps: Object.keys(allApps), abis, fromBlock, toBlock, rpcUrl, fetch: f,
+      blockTimes: state.blockTimes instanceof Map ? state.blockTimes : (state.blockTimes = new Map()),
+      onProgress: opts.onProgress || null,
+      chunk: opts.chunk || 10000,
+      retries: opts.retries ?? 2,
+    });
+  }
+
+  // 5. pictures for new mints (never throws)
+  const media = {};
+  const have = state.media && typeof state.media === 'object' ? state.media : {};
+  const mints = events.filter(isMintEvent)
+    .map((ev) => ({ app: lower(ev.app), id: String(ev.tokenId) }))
+    .filter((m, i, arr) => arr.findIndex((x) => x.app === m.app && x.id === m.id) === i)
+    .filter((m) => !have[`mint:${m.app}:${m.id}`])
+    .slice(0, opts.maxMints ?? MAX_MINTS);
+  await pool(mints, 4, async (m) => {
+    const got = await mintMedia(m.app, m.id, { rpcUrl, fetch: f });
+    if (got) media[`mint:${m.app}:${m.id}`] = got;
+  });
+
+  // 6. ENS names for wallets on screen (never throws)
+  const screen = [...events, ...(Array.isArray(state.events) ? state.events : [])];
+  const wallets = walletsOnScreen(screen, allApps, opts.maxNames ?? MAX_NAMES, state.names || {});
+  const names = await readNames(wallets, { rpcUrl, loadEns: opts.loadEns || defaultLoadEns });
+
+  state.liveTo = toBlock;
+  return { apps, events, media, names, fromBlock, toBlock };
+}
+
+// ------------------------------------------------------------------ registration
+let inFlight = null;
+export function register(win) {
+  if (!win) return;
+  const ns = (win.appcaster = win.appcaster || {});
+  ns.live = (state) => {
+    if (!inFlight) inFlight = live(state).finally(() => { inFlight = null; });
+    return inFlight;
+  };
+  // if the snapshot already shows and home.mjs checked for a reader before this loaded, start it now
+  const s = ns.state;
+  if (s && s.loaded && s.status && s.status.state === 'snapshot' && typeof ns.refresh === 'function') {
+    Promise.resolve().then(() => ns.refresh()).catch(() => {});
+  }
+}
+
+if (typeof window !== 'undefined') register(window);

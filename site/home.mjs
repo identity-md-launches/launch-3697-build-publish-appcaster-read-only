@@ -2,8 +2,12 @@
 // Read-only. No wallet, no balances, no prices, no transactions.
 // All chain text is written with text nodes, never as HTML.
 
+import { mintImageSrc, fillMint, textCard, createMintLoader, clampText } from './mint-picture.mjs';
+
+export { mintImageSrc, clampText };
 export const ZERO = '0x0000000000000000000000000000000000000000';
-export const HIDDEN = new Set(['Approval', 'ApprovalForAll', 'Transfer']);
+// Approvals, plain transfers and metadata refresh notices (ERC-4906) never reach the feed.
+export const HIDDEN = new Set(['Approval', 'ApprovalForAll', 'Transfer', 'BatchMetadataUpdate', 'MetadataUpdate']);
 const WEEK = 7 * 24 * 60 * 60;
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const TX = /^0x[0-9a-fA-F]{64}$/;
@@ -42,13 +46,14 @@ export function isMint(ev) {
   return (ev?.event === 'Transfer' || ev?.event === 'TransferSingle') && String(ev?.args?.from ?? '').toLowerCase() === ZERO;
 }
 
-// The person of an ERC-1155 mint is its recipient. Snapshots written before ERC-1155 mints were
-// recognised stored the operator (the first address field), so this is applied on read as well.
+// An ERC-1155 mint belongs to its recipient (args.to), not to the operator that sent it.
+// Snapshot rows and live rows both stored the operator; correct them in place (idempotent).
 export function withMintPerson(ev) {
-  if (ev?.event !== 'TransferSingle' || !isMint(ev)) return ev;
-  const to = String(ev.args?.to ?? '').toLowerCase();
-  if (!ADDR.test(to)) return ev;
-  return { ...ev, person: to, tokenId: ev.tokenId ?? (ev.args?.id != null ? String(ev.args.id) : null) };
+  if (ev && ev.event === 'TransferSingle' && isMint(ev) && isAddress(ev.args?.to)) {
+    ev.person = ev.args.to.toLowerCase();
+    if (ev.tokenId == null && ev.args.id != null) ev.tokenId = String(ev.args.id);
+  }
+  return ev;
 }
 
 export function appName(apps, addr) {
@@ -101,7 +106,7 @@ export function isWish(ev, apps) {
   return /wish/i.test(String(ev.event || '')) || (typeof tpl === 'string' && /\bwish/i.test(tpl));
 }
 
-function num(v) {
+export function num(v) {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v === 'string' && /^\d+$/.test(v)) return Number(v);
   return null;
@@ -110,16 +115,47 @@ function num(v) {
 // Visible events: drop approvals and non-mint transfers.
 export function visibleEvents(events) {
   return (Array.isArray(events) ? events : []).filter((ev) =>
-    ev && typeof ev === 'object' && isAddress(ev.app) && (!HIDDEN.has(ev.event) || isMint(ev))).map(withMintPerson);
+    ev && typeof ev === 'object' && isAddress(ev.app) && (!HIDDEN.has(ev.event) || isMint(ev)) && withMintPerson(ev));
 }
 
-// One "new app" item per launch plus visible events, newest first.
+// Contracts grouped by launch: one group per launchNumber (an app without one is its own group).
+// The group's lead contract is the one with a site, then a screenshot, then the earliest deployed.
+export function launchGroups(apps) {
+  const groups = new Map();
+  for (const [k, a] of Object.entries(apps || {})) {
+    if (!isAddress(k) || !a || typeof a !== 'object') continue;
+    const addr = k.toLowerCase();
+    const n = num(a.launchNumber);
+    const key = n != null ? `launch:${n}` : `addr:${addr}`;
+    if (!groups.has(key)) groups.set(key, { key, launchNumber: n, contracts: [] });
+    groups.get(key).contracts.push(addr);
+  }
+  const score = (addr) => { const a = apps[addr] || apps[addr.toLowerCase()] || {}; return (safeUrl(a.siteUrl) ? 2 : 0) + (a.previewUrl ? 1 : 0); };
+  for (const g of groups.values()) {
+    const at = (addr) => (apps[addr] || {});
+    g.contracts.sort((x, y) => (score(y) - score(x)) ||
+      ((num(at(x).launchBlock) ?? Infinity) - (num(at(y).launchBlock) ?? Infinity)) || (x < y ? -1 : x > y ? 1 : 0));
+    g.lead = g.contracts[0];
+  }
+  return [...groups.values()];
+}
+
+const pickApp = (apps, contracts, fn) => { for (const c of contracts) { const v = fn(apps[c] || {}); if (v != null && v !== '') return v; } return null; };
+
+// One "new app" item per launch (not per contract) plus visible events, newest first.
 export function buildFeed(apps, events) {
   const items = [];
-  for (const [addr, a] of Object.entries(apps || {})) {
-    if (!isAddress(addr) || !a || typeof a !== 'object') continue;
-    items.push({ kind: 'launch', app: addr.toLowerCase(), block: num(a.launchBlock), logIndex: -1,
-      time: num(a.launchTime), tx: a.launchTx ?? null, launchNumber: num(a.launchNumber) });
+  const byAddr = {};
+  for (const [k, a] of Object.entries(apps || {})) if (isAddress(k) && a && typeof a === 'object') byAddr[k.toLowerCase()] = a;
+  for (const g of launchGroups(byAddr)) {
+    const a = byAddr[g.lead];
+    const blocks = g.contracts.map((c) => num(byAddr[c].launchBlock)).filter((b) => b != null);
+    const times = g.contracts.map((c) => num(byAddr[c].launchTime)).filter((t) => t != null);
+    items.push({ kind: 'launch', app: g.lead, contracts: g.contracts,
+      block: blocks.length ? Math.max(...blocks) : null, logIndex: -1,
+      time: times.length ? Math.max(...times) : null,
+      tx: (typeof a.launchTx === 'string' && TX.test(a.launchTx)) ? a.launchTx : pickApp(byAddr, g.contracts, (x) => (typeof x.launchTx === 'string' && TX.test(x.launchTx) ? x.launchTx : null)),
+      launchNumber: g.launchNumber });
   }
   for (const ev of visibleEvents(events)) {
     items.push({ kind: 'event', ...ev, app: ev.app.toLowerCase(), block: num(ev.block),
@@ -138,17 +174,46 @@ export function buildFeed(apps, events) {
   return items;
 }
 
-// Apps with a site, most visible events in the last 7 days first.
-export function rankApps(apps, events, now = Math.floor(Date.now() / 1000)) {
-  const counts = {};
-  for (const ev of visibleEvents(events)) {
+// Apps to play with: one card per launch and site (contracts of one launch that share a site
+// are one playable app). Ranked by visible events (approvals and plain transfers hidden) in the
+// last 7 days across all of the card's contracts, then newest launch first.
+export function rankApps(apps, events, now = Math.floor(Date.now() / 1000), activity = null) {
+  const counts = activity ? { ...activity } : {};
+  for (const ev of activity ? [] : visibleEvents(events)) {
     const t = num(ev.time);
-    if (t != null && t >= now - WEEK && t <= now + 3600) counts[ev.app.toLowerCase()] = (counts[ev.app.toLowerCase()] || 0) + 1;
+    const a = ev.app.toLowerCase();
+    if (t != null && t >= now - WEEK && t <= now + 3600) counts[a] = (counts[a] || 0) + 1;
   }
-  return Object.entries(apps || {})
-    .filter(([addr, a]) => isAddress(addr) && a && safeUrl(a.siteUrl))
-    .map(([addr, a]) => ({ addr: addr.toLowerCase(), app: a, recent: counts[addr.toLowerCase()] || 0 }))
-    .sort((x, y) => (y.recent - x.recent) || ((num(y.app.launchNumber) ?? 0) - (num(x.app.launchNumber) ?? 0)));
+  const byAddr = {};
+  for (const [k, a] of Object.entries(apps || {})) if (isAddress(k) && a && typeof a === 'object') byAddr[k.toLowerCase()] = a;
+  const cards = [];
+  for (const g of launchGroups(byAddr)) {
+    const bySite = new Map();
+    for (const c of g.contracts) {
+      const site = safeUrl(byAddr[c].siteUrl);
+      if (!site) continue;
+      const key = site.replace(/\/+$/, '').toLowerCase();
+      if (!bySite.has(key)) bySite.set(key, []);
+      bySite.get(key).push(c);
+    }
+    // contracts of the launch without a site of their own count toward its first (lead) card
+    const siteless = g.contracts.filter((c) => !safeUrl(byAddr[c].siteUrl));
+    let first = true;
+    for (const contracts of bySite.values()) {
+      const lead = contracts[0];
+      const counted = first ? [...contracts, ...siteless] : contracts;
+      first = false;
+      const app = { ...byAddr[lead] };
+      if (!(typeof app.description === 'string' && app.description.trim())) {
+        app.description = pickApp(byAddr, contracts, (x) => (typeof x.description === 'string' && x.description.trim() ? x.description : null));
+      }
+      if (!app.previewUrl) app.previewUrl = pickApp(byAddr, contracts, (x) => x.previewUrl || null);
+      const recent = counted.reduce((n, c) => n + (counts[c] || 0), 0);
+      cards.push({ addr: lead, app, recent, contracts });
+    }
+  }
+  return cards.sort((x, y) => (y.recent - x.recent) ||
+    ((num(y.app.launchNumber) ?? 0) - (num(x.app.launchNumber) ?? 0)) || (x.addr < y.addr ? -1 : x.addr > y.addr ? 1 : 0));
 }
 
 export function timeText(t, now = Math.floor(Date.now() / 1000)) {
@@ -163,9 +228,83 @@ export function timeText(t, now = Math.floor(Date.now() / 1000)) {
   return new Date(s * 1000).toISOString().slice(0, 10);
 }
 
+// A cache key, not a security signature. Sort object keys so JSON formatting/order
+// changes do not invalidate a preview; every catalogue/overlay value participates.
+export function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort()
+    .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
+  return JSON.stringify(value);
+}
+
+export function catalogueKey(apps) {
+  const s = canonical(apps);
+  let hash = 2166136261;
+  for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619);
+  return `${s.length}:${(hash >>> 0).toString(16)}`;
+}
+
+// Old snapshots have no toTime. Use their latest recorded timestamp, never the
+// wall clock, so an offline snapshot's weekly ordering remains reproducible.
+export function snapshotTime(snap, apps = {}) {
+  if (num(snap?.toTime) != null) return num(snap.toTime);
+  let t = 0;
+  for (const ev of snap?.events || []) if (num(snap.toBlock) == null || (num(ev?.block) != null && num(ev.block) <= num(snap.toBlock))) t = Math.max(t, num(ev?.time) ?? 0);
+  for (const a of Object.values(apps)) if (num(snap?.toBlock) == null || num(a.launchBlock) == null || num(a.launchBlock) <= num(snap.toBlock)) t = Math.max(t, num(a.launchTime) ?? 0);
+  return t;
+}
+
+export function appsAtCutoff(apps, toBlock, asOf) {
+  return Object.fromEntries(Object.entries(apps || {}).filter(([addr, a]) => isAddress(addr) && a &&
+    (num(toBlock) == null || num(a.launchBlock) == null || num(a.launchBlock) <= toBlock) &&
+    (num(a.launchBlock) != null || !asOf || num(a.launchTime) == null || num(a.launchTime) <= asOf))
+    .map(([addr, a]) => [addr.toLowerCase(), a]));
+}
+
+export function normalizeSnapshot(value) {
+  if (Array.isArray(value)) return { fromBlock: null, toBlock: null, blockHash: null, events: value };
+  if (!value || !Array.isArray(value.events)) return null;
+  return { ...value, fromBlock: num(value.fromBlock), toBlock: num(value.toBlock), blockHash: value.blockHash || null };
+}
+
+export function sameCutoff(a, b) {
+  return num(a?.fromBlock) === num(b?.fromBlock) && num(a?.toBlock) === num(b?.toBlock) &&
+    String(a?.blockHash || '').toLowerCase() === String(b?.blockHash || '').toLowerCase();
+}
+
+export function validFirstScreen(first, apps) {
+  return first?.version === 1 && Number.isSafeInteger(first.toBlock) && first.toBlock >= 0 &&
+    Number.isSafeInteger(first.fromBlock) && first.fromBlock >= 0 && first.fromBlock <= first.toBlock &&
+    /^0x[0-9a-f]{64}$/i.test(first.blockHash || '') &&
+    first.catalogueKey === catalogueKey(apps) && Number.isSafeInteger(first.asOf) && first.asOf >= 0 &&
+    Number.isSafeInteger(first.limit) && first.limit > 0 && first.limit <= 200 &&
+    Number.isSafeInteger(first.totalEvents) && first.totalEvents >= first.events?.length &&
+    Number.isSafeInteger(first.totalItems) && first.totalItems >= first.events?.length &&
+    Array.isArray(first.events) && first.events.length <= first.limit &&
+    visibleEvents(first.events).length === first.events.length &&
+    first.events.every((e) => isAddress(e?.app) && num(e.block) != null && e.block >= first.fromBlock && e.block <= first.toBlock) &&
+    first.activity && typeof first.activity === 'object' && !Array.isArray(first.activity) &&
+    Object.entries(first.activity).every(([a, times]) => isAddress(a) && Array.isArray(times) &&
+      times.every((v) => Array.isArray(v) && v.length === 2 && Number.isSafeInteger(v[0]) &&
+        v[0] >= first.asOf - WEEK && v[0] <= first.asOf + 3600 && Number.isSafeInteger(v[1]) && v[1] > 0));
+}
+
+// Exact rolling weekly counts without including old feed rows in the preview.
+export function previewActivity(first, newer, now) {
+  const counts = {};
+  for (const [a, times] of Object.entries(first.activity)) {
+    for (const [t, n] of times) if (t >= now - WEEK && t <= now + 3600) counts[a] = (counts[a] || 0) + n;
+  }
+  for (const ev of visibleEvents(newer)) {
+    const t = num(ev.time); const a = ev.app.toLowerCase();
+    if (t != null && t >= now - WEEK && t <= now + 3600) counts[a] = (counts[a] || 0) + 1;
+  }
+  return counts;
+}
+
 // ---------- DOM ----------
 
-function h(doc, tag, attrs, ...kids) {
+export function h(doc, tag, attrs, ...kids) {
   const el = doc.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
@@ -178,26 +317,27 @@ function h(doc, tag, attrs, ...kids) {
   return el;
 }
 
-function link(doc, href, text, cls, external) {
+export function link(doc, href, text, cls, external) {
   return h(doc, 'a', { href, class: cls, ...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {}) }, text);
 }
 
-function img(doc, src, alt, cls) {
+export function img(doc, src, alt, cls) {
   return h(doc, 'img', { src, alt, class: cls, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
 }
 
-function previewOf(addr, app, media) {
+export function previewOf(addr, app, media) {
   const m = media?.[`preview:${addr}`];
   return safeUrl(m?.src, { relative: true }) || safeUrl(app?.previewUrl, { relative: true });
 }
 
-function nameTile(doc, name) {
+export function nameTile(doc, name) {
   return h(doc, 'div', { class: 'tile', 'aria-hidden': 'true' }, h(doc, 'span', null, name));
 }
 
-function appCard(doc, { addr, app, recent }, media) {
+function appCard(doc, { addr, app, recent, contracts }, media) {
   const name = appName({ [addr]: app }, addr);
-  const src = previewOf(addr, app, media);
+  let src = previewOf(addr, app, media);
+  for (const c of contracts || []) { if (src) break; src = previewOf(c, null, media); }
   const site = safeUrl(app.siteUrl);
   const line = typeof app.description === 'string' && app.description.trim() ? app.description.trim() : null;
   return h(doc, 'li', { class: 'card' },
@@ -210,33 +350,65 @@ function appCard(doc, { addr, app, recent }, media) {
         link(doc, site, 'open', 'btn', true))));
 }
 
-function mintPicture(doc, ev, apps, media) {
-  const id = ev.tokenId ?? ev.args?.tokenId;
-  const m = media?.[`mint:${ev.app}:${id}`];
-  if (!m) return null;
-  const src = safeUrl(m.src, { relative: true });
-  const alt = `${appName(apps, ev.app)} #${id}`;
-  if (src) return h(doc, 'figure', { class: 'pic' }, img(doc, src, alt));
-  if (typeof m.text === 'string' && m.text.trim()) {
-    return h(doc, 'figure', { class: 'pic textcard' }, h(doc, 'p', null, m.text));
-  }
-  return null;
+export function mintId(ev) {
+  const id = ev?.tokenId ?? ev?.args?.tokenId ?? ev?.args?.id;
+  return id != null && /^\d+$/.test(String(id)) ? String(id) : null;
 }
 
-function feedItem(doc, it, apps, media, names, now) {
+// The loader start() sets up in the browser (live.mjs mintMedia, deduplicated, bounded).
+let defaultLoader = null;
+export function setMintLoader(l) { defaultLoader = l || null; }
+
+// A mint's picture: the whole image (bundled, https or bounded data:image) or a square
+// plain-text card, also when the image fails. Only an NFT mint (with a token id) gets one.
+// Uncached ones show their label card at once and are looked up when they enter view.
+// ctx: {loader?, eager?, onMedia?(key, m)}
+export function mintPicture(doc, ev, apps, media, ctx = {}) {
+  const id = mintId(ev);
+  if (id == null) return null;
+  const app = String(ev.app).toLowerCase();
+  const key = `mint:${app}:${id}`;
+  const label = `${appName(apps, app)} #${id}`;
+  const m = media?.[key];
+  if (m && typeof m === 'object') {
+    const fig = doc.createElement('figure');
+    fillMint(fig, m, { label, eager: Boolean(ctx.eager) });
+    return fig;
+  }
+  const fig = textCard(doc, null, label);
+  fig.className = 'pic textcard pending';
+  const loader = ctx.loader === undefined ? defaultLoader : ctx.loader;
+  if (loader && typeof loader.watch === 'function') {
+    loader.watch(fig, app, id, (got) => {
+      if (got && typeof got === 'object') {
+        if (typeof ctx.onMedia === 'function') ctx.onMedia(key, got);
+        fillMint(fig, got, { label });
+      } else {
+        fig.className = 'pic textcard';
+      }
+    });
+  }
+  return fig;
+}
+
+export function feedItem(doc, it, apps, media, names, now, ctx = {}) {
   const app = apps?.[it.app];
   const name = appName(apps, it.app);
   const site = safeUrl(app?.siteUrl);
   const tx = txUrl(it.tx);
-  let pic = null; let sentence; let cls = 'item';
+  let pic = null; let sentence; let cls = 'item'; let contractLinks = [];
   if (it.kind === 'launch') {
     sentence = `new app: ${name}`;
     cls += ' launch';
     const src = previewOf(it.app, app, media);
     pic = h(doc, 'figure', { class: 'pic' }, src ? img(doc, src, `screenshot of ${name}`) : nameTile(doc, name));
+    if (Array.isArray(it.contracts) && it.contracts.length > 1) {
+      sentence += ` · ${it.contracts.length} contracts`;
+      contractLinks = it.contracts.map((c) => link(doc, `#/app/${c}`, appName(apps, c), 'btn contract'));
+    }
   } else {
     sentence = describeEvent(it, apps, names);
-    if (isMint(it)) { cls += ' mint'; pic = mintPicture(doc, it, apps, media); }
+    if (isMint(it)) { cls += ' mint'; pic = mintPicture(doc, it, apps, media, ctx); }
     if (isWish(it, apps)) cls += ' wish';
   }
   const person = it.kind === 'event' ? (it.person || it.app) : null;
@@ -245,15 +417,56 @@ function feedItem(doc, it, apps, media, names, now) {
       link(doc, `#/app/${it.app}`, name, 'name'),
       h(doc, 'span', { class: 'label', title: it.block != null ? `block ${it.block}` : 'block unknown' }, timeText(it.time, now))),
     pic,
-    h(doc, 'p', { class: 'sentence' }, sentence),
+    clampText(doc, 'p', 'sentence', sentence),
     h(doc, 'div', { class: 'links' },
       person && isAddress(person) ? link(doc, `#/profile/${person.toLowerCase()}`, walletLabel(person, names), 'btn') : null,
       link(doc, `#/app/${it.app}`, 'app', 'btn'),
+      ...contractLinks,
       site ? link(doc, site, 'site', 'btn', true) : null,
       tx ? link(doc, tx, 'tx', 'btn', true) : null));
 }
 
-// renderHome(root, {apps, events, media, names?, now?, status?, onRetry?})
+export function etherscanAddr(a) {
+  return isAddress(a) ? `https://etherscan.io/address/${a.toLowerCase()}` : null;
+}
+
+// The status line every page shows; 'try again' once live data (or the snapshot) failed.
+export function statusBar(doc, st, onRetry) {
+  if (!st || !st.text) return null;
+  const bar = h(doc, 'div', { class: `status ${st.state || ''}`, role: 'status' }, h(doc, 'span', null, String(st.text)));
+  if (st.state === 'error' && typeof onRetry === 'function') {
+    const b = h(doc, 'button', { type: 'button', class: 'btn retry' }, 'try again');
+    b.addEventListener('click', () => onRetry());
+    // Keep the full button label visible beside a wrapping cutoff/status line
+    // at narrow widths (the span contributes the button's intrinsic width).
+    bar.appendChild(h(doc, 'span', null, b));
+  }
+  return bar;
+}
+
+// written.json (contract -> {description, siteUrl, templates}) laid over apps.json.
+// Only plain strings are taken; unknown contracts are ignored.
+export function overlayWritten(apps, written) {
+  const out = { ...(apps || {}) };
+  if (!written || typeof written !== 'object' || Array.isArray(written)) return out;
+  for (const [k, w] of Object.entries(written)) {
+    const addr = String(k).toLowerCase();
+    if (!isAddress(addr) || !out[addr] || !w || typeof w !== 'object') continue;
+    const a = { ...out[addr] };
+    if (typeof w.description === 'string' && w.description.trim()) a.description = w.description.trim();
+    if (typeof w.siteUrl === 'string' && safeUrl(w.siteUrl)) a.siteUrl = w.siteUrl.trim();
+    if (w.templates && typeof w.templates === 'object' && !Array.isArray(w.templates)) {
+      const t = { ...(a.templates && typeof a.templates === 'object' ? a.templates : {}) };
+      for (const [ev, tpl] of Object.entries(w.templates)) if (typeof tpl === 'string' && tpl.trim()) t[ev] = tpl;
+      a.templates = t;
+    }
+    out[addr] = a;
+  }
+  return out;
+}
+
+// renderHome(root, {apps, events, media, names?, now?, status?, onRetry?, mintLoader?, onMedia?, eagerMints?})
+// mintLoader: createMintLoader(...) for mints with no cached picture (default: the one start() set).
 // status: {state: 'snapshot'|'live'|'loading'|'error', text}
 export function renderHome(root, opts = {}) {
   const doc = root.ownerDocument;
@@ -264,7 +477,7 @@ export function renderHome(root, opts = {}) {
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   const limit = opts.limit ?? 200;
 
-  const ranked = rankApps(apps, events, now);
+  const ranked = rankApps(apps, events, now, opts.activity);
   const strip = h(doc, 'section', { class: 'strip', 'aria-label': 'apps to play with' },
     h(doc, 'h2', { class: 'strip-title' }, 'apps to play with'));
   if (ranked.length) {
@@ -275,28 +488,37 @@ export function renderHome(root, opts = {}) {
     strip.appendChild(h(doc, 'p', { class: 'empty' }, 'no apps with a site yet'));
   }
 
-  const feed = buildFeed(apps, events);
+  const feed = opts.feedItems || buildFeed(apps, events);
+  const total = opts.totalItems ?? feed.length;
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const pageNo = Math.min(Math.max(1, num(opts.pageNo) ?? 1), pages);
+  const start = (pageNo - 1) * limit;
   const sec = h(doc, 'section', { class: 'feed', 'aria-label': 'feed' });
-  const st = opts.status;
-  if (st && st.text) {
-    const bar = h(doc, 'div', { class: `status ${st.state || ''}`, role: 'status' }, h(doc, 'span', null, st.text));
-    if (st.state === 'error' && typeof opts.onRetry === 'function') {
-      const b = h(doc, 'button', { type: 'button', class: 'btn retry' }, 'try again');
-      b.addEventListener('click', () => opts.onRetry());
-      bar.appendChild(b);
-    }
-    sec.appendChild(bar);
-  }
+  const bar = statusBar(doc, opts.status, opts.onRetry);
+  if (bar) sec.appendChild(bar);
   if (feed.length) {
-    const ol = h(doc, 'ol', { class: 'items' });
-    for (const it of feed.slice(0, limit)) ol.appendChild(feedItem(doc, it, apps, media, names, now));
+    const ol = h(doc, 'ol', { class: 'items', start: start + 1 });
+    // The first few mint pictures load at once; later art is lazy (and looked up as it nears view).
+    let mints = 0;
+    const eagerMints = opts.eagerMints ?? 3;
+    for (const it of feed.slice(start, start + limit)) {
+      const nft = it.kind === 'event' && isMint(it) && mintId(it) != null;
+      const ctx = { loader: opts.mintLoader, onMedia: opts.onMedia, eager: nft && mints < eagerMints };
+      if (nft) mints++;
+      ol.appendChild(feedItem(doc, it, apps, media, names, now, ctx));
+    }
     sec.appendChild(ol);
-    if (feed.length > limit) sec.appendChild(h(doc, 'p', { class: 'empty' }, `showing the newest ${limit} of ${feed.length}`));
+    if (pages > 1) {
+      sec.appendChild(h(doc, 'nav', { class: 'pager links', 'aria-label': 'home feed pages' },
+        pageNo > 1 ? link(doc, `#/?page=${pageNo - 1}`, '← newer', 'btn') : null,
+        h(doc, 'span', { class: 'label' }, `rows ${start + 1}–${Math.min(start + limit, total)} of ${total}`),
+        pageNo < pages ? link(doc, `#/?page=${pageNo + 1}`, 'older →', 'btn') : null));
+    }
   } else {
     sec.appendChild(h(doc, 'p', { class: 'empty' }, 'nothing in the feed yet'));
   }
   root.replaceChildren(strip, sec);
-  return { apps: ranked.length, items: feed.length };
+  return { apps: ranked.length, items: total, launches: feed.filter((i) => i.kind === 'launch').length, page: pageNo };
 }
 
 // ---------- startup (browser only) ----------
@@ -311,63 +533,292 @@ async function getJson(paths) {
   return null;
 }
 
-function mergeEvents(a, b) {
+export function mergeEvents(a, b) {
   const seen = new Map();
-  for (const ev of [...a, ...b]) if (ev) seen.set(`${ev.block}:${ev.tx}:${ev.logIndex}:${ev.app}`, ev);
+  for (const ev of [...a, ...b]) if (ev) seen.set(`${ev.block}:${String(ev.tx).toLowerCase()}:${ev.logIndex}:${String(ev.app).toLowerCase()}`, ev);
   return [...seen.values()];
 }
 
-// Integration point: a sibling module may set window.appcaster.live = async (state) =>
-// ({apps?, events?, media?, names?}) to read newer blocks. Its result is merged over the snapshot.
-export async function start(root, win = globalThis) {
-  const ns = (win.appcaster = win.appcaster || {});
-  const state = { apps: {}, events: [], media: {}, names: null, status: { state: 'loading', text: 'loading snapshot…' } };
-  const draw = () => {
-    const hash = String(win.location?.hash || '');
-    if (hash && hash !== '#' && hash !== '#/' && typeof ns.route === 'function' && ns.route(hash, root, state) === true) return;
-    renderHome(root, { ...state, onRetry: refresh });
-  };
-  async function refresh() {
-    if (!state.loaded) { await loadSnapshot(); draw(); }
-    if (typeof ns.live !== 'function') return;
-    state.status = { state: 'loading', text: `showing snapshot${state.snapTo ? ` to block ${state.snapTo}` : ''} · reading newer blocks…` };
-    draw();
+// Inspect the ordinary snapshot's leading metadata as its one response streams
+// in. A stale preview can be rejected before the large events array finishes.
+// No Range support, special server, second history download, or backend needed.
+async function getSnapshot(paths, onMetadata) {
+  for (const p of paths) {
     try {
-      const fresh = await ns.live(state);
-      if (fresh?.apps) state.apps = { ...state.apps, ...fresh.apps };
-      if (Array.isArray(fresh?.events)) state.events = mergeEvents(state.events, fresh.events);
-      if (fresh?.media) state.media = { ...state.media, ...fresh.media };
-      if (fresh?.names) state.names = { ...(state.names || {}), ...fresh.names };
-      state.status = { state: 'live', text: 'live' };
+      const r = await fetch(p, { cache: 'no-cache' });
+      if (!r.ok) continue;
+      let value;
+      if (r.body && typeof r.body.getReader === 'function') {
+        const reader = r.body.getReader();
+        const decoder = new TextDecoder();
+        const chunks = [];
+        let prefix = ''; let inspected = false;
+        try {
+          while (true) {
+            const { done, value: bytes } = await reader.read();
+            if (done) break;
+            const chunk = decoder.decode(bytes, { stream: true });
+            chunks.push(chunk);
+            if (!inspected) {
+              prefix += chunk;
+              const m = /"events"\s*:/.exec(prefix);
+              if (m) {
+                inspected = true;
+                try {
+                  const meta = JSON.parse(prefix.slice(0, m.index).replace(/,\s*$/, '') + '}');
+                  if ('toBlock' in meta) onMetadata(meta);
+                } catch { /* older formats still load through the full parser */ }
+                prefix = '';
+              } else if (prefix.length > 65536) { inspected = true; prefix = ''; }
+            }
+          }
+          chunks.push(decoder.decode());
+          value = JSON.parse(chunks.join(''));
+        } finally { reader.releaseLock(); }
+      } else value = await r.json();
+      const snap = normalizeSnapshot(value);
+      if (snap) { onMetadata(snap); return snap; }
+    } catch { /* previous deployments may have used data/events.json */ }
+  }
+  return null;
+}
+
+// Integration points: sibling modules register route/live in any load order.
+// Only a complete history is passed to the existing view renderers. The home
+// preview and full snapshot share feedItem, appCard, buildFeed and rankApps.
+export async function start(root, win = globalThis) {
+  const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
+  const cur = () => ((win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : ns);
+  const state = { apps: {}, events: [], media: {}, names: null, historyReady: false,
+    loaded: false, limit: 50, status: { state: 'loading', text: 'loading snapshot…' } };
+  let ready = false; let liveTried = false; let inflight = null; let historyFlight = null;
+  let catalogue = {}; let catalogueLoaded = false; let baseEvents = []; let newerEvents = []; let newerApps = {};
+  let preview = null; let snapshot = null; let metadata = null; let asOf = 0;
+  let epoch = 0; let refreshNeeded = false; let liveStatus = null;
+  const clock = () => Math.floor((typeof win.Date?.now === 'function' ? win.Date.now() : Date.now()) / 1000);
+
+  const homePage = () => {
+    const m = /^#\/?\?page=([1-9]\d{0,6})$/.exec(String(win.location?.hash || ''));
+    return m ? Number(m[1]) : 1;
+  };
+  const isHome = () => /^(?:#\/?)?(?:\?page=[1-9]\d{0,6})?$/.test(String(win.location?.hash || ''));
+  const cutoffText = () => state.snapTo != null ? ` to block ${state.snapTo}` : '';
+  const updateStatus = () => {
+    if (!state.loaded) state.status = state.historyError
+      ? { state: 'error', text: 'could not load the snapshot' }
+      : { state: 'loading', text: 'loading snapshot…' };
+    else if (state.historyError) state.status = { state: 'error', text: `full history failed · showing the snapshot${cutoffText()}` };
+    else if (!catalogueLoaded) state.status = { state: 'error', text: `app catalogue failed · showing the snapshot${cutoffText()}` };
+    else state.status = liveStatus || { state: 'snapshot', text: `snapshot${cutoffText()}` };
+    if (state.loaded && !state.historyReady && !state.historyError) state.status = { ...state.status, text: `${state.status.text} · loading full history…` };
+  };
+  const rebuild = () => {
+    const base = appsAtCutoff(catalogue, state.snapTo, asOf);
+    state.apps = overlayWritten({ ...newerApps, ...base }, state.written);
+    state.events = mergeEvents(baseEvents, newerEvents);
+    // "x ago" and the 7-day window are measured from now (the visitor's clock),
+    // not from the newest event on the page.
+    state.now = clock();
+    updateStatus();
+  };
+  const waiting = (text) => {
+    const doc = root.ownerDocument;
+    root.replaceChildren(h(doc, 'section', { class: 'feed', 'aria-label': 'history' },
+      statusBar(doc, state.status, refresh), h(doc, 'p', { class: 'empty' }, text), link(doc, '#/', 'home', 'btn')));
+  };
+  const draw = () => {
+    state.now = clock();
+    if (!state.loaded) { waiting(state.historyError ? 'snapshot unavailable' : 'loading snapshot…'); return; }
+    if (!state.historyReady && (!isHome() || homePage() > 1)) {
+      waiting(state.historyError ? 'full history unavailable · try again to load these rows and counts' : 'loading full history for these rows and counts…');
+      return;
+    }
+    const hash = String(win.location?.hash || '');
+    const route = cur().route;
+    if (!isHome() && typeof route === 'function') {
+      try { if (route(hash, root, state) === true) return; } catch { /* fall back to home */ }
+    }
+    let partial = {};
+    if (preview && !state.historyReady) {
+      const launches = buildFeed(state.apps, []).length - buildFeed(appsAtCutoff(catalogue, state.snapTo, asOf), []).length;
+      partial = { activity: previewActivity(preview, newerEvents, state.now),
+        feedItems: buildFeed(state.apps, state.events).slice(0, preview.limit),
+        totalItems: preview.totalItems + visibleEvents(newerEvents).length + launches };
+    }
+    renderHome(root, { ...state, ...partial, pageNo: homePage(), onRetry: refresh });
+  };
+
+  function resetLive() {
+    epoch++; newerEvents = []; newerApps = {}; delete state.liveTo;
+    liveStatus = null; liveTried = false;
+  }
+  function inspectMetadata(meta) {
+    metadata = meta;
+    if (preview && !sameCutoff(preview, meta)) {
+      // Never merge a preview from a different snapshot with the full history.
+      preview = null; state.firstScreen = null; baseEvents = [];
+      state.loaded = false; resetLive(); rebuild();
+      if (ready) draw();
+    }
+  }
+  async function adoptHistory(request) {
+    const snap = await request;
+    if (snap) {
+      const same = preview && sameCutoff(preview, snap);
+      const changed = snapshot && !sameCutoff(snapshot, snap);
+      if (changed) resetLive();
+      snapshot = snap;
+      asOf = num(snap.toTime) ?? (same ? preview.asOf : snapshotTime(snap, catalogue));
+      state.snapTo = num(snap.toBlock);
+      baseEvents = snap.events.filter((e) => e && (state.snapTo == null || (num(e.block) != null && num(e.block) <= state.snapTo)));
+      // Full history is authoritative even if a preview had the same cutoff but
+      // a different event count/content. No preview event is retained separately.
+      preview = null; state.firstScreen = null; state.loaded = true;
+      state.historyReady = true; state.historyError = false;
+      rebuild();
+    } else {
+      state.historyError = true; updateStatus();
+    }
+    if (ready) {
+      draw();
+      if (state.loaded && !liveTried && !inflight && typeof cur().live === 'function') refresh();
+    }
+    return state.historyReady;
+  }
+  function loadHistory() {
+    if (state.historyReady) return Promise.resolve(true);
+    if (!historyFlight) {
+      state.historyError = false; updateStatus();
+      historyFlight = adoptHistory(getSnapshot(['./events.json', './data/events.json'], inspectMetadata))
+        .finally(() => { historyFlight = null; });
+      state.history = historyFlight;
+    }
+    return historyFlight;
+  }
+  function refresh() {
+    if (!inflight) inflight = doRefresh().finally(() => {
+      inflight = null;
+      if (refreshNeeded) { refreshNeeded = false; if (state.loaded) refresh(); }
+    });
+    return inflight;
+  }
+  async function doRefresh() {
+    if (!state.historyReady && !historyFlight) loadHistory();
+    if (!catalogueLoaded) {
+      const [apps, media, written] = await Promise.all([
+        getJson(['./apps.json', './data/apps.json']), getJson(['./media.json', './data/media.json']), getJson(['./written.json']),
+      ]);
+      if (written && typeof written === 'object' && !Array.isArray(written)) state.written = written;
+      if (apps && typeof apps === 'object' && !Array.isArray(apps)) {
+        catalogue = overlayWritten(apps, state.written); catalogueLoaded = true;
+      }
+      if (media && typeof media === 'object' && !Array.isArray(media)) state.media = { ...media, ...state.media };
+      rebuild();
+    }
+    if (!state.loaded) { await state.history; if (!state.loaded) { draw(); return; } }
+    const live = cur().live;
+    if (typeof live !== 'function') { draw(); return; }
+    liveTried = true;
+    const readEpoch = epoch;
+    liveStatus = { state: 'loading', text: `showing snapshot${cutoffText()} · reading newer blocks…` };
+    updateStatus(); draw();
+    try {
+      // live.mjs writes its cursor/caches into its input. Commit its cursor only
+      // on success, and only if the underlying snapshot has not changed meanwhile.
+      const input = { ...state };
+      const fresh = await live(input);
+      if (readEpoch !== epoch) { refreshNeeded = true; return; }
+      if (fresh?.apps && typeof fresh.apps === 'object') newerApps = { ...newerApps, ...fresh.apps };
+      const events = Array.isArray(fresh?.events) ? fresh.events.filter((ev) => ev &&
+        (state.snapTo == null || (num(ev.block) != null && num(ev.block) > state.snapTo))) : [];
+      newerEvents = mergeEvents(newerEvents, events);
+      if (fresh?.media && typeof fresh.media === 'object') state.media = { ...state.media, ...fresh.media };
+      if (fresh?.names && typeof fresh.names === 'object') state.names = { ...(state.names || {}), ...fresh.names };
+      if (input.abis) state.abis = input.abis;
+      if (input.blockTimes) state.blockTimes = input.blockTimes;
+      const to = num(fresh?.toBlock) ?? num(input.liveTo);
+      if (to != null) state.liveTo = to;
+      liveStatus = { state: 'live', text: `live · snapshot${cutoffText()}` };
+      rebuild();
     } catch {
-      state.status = { state: 'error', text: 'live data failed · showing the snapshot' };
+      if (readEpoch !== epoch) { refreshNeeded = true; return; }
+      liveStatus = { state: 'error', text: `live data failed · showing the snapshot${cutoffText()}` };
+      updateStatus();
     }
     draw();
   }
+  state.retry = refresh;
+  state.loadHistory = loadHistory;
+  // Keep the existing lazy picture renderer/loader; no metadata fetch blocks paint.
+  if (!defaultLoader && win.document) {
+    const loadLive = typeof win.appcaster?.loadLive === 'function' ? win.appcaster.loadLive : () => import('./live.mjs');
+    setMintLoader(createMintLoader({
+      concurrency: 3, Observer: win.IntersectionObserver,
+      load: async (app, id) => {
+        const mod = await loadLive();
+        if (!mod || typeof mod.mintMedia !== 'function') return null;
+        const f = typeof mod.timedFetch === 'function' ? mod.timedFetch(win.fetch?.bind(win) || globalThis.fetch, 20000) : undefined;
+        const got = await mod.mintMedia(app, id, { fetch: f });
+        if (got && typeof got === 'object') state.media[`mint:${String(app).toLowerCase()}:${id}`] = got;
+        return got;
+      },
+    }));
+  }
+  const hook = (name, onSet) => {
+    const d = Object.getOwnPropertyDescriptor(ns, name);
+    if (d && (!d.configurable || d.get || d.set)) return;
+    let v = ns[name];
+    Object.defineProperty(ns, name, { configurable: true, enumerable: true, get: () => v,
+      set: (f) => { v = f; if (ready && typeof f === 'function') onSet(); } });
+  };
+  hook('route', draw);
+  hook('live', () => { if (state.loaded && !liveTried) refresh(); });
   ns.state = state; ns.refresh = refresh; ns.renderHome = renderHome; ns.redraw = draw;
 
-  async function loadSnapshot() {
-    const [apps, snap, media] = await Promise.all([
-      getJson(['./apps.json', './data/apps.json']),
-      getJson(['./events.json', './data/events.json']),
-      getJson(['./media.json', './data/media.json']),
-    ]);
-    if (apps && typeof apps === 'object' && !Array.isArray(apps)) state.apps = apps;
-    if (Array.isArray(snap?.events)) state.events = mergeEvents(snap.events, state.events);
-    if (media && typeof media === 'object' && !Array.isArray(media)) state.media = { ...media, ...state.media };
-    state.snapTo = num(snap?.toBlock);
-    state.loaded = Boolean(apps || snap);
-    state.status = state.loaded
-      ? { state: 'snapshot', text: state.snapTo != null ? `snapshot to block ${state.snapTo}` : 'snapshot' }
-      : { state: 'error', text: 'could not load the snapshot' };
+  const firstRequest = getJson(['./first-screen.json']);
+  const fullRequest = getSnapshot(['./events.json', './data/events.json'], inspectMetadata);
+  const [apps, media, written] = await Promise.all([
+    getJson(['./apps.json', './data/apps.json']), getJson(['./media.json', './data/media.json']), getJson(['./written.json']),
+  ]);
+  if (written && typeof written === 'object' && !Array.isArray(written)) state.written = written;
+  catalogue = overlayWritten(apps && typeof apps === 'object' && !Array.isArray(apps) ? apps : {}, state.written);
+  catalogueLoaded = Boolean(apps && typeof apps === 'object' && !Array.isArray(apps));
+  if (media && typeof media === 'object' && !Array.isArray(media)) state.media = media;
+  const firstResult = firstRequest.then((first) => ({ first }));
+  const choice = await Promise.race([firstResult, fullRequest.then((full) => ({ full }))]);
+  if (choice.first && validFirstScreen(choice.first, catalogue) && (!metadata || sameCutoff(choice.first, metadata))) {
+    preview = choice.first; state.firstScreen = preview;
+    snapshot = preview; asOf = preview.asOf; state.snapTo = preview.toBlock;
+    state.limit = preview.limit; baseEvents = preview.events; state.loaded = true;
+    rebuild();
+    historyFlight = adoptHistory(fullRequest).finally(() => { historyFlight = null; });
+    state.history = historyFlight;
+  } else {
+    state.history = adoptHistory(fullRequest);
+    await state.history;
   }
-  await loadSnapshot();
+  ready = true;
+  if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = draw; o.renderHome = renderHome; }
   draw();
-  win.addEventListener?.('hashchange', draw);
-  if (typeof ns.live === 'function') await refresh();
+  win.addEventListener?.('hashchange', () => {
+    draw(); win.scrollTo?.(0, 0);
+    // A route change moves focus to the new page's heading (or <main>), so keyboard and
+    // screen-reader users start at the top of what changed. Live redraws never move focus.
+    try {
+      const target = root.querySelector?.('h1') || root;
+      if (target !== root) target.setAttribute('tabindex', '-1');
+      target.focus?.({ preventScroll: true });
+    } catch { /* no focus in this environment */ }
+  });
+  // start() resolves after the first paint/live attempt, not after full history.
+  if (state.loaded && typeof cur().live === 'function') await refresh();
   return state;
 }
 
 if (typeof document !== 'undefined' && document.getElementById?.('home')) {
+  document.getElementById('skip')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    document.getElementById('home')?.focus();
+  });
   start(document.getElementById('home'), window);
 }

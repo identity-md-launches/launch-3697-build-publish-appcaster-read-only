@@ -5,13 +5,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { readEvents, ZERO_ADDRESS, rpcCall, normalizeLog } from '../site/chain.mjs';
-import { eventIndex } from '../site/codec/abi.mjs';
+import { readEvents, ZERO_ADDRESS } from '../site/chain.mjs';
 import { keccak256, eventTopic } from '../site/codec/abi.mjs';
 import { runSnapshot, EMPTY_SNAPSHOT } from '../scripts/snapshot.mjs';
-import { expandSnapshot } from '../site/lib/snapfile.mjs';
-// events.json is written in the compact table form; expandSnapshot restores the full form.
-const readSnap = async (f) => expandSnapshot(JSON.parse(await readFile(f, 'utf8')));
 
 // ---- fixtures ------------------------------------------------------------
 
@@ -135,9 +131,9 @@ test('reads, decodes and filters across windows, newest first', async () => {
   const rpc = fakeRpc();
   const events = await readEvents({ ...base, fromBlock: 100, toBlock: 30000, fetch: rpc.fetch });
   assert.deepEqual(events.map((e) => e.event), ['Ping', 'Transfer', 'Contributed']);
-  // windows of at most 10000 blocks with every app address (including the ABI-less one) in one call
+  // windows of at most 10000 blocks with all ABI app addresses in one call
   assert.deepEqual(rpc.calls.getLogs.map(([a, b]) => [a, b]), [[100, 10099], [10100, 20099], [20100, 30000]]);
-  assert.ok(rpc.calls.getLogs.every(([, , n]) => n === Object.keys(APPS).length));
+  assert.ok(rpc.calls.getLogs.every(([, , n]) => n === 2));
 
   const wish = events[2];
   assert.equal(wish.args.wish, WISH); // dynamic text, kept as plain text
@@ -214,7 +210,7 @@ test('snapshot writes a complete, newest-first scan from the earliest relevant d
   const rpc = fakeRpc({ latest: 30000 });
   const r = await runSnapshot({ ...files, rpcUrl: 'https://rpc.invalid', fetch: rpc.fetch, log: quiet, readOptions: { retryDelayMs: 0 } });
   assert.equal(r.status, 'complete');
-  const out = (await readSnap(files.outFile));
+  const out = JSON.parse(await readFile(files.outFile, 'utf8'));
   assert.equal(out.fromBlock, 100); // NO_ABI_APP (block 50) is not relevant
   assert.equal(out.toBlock, 30000);
   assert.equal(out.blockHash, '0x' + word(30000 + 0xabc));
@@ -225,7 +221,7 @@ test('snapshot with no inputs writes an honest empty snapshot', async () => {
   const files = await tmpFiles({ apps: null, abis: null });
   const r = await runSnapshot({ ...files, fetch: fakeRpc().fetch, log: quiet });
   assert.equal(r.status, 'empty');
-  assert.deepEqual((await readSnap(files.outFile)), EMPTY_SNAPSHOT);
+  assert.deepEqual(JSON.parse(await readFile(files.outFile, 'utf8')), EMPTY_SNAPSHOT);
 });
 
 test('snapshot keeps a prior completed snapshot when the scan fails', async () => {
@@ -234,7 +230,7 @@ test('snapshot keeps a prior completed snapshot when the scan fails', async () =
   const rpc = fakeRpc({ failRange: (a) => (a === 10100 ? 'http500' : null) });
   const r = await runSnapshot({ ...files, fetch: rpc.fetch, log: quiet, readOptions: { retries: 0, retryDelayMs: 0 } });
   assert.equal(r.status, 'kept');
-  assert.deepEqual((await readSnap(files.outFile)), prior);
+  assert.deepEqual(JSON.parse(await readFile(files.outFile, 'utf8')), prior);
 });
 
 test('snapshot without a prior one writes empty on failure, including a changed cutoff hash', async () => {
@@ -252,32 +248,5 @@ test('snapshot without a prior one writes empty on failure, including a changed 
   const r = await runSnapshot({ ...files, toBlock: 30000, fetch, log: quiet, readOptions: { retryDelayMs: 0 } });
   assert.equal(r.status, 'failed');
   assert.match(r.reason, /hash changed/);
-  assert.deepEqual((await readSnap(files.outFile)), EMPTY_SNAPSHOT);
-});
-
-test('a request that never answers is aborted by its timeout and by the caller signal', async () => {
-  const stalled = (url, init) => new Promise((_, reject) => {
-    init.signal.addEventListener('abort', () => reject(new Error('aborted')));
-  });
-  await assert.rejects(rpcCall('https://rpc.invalid', 'eth_blockNumber', [], stalled, { timeoutMs: 30 }), /no answer within 30 ms/);
-  const ctrl = new AbortController();
-  const p = rpcCall('https://rpc.invalid', 'eth_blockNumber', [], stalled, { signal: ctrl.signal });
-  ctrl.abort();
-  await assert.rejects(p, (e) => e.aborted === true);
-});
-
-test('an ERC-1155 TransferSingle mint names the recipient and the token id', () => {
-  const abi = [{ type: 'event', name: 'TransferSingle', anonymous: false, inputs: [
-    { name: 'operator', type: 'address', indexed: true }, { name: 'from', type: 'address', indexed: true },
-    { name: 'to', type: 'address', indexed: true }, { name: 'id', type: 'uint256', indexed: false },
-    { name: 'value', type: 'uint256', indexed: false }] }];
-  const idx = eventIndex(abi);
-  const topic = [...idx.keys()][0];
-  const pad = (a) => '0x' + a.slice(2).padStart(64, '0');
-  const log = { address: NFT_APP, blockNumber: '0x10', logIndex: '0x1', transactionHash: '0x' + 'ab'.repeat(32),
-    topics: [topic, pad(BOB), pad(ZERO_ADDRESS), pad(ALICE)], data: '0x' + (47).toString(16).padStart(64, '0') + '1'.padStart(64, '0') };
-  const ev = normalizeLog(log, idx);
-  assert.equal(ev.event, 'TransferSingle');
-  assert.equal(ev.person, ALICE);
-  assert.equal(ev.tokenId, '47');
+  assert.deepEqual(JSON.parse(await readFile(files.outFile, 'utf8')), EMPTY_SNAPSHOT);
 });

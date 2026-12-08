@@ -296,7 +296,7 @@ export function makeSmall(buf, { maxDim = 640, maxBytes = 512 * 1024 } = {}) {
     if (img) {
       const t = fitWithin(img.width, img.height, maxDim);
       const out = encodePng(resizeRgba(img, t.width, t.height));
-      if (out.length > maxBytes * 2) return { error: 'oversize after resize' };
+      if (out.length > maxBytes) return { error: 'oversize after resize' };
       return { buf: out, ext: 'png', width: t.width, height: t.height };
     }
   }
@@ -349,17 +349,20 @@ export function svgIsSelfContained(buf) {
 export async function makeSmallWith(sharp, buf, opts = {}) {
   const { maxDim = 640, maxBytes = 512 * 1024 } = opts;
   const type = sniff(buf);
-  const usable = sharp && (type === 'jpeg' || type === 'png' || type === 'webp' || type === 'gif' || (type === 'svg' && svgIsSelfContained(buf)));
+  if (type === 'png') {
+    const small = makeSmall(buf, opts);
+    if (!small.error || !sharp) return small;
+  }
+  const usable = sharp && (type === 'png' || type === 'jpeg' || type === 'webp' || type === 'gif' || (type === 'svg' && svgIsSelfContained(buf)));
   if (!usable) return makeSmall(buf, opts);
   try {
     let p = sharp(buf, { limitInputPixels: MAX_PIXELS, animated: false, failOn: 'error' })
       .rotate()
       .resize({ width: maxDim, height: maxDim, fit: 'inside', withoutEnlargement: type !== 'svg' });
-    // Every cached copy is a small WebP: the export has a size budget and phones download it.
-    const ext = 'webp';
-    p = p.webp({ quality: 78, effort: 5 });
+    const ext = type === 'jpeg' ? 'jpg' : type === 'webp' || type === 'png' ? 'webp' : 'png';
+    p = ext === 'jpg' ? p.jpeg({ quality: 82, mozjpeg: true }) : ext === 'webp' ? p.webp({ quality: 82 }) : p.png({ compressionLevel: 9 });
     const { data, info } = await p.toBuffer({ resolveWithObject: true });
-    if (data.length > maxBytes * 2) return { error: 'oversize after resize' };
+    if (data.length > maxBytes) return { error: 'oversize after resize' };
     return { buf: data, ext, width: info.width, height: info.height };
   } catch (e) {
     return type === 'svg' ? { error: `svg not rasterised: ${e.message}` } : makeSmall(buf, opts);

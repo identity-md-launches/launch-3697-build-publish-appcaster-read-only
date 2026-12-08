@@ -1,0 +1,82 @@
+{
+  "0x7742dbfe2dd4f1fbd574f4ea9013bb5ab59946de": {
+    "description": "Ponziramid: a pyramid game where players place bricks in rounds and the last brick of a round makes its pharaoh.",
+    "siteUrl": null,
+    "templates": {
+      "BrickPlaced": "{player} placed brick #{brickId} in round {roundId} of {app}",
+      "BrickETHClaimed": "{player} claimed from brick #{brickId} in {app}",
+      "RoundFinalized": "{pharaoh} became pharaoh of round {roundId} in {app}",
+      "RoundStarted": "{app} started round {roundId}"
+    }
+  },
+  "0x22fded8abce0d93979ebb2a04cfc37c110abe0cc": {
+    "description": "The Uniswap v4 hook of the OG token pool, which splits swap fees between holder rewards and the team.",
+    "siteUrl": "https://og.sites.imd.fun",
+    "templates": {
+      "FeeSplit": "{router} routed a swap through the {app} pool",
+      "PoolOpened": "{app} opened its pool"
+    }
+  },
+  "0xe33ab493249a2df0d8c4a71ac54f46d1f7778367": {
+    "description": "Hamster Hour: guess how far the Squeekchain hamster runs each hour and bet IMD on the result.",
+    "siteUrl": null,
+    "templates": {
+      "TicketBought": "{bettor} guessed {guess} for hour {k} on {app}",
+      "BinaryBet": "{bettor} placed a bet on hour {k} on {app}",
+      "Claimed": "{account} collected winnings from hour {k} on {app}",
+      "Fed": "{from} fed the hamster on {app}",
+      "Settled": "{settler} settled hour {k} on {app}",
+      "WindowCreated": "{app} opened hour {k}"
+    }
+  },
+  "0xf0457dd0cf526686190e4f057ba19db14d34a0cc": {
+    "description": "Marginalia: post a public note with a market call in the margin of a trade, and get scored when it settles.",
+    "siteUrl": null,
+    "templates": {
+      "NotePosted": "{author} wrote a note: {text}",
+      "Sealed": "{author} sealed a note on {app}",
+      "Settled": "{keeper} settled a note on {app}",
+      "SwapFee": "{trader} traded on {app}"
+    }
+  },
+  "0xd9822f2878edb457ec6d04ff3b2c8311136ea9ff": {
+    "description": "Keel Notes: ERC-721 banknotes for the Keel launchpad, each with onchain art.",
+    "siteUrl": null,
+    "templates": {
+      "NoteMinted": "{to} minted Keel Note #{noteId}",
+      "NoteUpgraded": "{creator} upgraded Keel Note #{noteId} to back {symbol}",
+      "NoteRedeemed": "{owner} redeemed Keel Note #{noteId}",
+      "Transfer": "{to} minted {app} #{id}"
+    }
+  },
+  "0x765956a7307222346b08fff681820a5d77e92028": {
+    "description": "Pepeolithic: 737 numbered pieces of one cave wall painted live, each an ERC-721.",
+    "siteUrl": null,
+    "templates": {
+      "Bought": "{buyer} took Pepeolithic piece #{id}",
+      "Claimed": "{wallet} claimed Pepeolithic piece #{id}",
+      "Transfer": "{to} minted {app} #{id}"
+    }
+  },
+  "0xfda08a7527ba80f2a32196320ef607499c5960cc": {
+    "description": "The Uniswap v4 hook of BMC Illuminati, which sends a share of each buy to the community wallet and burns a share of each sale.",
+    "siteUrl": null,
+    "templates": {
+      "SellBurn": "{app} burned BMC from a sale",
+      "BuyFeeTaken": "{app} sent a buy fee to the community wallet",
+      "FeesCollected": "{app} collected fees and burned BMC"
+    }
+  },
+  "0xa92f72dcdd90229c32f6d51229f4cc5c916410cc": {
+    "description": "IMDuel: chess played by swaps, where each swap bids on or plays the next move.",
+    "siteUrl": null,
+    "templates": {
+      "Moved": "{owner} played move {ply} in game {gameNo} of {app}",
+      "Bid": "{owner} bid on move {ply} in game {gameNo} of {app}",
+      "MatePaid": "{owner} gave checkmate in game {gameNo} of {app}",
+      "GameStarted": "{app} started game {gameNo}",
+      "GameOver": "{app} finished game {gameNo} after {plies} moves",
+      "HookSwap": "{sender} swapped on {app}"
+    }
+  }
+}
