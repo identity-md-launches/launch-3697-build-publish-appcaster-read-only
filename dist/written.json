@@ -13,8 +13,10 @@
     "description": "The Uniswap v4 hook of the OG token pool, which splits swap fees between holder rewards and the team.",
     "siteUrl": "https://og.sites.imd.fun",
     "templates": {
-      "FeeSplit": "{router} routed a swap through the {app} pool",
-      "PoolOpened": "{app} opened its pool"
+      "FeeSplit": "a swap went through the {app} pool",
+      "PoolOpened": "{app} opened its pool",
+      "TeamPaid": "{app} paid out the team share",
+      "ClaimsRedeemed": "{app} paid out holder rewards"
     }
   },
   "0xe33ab493249a2df0d8c4a71ac54f46d1f7778367": {
@@ -77,6 +79,53 @@
       "GameStarted": "{app} started game {gameNo}",
       "GameOver": "{app} finished game {gameNo} after {plies} moves",
       "HookSwap": "{sender} swapped on {app}"
+    }
+  },
+  "0x23356e4960e00314949049ecf4651bd284294639": {
+    "templates": {
+      "Contributed": "{contributor} made a wish: {wish}",
+      "ReceiptMinted": "{contributor} made a wish: {wish}",
+      "RoundSent": "{app} sent round {round} of wishes to the swarm to rebuild the site",
+      "RoundBuilt": "the swarm rebuilt {app}: round {round} is version {version}",
+      "JobProven": "version {version} of {app} was proven built",
+      "RoundSkipped": "{caller} skipped round {round} of {app}",
+      "WishOmitted": "{by} left a wish out of round {round} of {app}",
+      "ContributionRefunded": "{contributor} took back a wish from round {round} of {app}",
+      "ShortfallFunded": "{sponsor} topped up round {round} of {app} so it could be built",
+      "AttemptFailed": "{app}: a rebuild of round {round} did not finish"
+    }
+  },
+  "0xa6c835f3791bea91820267155e1291b752128376": {
+    "templates": {
+      "Elfed": "{wallet} gave the word “{word}” to door {day} of {app}",
+      "Taken": "{wallet} opened door {day} of {app} and took its picture",
+      "DoorOrdered": "{payer} filled door {day}: the swarm is painting it",
+      "DoorDelivered": "the swarm painted door {day} of {app}",
+      "DoorMediaSet": "door {day} of {app} got its picture",
+      "DoorFailed": "{app}: the swarm could not paint door {day} yet",
+      "WordSkipped": "{app}: a word was left out of door {day}",
+      "Reclaimed": "{wallet} took back their part of door {day}"
+    }
+  },
+  "0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2": {
+    "templates": {
+      "WordAdded": "{wallet} added the word “{word}” to image {image} of {app}",
+      "ImageOrdered": "{payer} filled image {image}: the swarm is drawing it",
+      "ImageDelivered": "the swarm drew image {image} of {app}",
+      "ImageFailed": "{app}: the swarm could not draw image {image} yet"
+    }
+  },
+  "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5": {
+    "templates": {
+      "CopiesMinted": "{recipient} got a copy of issue #{issueId} of {app}",
+      "IssuePublished": "{app} published issue #{issueId}"
+    }
+  },
+  "0x512c9c2f5705fa0f049df5f47192f38edc1afa54": {
+    "templates": {
+      "ArbitrageExecuted": "{user} ran a flash-loan arbitrage",
+      "RulesSet": "{user} set their arbitrage rules",
+      "RulesRevoked": "{user} switched off their arbitrage rules"
     }
   }
 }

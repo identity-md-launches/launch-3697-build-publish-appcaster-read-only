@@ -127,7 +127,7 @@ test('live: new launches, events after toBlock, mint pictures, names; calls in o
   assert.deepEqual(Object.keys(out.apps), [NEW]);
   assert.deepEqual(out.events.map((e) => [e.block, e.tokenId, e.person]), [[203, '8', Q], [201, '7', P]]);
   assert.equal(out.events[0].time, 1_800_000_203);
-  assert.deepEqual(out.media[`mint:${NFT}:7`], { src: 'https://ipfs.io/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/7.png', text: 'Seven', remote: true, lazy: true });
+  assert.deepEqual(out.media[`mint:${NFT}:7`], { src: 'https://imd-ipfs.xyz/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/7.png', text: 'Seven', remote: true, lazy: true });
   assert.deepEqual(out.media[`mint:${NFT}:8`], { src: null, text: 'Eight <b>x</b>\na poem', remote: false, lazy: true });
   assert.deepEqual(out.names, { [P]: 'alice.eth' }); // invalid name dropped
   assert.deepEqual(asked.addrs, [Q, P]);
@@ -197,7 +197,7 @@ test('wallets on screen: at most 40, distinct, no apps, no zero, newest first', 
 
 test('images only: https, ipfs via gateway, bounded data:image; nothing else', () => {
   assert.equal(imageSrc('https://x.example/a.png'), 'https://x.example/a.png');
-  assert.equal(imageSrc('ipfs://ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG'), 'https://ipfs.io/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG');
+  assert.equal(imageSrc('ipfs://ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG'), 'https://imd-ipfs.xyz/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG');
   assert.equal(imageSrc('data:image/png;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
   for (const bad of ['javascript:alert(1)', 'http://x.example/a.png', 'data:text/html,<script>', 'https://localhost/a.png',
     'https://127.0.0.1/a.png', 'https://x.example/a".png', 'data:image/png;base64,' + 'A'.repeat(600000)]) {

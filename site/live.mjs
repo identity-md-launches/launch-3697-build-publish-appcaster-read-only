@@ -1,3 +1,4 @@
+import { pictureCandidates } from './names.mjs';
 // appcaster live reader. Registers window.appcaster.live(state) as it loads.
 // Called once the snapshot shows; returns what is newer than the snapshot:
 //   {apps, events, media, names, fromBlock, toBlock}
@@ -21,7 +22,7 @@ import { readEvents as chainReadEvents, getBlock as chainGetBlock, rpcCall, DEFA
 
 export const API = 'https://api.imd.fun';
 export const RPC = DEFAULT_RPC; // https://rpc.mevblocker.io
-export const IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
+export const IPFS_GATEWAY = 'https://imd-ipfs.xyz/ipfs/';
 export const ARWEAVE_GATEWAY = 'https://arweave.net/';
 export const MAX_NAMES = 40;
 export const MAX_MINTS = 24;
@@ -309,7 +310,12 @@ export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl }
       if (/\.(png|jpe?g|gif|webp|avif|svg)(\?.*)?$/i.test(url)) {
         out = { src: url, text: '' };
       } else {
-        const res = await fetchImpl(url, { headers: { accept: 'application/json,image/*' } });
+        // IPFS metadata: imd-ipfs.xyz first, then the other gateways.
+        let res = null;
+        for (const u of pictureCandidates(url)) {
+          try { res = await fetchImpl(u, { headers: { accept: 'application/json,image/*' } }); } catch { res = null; }
+          if (res && res.ok) break;
+        }
         if (!res || !res.ok) return null;
         const type = String((res.headers && res.headers.get && res.headers.get('content-type')) || '').toLowerCase();
         if (type.startsWith('image/')) {

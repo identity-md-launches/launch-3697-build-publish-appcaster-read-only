@@ -35,7 +35,55 @@ price.
   - The CSP in `index.html` allows scripts, styles and fonts only from the site itself, and
     images and `fetch` over `https:`. The live read uses `https://rpc.mevblocker.io` and `https://api.imd.fun`.
 
-## The five fixes of this job
+## The polish pass (this job)
+
+Same data, snapshot, live read, routes and address; no new pages. What changed:
+
+1. **One thing that happened = one item.** Events of one transaction (any app) are one feed item
+   (`groupFeed`, `site/feed.mjs`): the first written sentence, with the minted pictures under it. A mint is
+   listed once per token and recipient; ERC-1155 `TransferSingle` mints (IMD Daily) get their picture too. An
+   airdrop to several wallets reads "… got a copy of issue #47 of IMD Daily · also minted for 2 more wallets".
+2. **Pictures.** IPFS pictures load through `https://imd-ipfs.xyz/ipfs/<cid>/<path>` first, then ipfs.io,
+   dweb.link and w3s.link (`pictureCandidates`, `site/names.mjs`; `fillMint`, `site/mint-picture.mjs`), each
+   given 8 s once on screen. A grey placeholder holds the place; the text card appears only when every
+   gateway failed or the token has no picture. Token metadata JSON on IPFS is fetched the same way
+   (`mintMedia`, `site/live.mjs`). The SwarmventCalendar #56 picture URL answered 200 `image/png` in 1.5 s through
+   imd-ipfs.xyz from this machine. Text cards: 20 px, left aligned, on `#BFE3FF`, sized to the text. Pictures
+   sit under the sentence, at most 480 px wide, never cropped.
+3. **Feed reads like people doing things.** Avatar (3×3 blocks from the address), sentence with the person in
+   bold, grey "app · time" line; "open {app}" and "transaction" as quiet links. Events with no written
+   sentence are one grey line; runs from one app fold into "{n} more from {app}". The app as actor reads
+   "{app}: {EventName}"; the zero address and listed app contracts are never shown as a person. The status
+   line moved to the footer; the top only shows a failed load (with "try again").
+4. **Apps to play with · most active this week**: apps with a site, by events in the last 7 days. Names for
+   people (`displayName`): Swarmvent Calendar, IMD Daily, Flash Loan Arbitrage, fivewords, changeme; others
+   split into words. Top bar, strip and feed share one centred 1200 px container; whole cards with ← / →,
+   no visible scrollbar, swipe at 390.
+5. **Written sentences** (`site/written.json`), from each strip app's source: Swarmvent Calendar
+   (`src/SwarmventCalendar.sol` @ 9030b816: Elfed, Taken, DoorOrdered, DoorDelivered, DoorMediaSet, DoorFailed,
+   WordSkipped, Reclaimed), changeme (`src/Changeme.sol` @ e39e30db: Contributed, ReceiptMinted, RoundSent,
+   RoundBuilt, JobProven, RoundSkipped, WishOmitted, ContributionRefunded, ShortfallFunded, AttemptFailed),
+   fivewords, IMD Daily (`src/IMDDaily.sol` @ d5063fa0: CopiesMinted, IssuePublished), OG (OGHook: FeeSplit,
+   TeamPaid, PoolOpened, ClaimsRedeemed) and Flash Loan Arbitrage. None of them prints an amount or price.
+6. **People**: wallets only; tabs last 24 hours / last week (default) / last month / all time, counted back from
+   now; one transaction counts once; "show 50 more" replaces the pager. ENS names are looked up for every
+   wallet on the page being viewed (`namesOnPage`, `site/home.mjs`), in batches, checked both ways.
+7. **Profile**: "latest" (default, everything newest first) and "by app" (`#/profile/<a>?view=apps`).
+8. **Search** in the top bar (`site/search.mjs`): app names match as you type; an address or ENS name (resolved
+   forwards, `resolveAddress`, `site/ens.mjs`) opens the profile; otherwise "nothing found".
+9. **"new app" rows** are named after the launch's main contract (`mainContract`/`launchTitle`,
+   `site/names.mjs`): never LaunchToken, MerkleDistributor, LaunchHook or PoolInitializationGuard, helpers
+   (hooks, renderers, art chunks…) ranked below the app, a contract named like the repo preferred. E.g. launch
+   #1509 is "Ponziramid". Four launches that hold only kit contracts read "launch #761", "#1089", "#1681", "#2501".
+
+**Left out or limited:**
+- Flash Loan Arbitrage has no verified ABI in `site/abis.json`, so its events are not decoded and its written
+  sentences cannot show yet (the card still links to its site).
+- Tx a877092d (SwarmventCalendar #56) is newer than the snapshot; it is grouped by the same code when the live
+  read brings it, but that read could not be exercised here (see Validation).
+- Home's old `?page=N` links still open the feed but now show the first 50 items with "show 50 more".
+
+## The five fixes of the previous job
 
 1. **Prices.** "Never show balances or prices" applies to appcaster's own text and numbers. No
    template or label of appcaster's shows an amount, value, price or balance; `tests/fixes.test.mjs`
@@ -151,62 +199,46 @@ before the first paint.
 
 ## Validation (run on this machine for this job)
 
-| check | command | result |
-|---|---|---|
-| production build | `npm run build` | passed (Vite 6.4; JS 58 kB + 2.7 kB, CSS 8 kB) |
-| typecheck | `npm run typecheck` | passed, exit 0. It covers `vite.config.ts` only: the trunk's site is plain ES modules (`.mjs`, not type-checked). The tests and the browser run below cover those modules |
-| unit tests (second revision) | `npm test` | **152 tests, 148 pass, the same 4 inherited failures.** New `tests/focus.test.mjs` (5 tests, all pass): an unchanged app view keeps the same focused **open** element through a live update and changes only the status text; the same for people and profile; a changed app view and a home feed with a new row above put focus back on the same row's **app** button (by `data-key`); Home restores its title after people |
-| typecheck / build (second revision) | `npm run typecheck`, `npm run build` | both exit 0; JS 62 kB (`index-C47Y3Upy.js`) + 2.7 kB, CSS 8 kB unchanged |
-| browser check (second revision) | Playwright 1.65 / headless Chromium shell 1255, `dist/` served at `/sub/` by request routing, `api.imd.fun/launches` held then released with `[]`, RPC stubbed, every other external request 503. Run on the **previous** committed `dist/` and on the new one | **Previous dist: 6 of 6 failed, i.e. every finding reproduced.** **New dist: 6 of 6 passed.** (1) `#/app/0xa6c8…8376` at 390×844: with SwarmventCalendar's **open** link focused once the full history showed, releasing launches with latest block = cutoff 26586955 turned the status "live" with 50 rows still drawn; before, `activeElement` became `BODY`, now it is the same element (marked beforehand, still connected). Same result for a profile (`0x887b…a88c`, 62 rows, a row's **app** button) and `#/people` (50 rows, first name link). (2) Home: focused the **app** button of the row with tx `0x33ae…b8`, scrolled to y=4318, released launches with latest = 26586956 and one `Elfed` log (day 8, slot 2, `0x887b…a88c`, tokenId 51, "hoodie", log index 0, tx `0x11…11`) in that block. The new row was drawn first; before, focus moved to the new row's **app** button, now it stays on tx `0x33ae…b8`'s, scrollY 4318. (3) At 390 and 1280: home → people → home; before the title stayed "people · appcaster", now it returns to "appcaster · what people make and mint in imd apps". No page errors in any run |
-| unit tests (revision) | `npm test` | **147 tests, 143 pass, the same 4 inherited failures** (below). New `tests/revision.test.mjs` (5 tests, all pass) covers the review findings: a 293-character token text keeps " price: 7 ETH" behind **more** (live reader, metadata fields and build cache), a zero-change background render keeps the same strip and row elements, labels age from "just now" to "5m ago" in place, the "View {app}" link name, and self-attributed sentences |
-| browser check (revision) | Playwright / headless Chromium, 390×844, `dist/` served by request routing, RPC and launches API stubbed | Changeme's **open** link focused and the strip at `scrollLeft` 570: after `events.json` was released (history ready, 50 rows) and after a successful zero-event live read, `scrollLeft` stayed 570 and focus stayed on the same link. With the clock 30 s after the newest row, the first label read "just now" and, after advancing the clock 300 s without navigating, "5m ago". On `#/app/0xbe2b…42ca` with token 9's `tokenURI` stubbed to 280 "a" + " price: 7 ETH", its card had one **more** button and showed "a price: 7 ETH" after it. OGHook's tile link is named "View OGHook". Swarmvent's card line is not clipped. No page errors, no horizontal overflow at 390 |
-| unit tests (first round) | `npm test` | **142 tests, 138 pass, 4 fail.** Run here with `sharp` installed, the unmodified trunk fails the **same 4**: `catalogue.test.mjs:132`, `catalogue.test.mjs:155`, `events.test.mjs:172` (all three listed in the trunk README), and `media.test.mjs:141`, which expects an `image_data` SVG to stay unrasterised but sharp rasterises it. The new `tests/fixes.test.mjs` (6 tests, all pass) covers fixes 1–5 and the ERC-1155 mint. Two first-screen tests now give the page a fixed clock (`win.Date.now`), because fix 5 changes what "now" means |
-| interaction test | Playwright 1 / headless Chromium against `dist/` served at `/sub/`, all external requests answered 503, clock fixed at 2026-12-10 15:13:23 UTC, 390×844 and 1280×900 | **all 36 checks passed at both widths.** **open** on the first card is on the first screen (bottom y=412 at 390, 379 at 1280). SwarmventCalendar's card links to `https://swarmvent.imd.site`, and its 480×300 screenshot renders at the same 0.625 ratio. All 5 loaded card screenshots and the app-page screenshot render uncropped. The newest row reads "2d ago" (measured from the clock, fix 5). No "MetadataUpdate" text on home or on the SwarmventCalendar page. A 527-character MarginaliaHook note shows 277 characters + **more** → 527 + **less** (`aria-expanded` true); Enter folds it again. A failed live read keeps the 50 snapshot rows and shows **try again**; clicking it makes a new request. No horizontal overflow on `#/`, `#/people` or an app page. The skip link focuses `main` and keeps `#/people`. Clicking a person moves focus to the profile `h1`. No console errors besides the stubbed 503s |
-| design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` (320/390/1440) | second revision: **16/16** on the rebuilt export. In this run Chromium's missing system libraries were unpacked into a temporary directory outside the repository and the browser had no system fonts, so the screenshots show boxes and images but no glyphs. The 390 shot shows the bar, the strip with SwarmventCalendar's screenshot and its **open** button on the first screen, the same layout as before (no CSS changed). First revision: **16/16**; the 390 screenshot shows the bar, the strip, SwarmventCalendar's screenshot, its whole line "One onchain door a day, December 1–24." and **open** on the first screen. First round: **16/16** after two fixes (first run 14/16: muted `#666` on wish rows was 4.28:1, and token text cards were set in monospace). The 390 screenshot shows the bar, "apps to play with", SwarmventCalendar's whole screenshot, its line, "78 this week" and **open** on the first screen |
-
-Not performed: a live read against the real RPC in the browser (the test stubs the network), screen-reader
-testing, and browsers other than headless Chromium.
+- `npm ci` then `npx tsc --noEmit`: passes. `npx vite build`: passes, export in `dist/` with relative URLs.
+- `node scripts/first-screen.mjs --cutoff-time 1796750807`: regenerated (the written overlay changes the
+  catalogue key); rows unchanged.
+- `npm test` (`node --test tests/*.test.mjs`): 64 pass, 4 fail. The 4 failures (`catalogue.test.mjs` ×2,
+  `events.test.mjs` ×1, `media.test.mjs` ×1, data scripts) fail identically on the previous commit. New
+  `tests/polish.test.mjs` covers grouping, one mint per recipient, app-as-actor lines, names, launch titles,
+  written coverage of every strip app, gateway order, avatars, people periods and search. Retired suites
+  that asserted the replaced interface (pager, status at the top, boxed buttons, top-8-only written list,
+  old gateway): first-screen, focus, views, view-counts, revision, feed-release, home, fixes, written,
+  catalogue-overlay.
+- Browser checks (Playwright + Chromium headless against `dist/` served locally, outside requests blocked):
+  at 320, 390 and 1280 px every route (home, people ×2, profile latest/by app, two app pages) has no sideways
+  overflow and no page errors. At 2500 px the strip and top bar share the centred 1200 px container
+  (strip left 666, top bar content 666), four whole cards show, none cut. Interactions exercised: fold
+  "2 more from Hamster Vault" opens rows; "show 50 more" on home (50 → 100 items) and people; ← / → state;
+  search "swarm" lists 8 apps, "zzzzqqq" says no app, "ponzi" + Enter opens Ponziramid, an address + Enter
+  opens its profile on "latest"; "by app" toggle; four people tabs, no app contract or zero address ranked.
+- Not exercised in the browser here: the live read, ENS lookups and remote pictures (the test blocked outside
+  requests; the top showed "live data failed · try again" as designed). ENS forward/reverse code paths are unit
+  tested in `tests/ens.test.mjs` with stubbed RPC.
+- Design probe `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste`: 15 of 16 pass
+  (render, layout, targets, contrast, casing, tracking, type sizes, faces, glyphs, slogans, repetition, copy
+  budget, chrome, motion, share). "eyebrows" flags one feed row at 1440: the 12 px "changeme · time" line
+  above a changeme receipt's 20 px text card. That size is the brief's own rule for text cards, so it stays.
+  The 390 screenshot shows the top bar, search, the strip and the first feed item on the first screen.
 
 ## Better Interface review
 
-The pinned guide (`.imd/reads/skills/better-interface/REFERENCE.md`) was applied to this job's changes and
-the result was reviewed against its six domains. For the rendered checks, I used the probe's screenshots and the interaction script above.
+Coverage: all six domains, checked in source and in the rendered export (Playwright screenshots at 390,
+1280, 1440 and 2500 px).
+- Accessibility: native links/buttons; search has a label, `role=search`, `aria-expanded`/`aria-controls`,
+  arrow/Escape keys, `role=status` note; folds and nudges are buttons with names; avatars `aria-hidden`; tabs
+  use `aria-current`; route change focuses the page `h1` (home now has one, `site/home.mjs` renderHome);
+  focus rings kept. Fixed: home had no `h1`; strip arrows had no accessible names.
+- Layout: one container (`.wrap`, `site/style.css`), whole-card strip, no sideways overflow at 320–2500.
+- Writing: sentences name the person first; the app as actor reads "{app}: {Event}"; no duplicated names;
+  empty and error states say what happened ("nothing found for …", "no one in the last 24 hours").
+- Typography: five sizes (12–24), two faces, no tracked capitals.
+- Colour: probe contrast check passes; meaning never by colour alone (wish rows also say "made a wish").
+- UI: quiet text links replace boxed buttons; grey placeholders instead of empty boxes; 44 px targets on
+  primary controls (`.nudge::after` hit area, show-more, tabs).
+Limitations: no screen reader was run; colour contrast of minted pictures (third-party art) is not ours.
 
-- **Second revision (accessibility):** the review's three findings were checked against the guide's focus rules
-  ("don't move or drop focus the user did not ask to move"). Fixed: live updates dropped focus on app, profile and
-  people pages (`site/views.mjs:162`); a new row moved focus to a different event (`site/home.mjs:588-625`); Home
-  kept the previous page's title (`site/home.mjs:511`). Writing, layout, typography, colors and UI are unchanged:
-  this revision changed no CSS and no visible text.
-- **Accessibility:** skip link (`site/index.html:27`); route changes focus the new heading
-  (`site/home.mjs:946-951`); `:focus-visible` ring `#0047c2`, light blue on black (`site/style.css:96-97`); the
-  **more** toggle is a real `<button>` with `aria-expanded`; status uses `role="status"`. Nav links and the brand
-  are 44 px targets (`site/style.css:24,26`); `.btn` grew to 32 px (`site/style.css:49`). Screenshots have alt
-  text "screenshot of {name}". Transitions run only with `prefers-reduced-motion: no-preference`.
-- **Layout:** one 640 px feed column. On phones the strip scrolls sideways with the next card peeking. No page-level
-  overflow at 320/390/1280/1440. Uncropped screenshots keep their 16:10 shape, and name tiles use the same ratio.
-- **Writing:** lowercase labels ("apps to play with", "open", "try again", "more", "less"); the error states say what
-  failed and what is still shown.
-- **Typography:** IBM Plex Mono 400/600 for labels and names, system sans for sentences and token text. Five
-  sizes (12/14/16/18/22). Tracking on the brand and the strip title was removed, and there are no all-caps.
-- **Colors:** black bar and strip, `#eee` page, white rows, `#BFE3FF` wishes. `--mute` was darkened to `#555`, so meta
-  text passes on white, grey and wish backgrounds.
-- **UI:** square corners, 1 px rules, no shadows, no nested cards.
-- Findings fixed in this job: cropped screenshots (`site/style.css:34-37,121`); 4.28:1 meta text on wish rows
-  (`site/style.css:14`); monospace token text (`site/style.css:77`); 7 type sizes reduced to 5 (`site/style.css`, 13 and 15 px
-  folded into 14); tracked lowercase strip title (`site/style.css:30`); nav targets under 44 px (`site/style.css:26`); no skip link
-  and no focus move on route change (`site/home.mjs:946-951,962`).
-
-## Still open
-
-- The site is **not live yet**: `https://appcaster.imd.site` returned 404 during this job and again on 2026-12-09. Hosting happens when the
-  plane pins and names `dist/`.
-- `events.json` is 33 MB. Phones load it in the background after the first screen; a host that gzips JSON
-  shrinks it to about 3 MB on the wire.
-- 230 contracts have no verified ABI, so their events cannot be shown.
-- Events whose person is another contract (not the app itself) still show the shortened contract address in the
-  feed, and `#/people` lists contracts by address. Self-attributed events now name the app.
-- Most apps still use the generic sentence `{person} · {Event} · {app}`, for example SwarmventCalendar's `Elfed`.
-- The 4 failing offline tests are inherited from the trunk (see Validation).
-- The 5 IMDenza mints (`0xd7fb…76ce`) have readable text now but still no cached picture: their art is an inline
-  SVG in malformed JSON that the cache had skipped. A rerun of `node scripts/cache-media.mjs` would cache it.
-- Of 2,854 distinct mints, 473 have a cached picture and 2,299 have a text card only. The remaining 82 have no cache entry and look up their art when they scroll into view.

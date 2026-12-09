@@ -2,7 +2,10 @@
 // Read-only. No wallet, no balances, no prices, no transactions.
 // All chain text is written with text nodes, never as HTML.
 
-import { mintImageSrc, fillMint, textCard, createMintLoader, clampText } from './mint-picture.mjs';
+import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
+import { displayName, mainContract } from './names.mjs';
+import { groupFeed, fillList, moreButton, groupKey, partsText, walletLink } from './feed.mjs';
+import { setupSearch } from './search.mjs';
 
 export { mintImageSrc, clampText };
 export const ZERO = '0x0000000000000000000000000000000000000000';
@@ -59,7 +62,7 @@ export function withMintPerson(ev) {
 
 export function appName(apps, addr) {
   const a = apps?.[addr];
-  return (a && typeof a.name === 'string' && a.name.trim()) ? a.name.trim() : shortAddr(addr);
+  return (a && typeof a.name === 'string' && a.name.trim()) ? displayName(a.name) : shortAddr(addr);
 }
 
 function argValue(v, names) {
@@ -138,12 +141,12 @@ export function launchGroups(apps) {
     if (!groups.has(key)) groups.set(key, { key, launchNumber: n, contracts: [] });
     groups.get(key).contracts.push(addr);
   }
-  const score = (addr) => { const a = apps[addr] || apps[addr.toLowerCase()] || {}; return (safeUrl(a.siteUrl) ? 2 : 0) + (a.previewUrl ? 1 : 0); };
+  // The lead is the launch's main contract: one with a site or screenshot, else the one named
+  // like its repository, never the launch kit's token, distributor or a hook (names.mjs).
   for (const g of groups.values()) {
-    const at = (addr) => (apps[addr] || {});
-    g.contracts.sort((x, y) => (score(y) - score(x)) ||
-      ((num(at(x).launchBlock) ?? Infinity) - (num(at(y).launchBlock) ?? Infinity)) || (x < y ? -1 : x > y ? 1 : 0));
-    g.lead = g.contracts[0];
+    const lead = mainContract(apps, g.contracts);
+    g.contracts = [lead, ...g.contracts.filter((c) => c !== lead).sort()];
+    g.lead = lead;
   }
   return [...groups.values()];
 }
@@ -357,7 +360,7 @@ function appCard(doc, { addr, app, recent, contracts }, media) {
       line ? h(doc, 'p', { class: 'line' }, line) : null,
       h(doc, 'div', { class: 'card-foot' },
         h(doc, 'span', { class: 'label' }, recent ? `${recent} this week` : 'quiet this week'),
-        link(doc, site, 'open', 'btn', true))));
+        link(doc, site, `open ${name}`, 'open', true))));
 }
 
 export function mintId(ev) {
@@ -385,8 +388,7 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
     fillMint(fig, m, { label, eager: Boolean(ctx.eager) });
     return fig;
   }
-  const fig = textCard(doc, null, label);
-  fig.className = 'pic textcard pending';
+  const fig = placeholder(doc, label);
   const loader = ctx.loader === undefined ? defaultLoader : ctx.loader;
   if (loader && typeof loader.watch === 'function') {
     loader.watch(fig, app, id, (got) => {
@@ -394,7 +396,7 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
         if (typeof ctx.onMedia === 'function') ctx.onMedia(key, got);
         fillMint(fig, got, { label });
       } else {
-        fig.className = 'pic textcard';
+        fillMint(fig, null, { label });
       }
     });
   }
@@ -464,6 +466,8 @@ export function etherscanAddr(a) {
 // The status line every page shows; 'try again' once live data (or the snapshot) failed.
 export function statusBar(doc, st, onRetry) {
   if (!st || !st.text) return null;
+  footStatus(doc, st);
+  if (st.state !== 'error') return null;
   const bar = h(doc, 'div', { class: `status ${st.state || ''}`, role: 'status' }, h(doc, 'span', null, String(st.text)));
   if (st.state === 'error' && typeof onRetry === 'function') {
     const b = h(doc, 'button', { type: 'button', class: 'btn retry' }, 'try again');
@@ -473,6 +477,14 @@ export function statusBar(doc, st, onRetry) {
     bar.appendChild(h(doc, 'span', null, b));
   }
   return bar;
+}
+
+// The small status line at the bottom of every page ("live · snapshot to block …").
+export function footStatus(doc, st) {
+  const el = doc?.getElementById?.('status-line');
+  if (!el) return;
+  const text = String(st?.text || '');
+  if (el.textContent !== text) el.textContent = text;
 }
 
 // written.json (contract -> {description, siteUrl, templates}) laid over apps.json.
@@ -496,8 +508,40 @@ export function overlayWritten(apps, written) {
   return out;
 }
 
-// renderHome(root, {apps, events, media, names?, now?, status?, onRetry?, mintLoader?, onMedia?, eagerMints?})
-// mintLoader: createMintLoader(...) for mints with no cached picture (default: the one start() set).
+export const STEP = 50; // items drawn at once; "show 50 more" adds the next ones
+
+// The strip of apps to play with: whole cards only, previous/next buttons, swipe on phones.
+export function appStrip(doc, ranked, media) {
+  const strip = h(doc, 'section', { class: 'strip', 'aria-labelledby': 'strip-title' });
+  const head = h(doc, 'div', { class: 'strip-head' },
+    h(doc, 'h2', { class: 'strip-title', id: 'strip-title' }, 'apps to play with · ', h(doc, 'span', { class: 'how' }, 'most active this week')));
+  strip.appendChild(head);
+  if (!ranked.length) { strip.appendChild(h(doc, 'p', { class: 'empty' }, 'no apps with a site yet')); return strip; }
+  const ul = h(doc, 'ul', { class: 'cards' });
+  for (const r of ranked) ul.appendChild(appCard(doc, r, media));
+  const prev = h(doc, 'button', { type: 'button', class: 'nudge', 'aria-label': 'previous apps', disabled: true }, '←');
+  const next = h(doc, 'button', { type: 'button', class: 'nudge', 'aria-label': 'next apps' }, '→');
+  const step = (dir) => {
+    const card = ul.querySelector?.('.card');
+    const w = card ? card.getBoundingClientRect().width + parseFloat(getComputedStyle(ul).columnGap || '0') : ul.clientWidth;
+    const per = Math.max(1, Math.round((ul.clientWidth + 1) / Math.max(1, w)));
+    ul.scrollBy?.({ left: dir * per * w, behavior: matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  const sync = () => {
+    const max = ul.scrollWidth - ul.clientWidth;
+    prev.disabled = ul.scrollLeft <= 2;
+    next.disabled = ul.scrollLeft >= max - 2;
+  };
+  prev.addEventListener?.('click', () => step(-1));
+  next.addEventListener?.('click', () => step(1));
+  ul.addEventListener?.('scroll', () => sync(), { passive: true });
+  strip.syncNudges = sync;
+  head.appendChild(h(doc, 'div', { class: 'nudges' }, prev, next));
+  strip.appendChild(ul);
+  return strip;
+}
+
+// renderHome(root, {apps, events, media, names?, now?, status?, onRetry?, mintLoader?, onMedia?, shown?, onMore?})
 // status: {state: 'snapshot'|'live'|'loading'|'error', text}
 export function renderHome(root, opts = {}) {
   const doc = root.ownerDocument;
@@ -506,61 +550,35 @@ export function renderHome(root, opts = {}) {
   const media = opts.media && typeof opts.media === 'object' ? opts.media : {};
   const names = opts.names || null;
   const now = opts.now ?? Math.floor(Date.now() / 1000);
-  const limit = opts.limit ?? 200;
   // Home names the tab again after an app, profile or people page renamed it.
   try { if (doc && 'title' in doc) doc.title = HOME_TITLE; } catch { /* no title */ }
 
   const ranked = rankApps(apps, events, now, opts.activity);
-  let strip = h(doc, 'section', { class: 'strip', 'aria-label': 'apps to play with' },
-    h(doc, 'h2', { class: 'strip-title' }, 'apps to play with'));
-  if (ranked.length) {
-    const ul = h(doc, 'ul', { class: 'cards' });
-    for (const r of ranked) ul.appendChild(appCard(doc, r, media));
-    strip.appendChild(ul);
-  } else {
-    strip.appendChild(h(doc, 'p', { class: 'empty' }, 'no apps with a site yet'));
-  }
-
-  const feed = opts.feedItems || buildFeed(apps, events);
-  const total = opts.totalItems ?? feed.length;
-  const pages = Math.max(1, Math.ceil(total / limit));
-  const pageNo = Math.min(Math.max(1, num(opts.pageNo) ?? 1), pages);
-  const start = (pageNo - 1) * limit;
-  let sec = h(doc, 'section', { class: 'feed', 'aria-label': 'feed' });
+  let strip = appStrip(doc, ranked, media);
+  const feed = groupFeed(opts.feedItems || buildFeed(apps, events), apps);
+  const shown = Math.max(STEP, num(opts.shown) ?? STEP);
+  const list = feed.slice(0, shown);
+  let sec = h(doc, 'section', { class: 'feed', 'aria-labelledby': 'feed-title' });
   const bar = statusBar(doc, opts.status, opts.onRetry);
   if (bar) sec.appendChild(bar);
+  sec.appendChild(h(doc, 'h1', { class: 'feed-title', id: 'feed-title' }, 'what people make and mint in imd apps, newest first'));
   // What the strip and the rows show, so a background read that changes neither keeps
   // the visitor's place: only the status line is swapped (see keepPlace below).
   strip.homeSig = JSON.stringify(ranked.map((r) => [r.addr, r.recent, appName({ [r.addr]: r.app }, r.addr),
     r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
-  const pageItems = feed.slice(start, start + limit);
-  sec.homeSig = JSON.stringify([pageNo, pages, total, start, pageItems.map((it) => [it.kind, it.app, it.block, it.logIndex, it.tx ?? null, it.time ?? null,
-    it.kind === 'launch' ? [it.contracts, previewOf(it.app, apps[it.app], media)] : [describeEvent(it, apps, names), it.person ?? null,
-      mintId(it) != null ? media[`mint:${String(it.app).toLowerCase()}:${mintId(it)}`] ?? null : null],
-    appName(apps, it.app), apps[it.app]?.siteUrl ?? null, (it.person || it.app) && isAddress(it.person || it.app) ? walletLabel(it.person || it.app, names) : null])]);
+  sec.homeSig = JSON.stringify([shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
+    (g.mints || []).map((e) => media[`mint:${String(e.app).toLowerCase()}:${mintId(e)}`] ? 1 : 0)])]);
   if (feed.length) {
-    const ol = h(doc, 'ol', { class: 'items', start: start + 1 });
-    // The first few mint pictures load at once; later art is lazy (and looked up as it nears view).
-    let mints = 0;
-    const eagerMints = opts.eagerMints ?? 3;
-    for (const it of pageItems) {
-      const nft = it.kind === 'event' && isMint(it) && mintId(it) != null;
-      const ctx = { loader: opts.mintLoader, onMedia: opts.onMedia, eager: nft && mints < eagerMints };
-      if (nft) mints++;
-      ol.appendChild(feedItem(doc, it, apps, media, names, now, ctx));
-    }
-    sec.appendChild(ol);
-    if (pages > 1) {
-      sec.appendChild(h(doc, 'nav', { class: 'pager links', 'aria-label': 'home feed pages' },
-        pageNo > 1 ? link(doc, `#/?page=${pageNo - 1}`, '← newer', 'btn') : null,
-        h(doc, 'span', { class: 'label' }, `rows ${start + 1}–${Math.min(start + limit, total)} of ${total}`),
-        pageNo < pages ? link(doc, `#/?page=${pageNo + 1}`, 'older →', 'btn') : null));
-    }
+    sec.appendChild(fillList(doc, h(doc, 'ol', { class: 'items' }), list, apps, media, names, now,
+      { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints }));
+    const more = typeof opts.onMore === 'function' ? moreButton(doc, feed.length - list.length, STEP, opts.onMore) : null;
+    if (more) sec.appendChild(more);
   } else {
     sec.appendChild(h(doc, 'p', { class: 'empty' }, 'nothing in the feed yet'));
   }
   ({ strip, sec } = keepPlace(root, strip, sec, bar));
-  return { apps: ranked.length, items: total, launches: feed.filter((i) => i.kind === 'launch').length, page: pageNo };
+  strip.syncNudges?.();
+  return { apps: ranked.length, items: feed.length, launches: feed.filter((i) => i.kind === 'launch').length, shown: list.length };
 }
 
 // parent.replaceChild(next, old) (or remove old when next is null), with a fallback for
@@ -760,7 +778,9 @@ export async function start(root, win = globalThis) {
     root.replaceChildren(h(doc, 'section', { class: 'feed', 'aria-label': 'history' },
       statusBar(doc, state.status, refresh), h(doc, 'p', { class: 'empty' }, text), link(doc, '#/', 'home', 'btn')));
   };
-  const draw = () => {
+  let homeShown = STEP;
+  const draw = () => { drawPage(); namesOnPage(); };
+  const drawPage = () => {
     state.now = clock();
     if (!state.loaded) { waiting(state.historyError ? 'snapshot unavailable' : 'loading snapshot…'); return; }
     if (!state.historyReady && (!isHome() || homePage() > 1)) {
@@ -775,12 +795,42 @@ export async function start(root, win = globalThis) {
     let partial = {};
     if (preview && !state.historyReady) {
       const launches = buildFeed(state.apps, []).length - buildFeed(appsAtCutoff(catalogue, state.snapTo, asOf), []).length;
-      partial = { activity: previewActivity(preview, newerEvents, state.now),
+      partial = { activity: previewActivity(preview, newerEvents, state.now), shown: STEP,
         feedItems: buildFeed(state.apps, state.events).slice(0, preview.limit),
         totalItems: preview.totalItems + visibleEvents(newerEvents).length + launches };
     }
-    renderHome(root, { ...state, ...partial, pageNo: homePage(), onRetry: refresh });
+    renderHome(root, { ...state, ...partial, shown: homeShown, onRetry: refresh,
+      onMore: () => { homeShown += STEP; if (!state.historyReady) loadHistory(); draw(); } });
   };
+
+  // ENS names for every wallet shown on the page being viewed (checked both ways, ens.mjs).
+  const askedNames = new Set(); let namesBusy = false;
+  async function namesOnPage() {
+    if (namesBusy || !win.document) return;
+    const doc = win.document;
+    const want = [...new Set(Array.from(doc.querySelectorAll?.('[data-wallet]') || []).map((e) => e.getAttribute('data-wallet')))]
+      .filter((a) => isAddress(a) && !askedNames.has(a) && !(state.names && state.names[a]));
+    if (!want.length) return;
+    namesBusy = true;
+    try {
+      const mod = await import('./ens.mjs');
+      for (let i = 0; i < want.length; i += 24) {
+        const batch = want.slice(i, i + 24);
+        batch.forEach((a) => askedNames.add(a));
+        const got = await mod.resolveNames(batch);
+        const fresh = Object.entries(got || {}).filter(([a, n]) => typeof n === 'string');
+        if (!fresh.length) continue;
+        state.names = { ...(state.names || {}), ...Object.fromEntries(fresh) };
+        for (const [a] of fresh) {
+          for (const el of doc.querySelectorAll(`[data-wallet="${a}"]`)) {
+            const t = walletLabel(a, state.names);
+            if (el.textContent !== t) el.textContent = t;
+          }
+        }
+      }
+    } catch { /* names are optional: addresses stay shortened */ } finally { namesBusy = false; }
+    if (Array.from(win.document.querySelectorAll?.('[data-wallet]') || []).some((e) => !askedNames.has(e.getAttribute('data-wallet')))) namesOnPage();
+  }
 
   function resetLive() {
     epoch++; newerEvents = []; newerApps = {}; delete state.liveTo;
@@ -941,7 +991,9 @@ export async function start(root, win = globalThis) {
   win.document?.addEventListener?.('visibilitychange', () => { if (win.document.visibilityState !== 'hidden') tick(); });
   win.addEventListener?.('pageshow', tick);
   win.addEventListener?.('focus', tick);
+  setupSearch(win, () => state);
   win.addEventListener?.('hashchange', () => {
+    homeShown = STEP;
     draw(); win.scrollTo?.(0, 0);
     // A route change moves focus to the new page's heading (or <main>), so keyboard and
     // screen-reader users start at the top of what changed. Live redraws never move focus.

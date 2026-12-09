@@ -1,3 +1,4 @@
+import { pictureCandidates } from './names.mjs';
 // appcaster mint pictures: an image-only source check, the whole-picture figure with a
 // square plain-text fallback, and a deduplicated, bounded loader for mints entering view.
 // Read-only. Nothing here parses chain text as HTML: text goes in as text nodes, image
@@ -83,10 +84,17 @@ export function clampText(doc, tag, cls, text) {
   return node;
 }
 
-/** Square plain-text card (the mint's own text, else its label). */
+/** Plain-text card (the mint's own text, else its label): light blue, sized to its text. */
 export function textCard(doc, text, label) {
   const fig = el(doc, 'figure', 'pic textcard');
   fig.appendChild(clampText(doc, 'p', null, cleanCardText(text) || cleanCardText(label) || 'no picture'));
+  return fig;
+}
+
+/** A grey box that holds a picture's place while it is looked up or loads. */
+export function placeholder(doc, label = '') {
+  const fig = el(doc, 'figure', 'pic placeholder');
+  fig.appendChild(el(doc, 'span', 'sr-only', label ? `loading picture of ${label}` : 'loading picture'));
   return fig;
 }
 
@@ -96,7 +104,7 @@ function setChildren(node, kids) {
   for (const k of kids) node.appendChild(k);
 }
 
-/** Turn `fig` into the square text card in place (keeps its place in the feed). */
+/** Turn `fig` into the text card in place (keeps its place in the feed). */
 export function toTextCard(fig, text, label) {
   const doc = fig.ownerDocument;
   fig.className = 'pic textcard';
@@ -104,27 +112,59 @@ export function toTextCard(fig, text, label) {
   return fig;
 }
 
+export const GATEWAY_WAIT_MS = 8000;
+
 /**
- * Fill `fig` with a mint's picture: the whole image in its own shape (CSS: contain, never
- * cropped), or the square text card when there is no valid image or the image fails to load.
+ * Fill `fig` with a mint's picture: the whole image in its own shape (never cropped), on a grey
+ * placeholder while it loads. IPFS pictures are tried through imd-ipfs.xyz first, then other
+ * gateways (each gets GATEWAY_WAIT_MS once it is on screen). Only when every source failed, or
+ * there is no valid image at all, does the figure become the text card.
  * m: {src, text} from media.json or live.mjs mintMedia. Returns true when an <img> was placed.
  */
-export function fillMint(fig, m, { label = '', eager = false } = {}) {
+export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_WAIT_MS } = {}) {
   const doc = fig.ownerDocument;
   const src = m && typeof m === 'object' ? mintImageSrc(m.src) : null;
   const text = m && typeof m === 'object' ? m.text : null;
   if (!src) { toTextCard(fig, text, label); return false; }
+  const list = [...new Set(pictureCandidates(src).map(mintImageSrc).filter(Boolean))];
+  if (!list.length) list.push(src);
   const img = doc.createElement('img');
   img.setAttribute('alt', label || 'minted picture');
   img.setAttribute('loading', eager ? 'eager' : 'lazy');
   img.setAttribute('decoding', 'async');
   img.setAttribute('referrerpolicy', 'no-referrer');
+  let at = 0; let timer = null; let seen = false; let done = false;
+  const T = globalThis.setTimeout; const C = globalThis.clearTimeout;
+  const arm = () => {
+    if (typeof T !== 'function' || at >= list.length - 1 || done) return;
+    if (timer) C(timer);
+    const was = at;
+    timer = T(() => { if (!done && at === was && !(img.complete && img.naturalWidth)) next(); }, waitMs);
+  };
+  const next = () => {
+    if (done) return;
+    if (timer) { C(timer); timer = null; }
+    at++;
+    if (at >= list.length) { done = true; toTextCard(fig, text, label); return; }
+    img.setAttribute('src', list[at]);
+    if (seen) arm();
+  };
   if (typeof img.addEventListener === 'function') {
-    img.addEventListener('error', () => toTextCard(fig, text, label), { once: true });
+    img.addEventListener('error', () => next());
+    img.addEventListener('load', () => { done = true; if (timer) C(timer); fig.className = 'pic mint-pic'; });
   }
-  img.setAttribute('src', src);
-  fig.className = 'pic mint-pic';
+  img.setAttribute('src', list[0]);
+  fig.className = 'pic mint-pic loading';
   setChildren(fig, [img]);
+  // The wait per gateway starts once the picture is on screen (lazy pictures do not load before).
+  const IO = globalThis.IntersectionObserver;
+  if (eager || typeof IO !== 'function') { seen = true; arm(); }
+  else {
+    try {
+      const io = new IO((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); seen = true; arm(); } });
+      io.observe(fig);
+    } catch { seen = true; arm(); }
+  }
   return true;
 }
 

@@ -26,16 +26,28 @@
 <body>
 <a class="skip" href="#home" id="skip">skip to content</a>
 <header class="top">
-  <a class="brand" href="#/">appcaster</a>
-  <nav class="nav" aria-label="pages">
-    <a href="#/">home</a>
-    <a href="#/people">people</a>
-  </nav>
+  <div class="wrap top-in">
+    <a class="brand" href="#/">appcaster</a>
+    <form id="search" class="search" role="search" autocomplete="off">
+      <label for="q" class="sr-only">search apps, or open a wallet by address or ens name</label>
+      <input id="q" name="q" type="search" placeholder="search apps, 0x… or name.eth" enterkeyhint="search"
+        spellcheck="false" autocapitalize="off" aria-controls="search-results" aria-expanded="false" aria-autocomplete="list">
+      <ul id="search-results" class="results" aria-label="matching apps" hidden></ul>
+      <p id="search-note" class="search-note" role="status" hidden></p>
+    </form>
+    <nav class="nav" aria-label="pages">
+      <a href="#/">feed</a>
+      <a href="#/people">people</a>
+    </nav>
+  </div>
 </header>
-<main id="home" class="home" aria-live="polite" tabindex="-1">
-  <section class="strip"><h2 class="strip-title">apps to play with</h2><p class="empty">loading…</p></section>
+<main id="home" class="wrap home" tabindex="-1">
+  <section class="strip"><h2 class="strip-title">apps to play with · most active this week</h2><p class="empty">loading…</p></section>
   <section class="feed"><noscript><p class="empty">appcaster needs JavaScript to read the snapshot.</p></noscript></section>
 </main>
-<footer class="foot"><span>read-only · no wallet · no prices</span></footer>
+<footer class="wrap foot">
+  <p id="status-line" role="status">loading snapshot…</p>
+  <p>read-only · no wallet · no prices</p>
+</footer>
 </body>
 </html>

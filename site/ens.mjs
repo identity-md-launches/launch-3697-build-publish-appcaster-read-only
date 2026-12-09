@@ -130,3 +130,17 @@ export async function resolveNames(addresses, { rpcUrl = DEFAULT_RPC, fetch: fet
   }
   return out;
 }
+
+/**
+ * Forward lookup: the address an ENS name points to, or null. Used by the search box only;
+ * a wallet still shows a name only when its reverse record agrees (resolveNames).
+ */
+export async function resolveAddress(name, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch } = {}) {
+  const n = normalizeName(String(name || '').trim());
+  if (!n) return null;
+  const node = namehash(n);
+  const res = wordToAddress(await call(rpcUrl, fetchImpl, ENS_REGISTRY, SEL_RESOLVER, node));
+  if (res === ZERO) return null;
+  const addr = wordToAddress(await call(rpcUrl, fetchImpl, res, SEL_ADDR, node));
+  return addr === ZERO ? null : addr;
+}

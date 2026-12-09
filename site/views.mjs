@@ -15,8 +15,10 @@
 import {
   h, link, img, nameTile, previewOf, feedItem, statusBar, buildFeed, visibleEvents,
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
-  replaceStatus, captureFocus, restoreFocus,
+  replaceStatus, captureFocus, restoreFocus, STEP,
 } from './home.mjs';
+import { groupFeed, fillList, moreButton, isWallet, walletLink } from './feed.mjs';
+import { avatar } from './names.mjs';
 
 export const PAGE = 50; // rows of a history or ranking drawn at once
 export const GROUP_ROWS = 5; // rows per app on a profile's overview
@@ -51,9 +53,10 @@ export function parseRoute(hash) {
   if (m) {
     const r = { page: 'profile', addr: m[1].toLowerCase(), pageNo };
     if (ADDR_LC.test(lc(q.app))) r.app = lc(q.app);
+    r.view = q.view === 'apps' ? 'apps' : 'latest';
     return r;
   }
-  if (s === '/people') return { page: 'people', pageNo };
+  if (s === '/people') return { page: 'people', pageNo, period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week' };
   if (/^\/(app|profile)\//.test(s)) return { page: 'bad', what: s.startsWith('/app/') ? 'app' : 'wallet' };
   return null;
 }
@@ -117,14 +120,19 @@ function pager(doc, pg, base, query = [], labels = ['newest', '← newer', 'olde
     go(pg.pages, labels[3]));
 }
 
-// One page of feed rows plus its pager.
-function itemsPage(doc, items, c, emptyText, pageNo, base, query) {
-  if (!items.length) return [h(doc, 'p', { class: 'empty' }, emptyText)];
-  const pg = pageOf(items.length, pageNo);
-  const ol = h(doc, 'ol', { class: 'items', start: pg.start + 1 });
-  for (const it of items.slice(pg.start, pg.end)) ol.appendChild(feedItem(doc, it, c.apps, c.media, c.names, c.now));
-  const nav = pager(doc, pg, base, query);
-  return [nav, ol, nav ? pager(doc, pg, base, query) : null];
+// How many rows each list shows; "show 50 more" raises it until the route changes.
+const shownBy = new Map();
+export function shownFor(key) { return shownBy.get(key) ?? STEP; }
+if (typeof window !== 'undefined') window.addEventListener?.('hashchange', () => shownBy.clear());
+function redrawSoon() { try { globalThis.appcaster?.redraw?.(); } catch { /* next background read redraws */ } }
+
+// Grouped feed rows (one per transaction), the first `shown`, plus "show 50 more".
+function itemsList(doc, items, c, emptyText, key) {
+  const groups = groupFeed(items, c.apps);
+  if (!groups.length) return [h(doc, 'p', { class: 'empty' }, emptyText)];
+  const n = shownFor(key);
+  const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), groups.slice(0, n), c.apps, c.media, c.names, c.now);
+  return [ol, moreButton(doc, groups.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })];
 }
 
 function page(doc, c, cls, label, ...parts) {
@@ -186,7 +194,7 @@ export function appData(state, addr) {
   const own = c.events.filter((e) => lc(e?.app) === a);
   const feed = buildFeed(app ? { [a]: app } : {}, own);
   const events = feed.filter((i) => i.kind === 'event');
-  const people = new Set(events.map(personOf));
+  const people = new Set(events.map(personOf).filter((p) => isWallet(c.apps, p)));
   return {
     app, feed, events: events.length, launches: feed.length - events.length,
     mints: events.filter(isMint).length, people: people.size, maker: makerOf(app),
@@ -228,17 +236,15 @@ export function renderApp(root, state, addr, pageNo = 1) {
       h(doc, 'h1', { class: 'title' }, name),
       line ? h(doc, 'p', { class: 'line' }, line) : h(doc, 'p', { class: 'line muted' }, 'no description yet'),
       h(doc, 'p', { class: 'label counts' }, facts),
-      d.maker ? h(doc, 'p', { class: 'label maker' }, 'made by ', link(doc, `#/profile/${d.maker}`, walletLabel(d.maker, c.names), 'name')) : null,
+      d.maker ? h(doc, 'p', { class: 'label maker' }, 'made by ', walletLink(doc, d.maker, c.names, 'name')) : null,
       h(doc, 'div', { class: 'links' },
-        site ? link(doc, site, 'open', 'btn primary', true) : null,
+        site ? link(doc, site, `open ${name}`, 'btn primary', true) : null,
         link(doc, etherscanAddr(addr), 'contract', 'btn', true),
         source ? link(doc, source, 'source', 'btn', true) : null)));
-  const pg = pageOf(d.feed.length, pageNo);
   place(root, page(doc, c, 'app-view', name, head,
     h(doc, 'h2', { class: 'section-title' }, 'feed'),
-    itemsPage(doc, d.feed, c, 'nothing here yet', pg.pageNo, `#/app/${addr}`, [])));
-  return { found: true, items: d.feed.length, events: d.events, launches: d.launches, page: pg.pageNo, pages: pg.pages,
-    shown: pg.end - pg.start };
+    itemsList(doc, d.feed, c, 'nothing here yet', `app:${addr}`)));
+  return { found: true, items: d.feed.length, events: d.events, launches: d.launches };
 }
 
 // ---------- profile ----------
@@ -270,7 +276,7 @@ function groupLabel(g) {
   return [g.made ? 'made it' : null, plural(g.count, 'event')].filter(Boolean).join(' · ');
 }
 
-export function renderProfile(root, state, addr, pageNo = 1, only = null) {
+export function renderProfile(root, state, addr, pageNo = 1, only = null, view = 'latest') {
   const doc = root.ownerDocument;
   const c = ctx(state);
   const label = walletLabel(addr, c.names);
@@ -284,8 +290,9 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null) {
     `in ${plural(groups.filter((g) => g.count).length, 'app')}`,
   ].filter(Boolean).join(' · ');
   const head = h(doc, 'div', { class: 'head profile-head' },
+    avatar(doc, addr, 'avatar avatar-lg'),
     h(doc, 'div', { class: 'head-body' },
-      h(doc, 'h1', { class: 'title' }, label),
+      h(doc, 'h1', { class: 'title', 'data-wallet': isWallet(c.apps, addr) ? lc(addr) : null }, label),
       label !== shortAddr(addr) ? h(doc, 'p', { class: 'label' }, shortAddr(addr)) : null,
       isApp ? h(doc, 'p', { class: 'label' }, 'this address is the app ', link(doc, `#/app/${addr}`, appName(c.apps, addr), 'name')) : null,
       h(doc, 'p', { class: 'label counts' }, facts),
@@ -302,101 +309,122 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null) {
         g1 ? h(doc, 'span', { class: 'label' }, groupLabel(g1)) : null)];
     const feed = g1 ? g1.feed : [];
     const pg = pageOf(feed.length, pageNo);
-    parts.push(itemsPage(doc, feed, c, `nothing in ${name} in this snapshot`, pg.pageNo, base, [`app=${only}`]));
+    parts.push(itemsList(doc, feed, c, `nothing in ${name} in this snapshot`, `profile:${addr}:${only}`));
     place(root, page(doc, c, 'profile-view', label, ...parts));
-    return { groups: groups.length, events: did.length, made: made.length, app: only, rows: feed.length,
-      page: pg.pageNo, pages: pg.pages, shown: pg.end - pg.start };
+    return { groups: groups.length, events: did.length, made: made.length, app: only, rows: feed.length, page: pg.pageNo, pages: pg.pages };
   }
 
-  // overview: each app with its newest rows and a link to the rest
-  const parts = [head];
+  // two views: everything newest first (default), or grouped by app
+  const tab = (key, text, href) => h(doc, 'a', { href, class: `tab${view === key ? ' on' : ''}`, 'aria-current': view === key ? 'page' : null }, text);
+  const toggle = h(doc, 'nav', { class: 'tabs', 'aria-label': 'profile view' },
+    tab('latest', 'latest', base), tab('apps', 'by app', `${base}?view=apps`));
+  if (view !== 'apps') {
+    const feed = buildFeed(made.length ? Object.fromEntries(made.map((a) => [a, c.apps[a]])) : {}, did);
+    place(root, page(doc, c, 'profile-view', label, head, toggle,
+      itemsList(doc, feed, c, 'nothing made or done in this snapshot', `profile:${addr}:latest`)));
+    return { groups: groups.length, events: did.length, made: made.length, view: 'latest', rows: feed.length };
+  }
+
+  // by app: each app with its newest rows and a link to the rest
+  const parts = [head, toggle];
   const pg = pageOf(groups.length, pageNo, GROUP_PAGE);
   if (!groups.length) parts.push(h(doc, 'p', { class: 'empty' }, 'nothing made or done in this snapshot'));
-  const nav = pager(doc, pg, base, [], ['first', '← back', 'more apps →', 'last'], 'apps');
+  const nav = pager(doc, pg, `${base}?view=apps`, [], ['first', '← back', 'more apps →', 'last'], 'apps');
   parts.push(nav);
   let shown = 0;
   for (const g of groups.slice(pg.start, pg.end)) {
     const name = appName(c.apps, g.app);
-    const ol = h(doc, 'ol', { class: 'items' });
-    for (const it of g.feed.slice(0, GROUP_ROWS)) { ol.appendChild(feedItem(doc, it, c.apps, c.media, c.names, c.now)); shown++; }
-    const rest = g.feed.length - GROUP_ROWS;
+    const grouped = groupFeed(g.feed, c.apps);
+    const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), grouped.slice(0, GROUP_ROWS), c.apps, c.media, c.names, c.now);
+    shown += Math.min(GROUP_ROWS, grouped.length);
+    const rest = grouped.length - GROUP_ROWS;
     parts.push(h(doc, 'section', { class: 'group', 'aria-label': name },
       h(doc, 'h2', { class: 'section-title' },
         link(doc, `#/app/${g.app}`, name, 'name'),
         h(doc, 'span', { class: 'label' }, groupLabel(g))),
       g.feed.length ? ol : h(doc, 'p', { class: 'empty' }, 'nothing yet'),
-      rest > 0 ? h(doc, 'div', { class: 'links pad' },
-        link(doc, `${base}?app=${g.app}`, `all ${g.feed.length} in ${name} →`, 'btn more')) : null));
+      rest > 0 ? h(doc, 'p', { class: 'quiet' },
+        link(doc, `${base}?app=${g.app}`, `all ${grouped.length} in ${name}`, 'q')) : null));
   }
-  if (nav) parts.push(pager(doc, pg, base, [], ['first', '← back', 'more apps →', 'last'], 'apps'));
+  if (nav) parts.push(pager(doc, pg, `${base}?view=apps`, [], ['first', '← back', 'more apps →', 'last'], 'apps'));
   place(root, page(doc, c, 'profile-view', label, ...parts));
   return { groups: groups.length, events: did.length, made: made.length, page: pg.pageNo, pages: pg.pages, shown };
 }
 
 // ---------- people ----------
 
-// Everyone events are attributed to, ranked by visible events. The counts add up
-// to the number of visible events: a contract (an app too) is ranked when it is
-// the attributed person, exactly as the feed names it.
-export function rankPeople(state) {
+export const PERIODS = [
+  { key: 'day', label: 'last 24 hours', secs: 24 * 3600 },
+  { key: 'week', label: 'last week', secs: 7 * 24 * 3600 },
+  { key: 'month', label: 'last month', secs: 30 * 24 * 3600 },
+  { key: 'all', label: 'all time', secs: null },
+];
+
+// Wallets only (never the zero address or a listed app contract), ranked by events in the
+// period, counted back from now. One transaction counts once: one thing that happened.
+export function rankPeople(state, period = 'all') {
   const c = ctx(state);
+  const p = PERIODS.find((x) => x.key === period) || PERIODS[3];
+  const since = p.secs == null ? null : c.now - p.secs;
   const map = new Map();
   for (const e of visibleEvents(c.events)) {
-    const p = personOf(e);
-    if (!isAddress(p)) continue;
-    const r = map.get(p) || { addr: p, count: 0, mints: 0, apps: new Map(), last: null, isApp: Boolean(c.apps[p]) };
-    r.count++;
+    const who = personOf(e);
+    if (!isWallet(c.apps, who)) continue;
+    const t = num(e.time);
+    if (since != null && (t == null || t < since)) continue;
+    const r = map.get(who) || { addr: who, count: 0, mints: 0, apps: new Map(), txs: new Set(), last: null };
+    const tx = lc(e.tx) || `${e.block}:${e.logIndex}`;
+    if (!r.txs.has(tx)) {
+      r.txs.add(tx); r.count++;
+      const a = lc(e.app);
+      r.apps.set(a, (r.apps.get(a) || 0) + 1);
+    }
     if (isMint(e)) r.mints++;
-    const a = lc(e.app);
-    r.apps.set(a, (r.apps.get(a) || 0) + 1);
     const b = num(e.block);
-    if (b != null && (r.last == null || b > r.last.block)) r.last = { block: b, time: num(e.time) };
-    map.set(p, r);
+    if (b != null && (r.last == null || b > r.last.block)) r.last = { block: b, time: t };
+    map.set(who, r);
   }
   return [...map.values()].sort((x, y) => (y.count - x.count) || ((y.last?.block ?? -1) - (x.last?.block ?? -1)) || (x.addr < y.addr ? -1 : 1));
 }
 
-export function renderPeople(root, state, pageNo = 1) {
+export function renderPeople(root, state, period = 'week') {
   const doc = root.ownerDocument;
   const c = ctx(state);
   setTitle(doc, 'people');
-  const ranked = rankPeople(state);
-  const total = ranked.reduce((n, r) => n + r.count, 0);
+  const p = PERIODS.find((x) => x.key === period) || PERIODS[1];
+  const ranked = rankPeople(state, p.key);
   const head = h(doc, 'div', { class: 'head' },
     h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'people'),
-      h(doc, 'p', { class: 'label counts' }, `${plural(ranked.length, 'address', 'addresses')} · ${plural(total, 'event')} · ranked by events`)));
-  const pg = pageOf(ranked.length, pageNo);
+      h(doc, 'p', { class: 'label counts' }, `${plural(ranked.length, 'wallet')} active in the ${p.label === 'all time' ? 'snapshot and since' : p.label} · ranked by events, one per transaction`)));
+  const tabs = h(doc, 'nav', { class: 'tabs', 'aria-label': 'period' },
+    ...PERIODS.map((x) => h(doc, 'a', { href: x.key === 'week' ? '#/people' : `#/people?period=${x.key}`,
+      class: `tab${x.key === p.key ? ' on' : ''}`, 'aria-current': x.key === p.key ? 'page' : null }, x.label)));
+  const key = `people:${p.key}`;
+  const n = shownFor(key);
   let list;
-  if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, 'no one yet');
+  if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, `no one in the ${p.label}`);
   else {
-    list = h(doc, 'ol', { class: 'people', start: pg.start + 1 });
-    ranked.slice(pg.start, pg.end).forEach((r, i) => {
+    list = h(doc, 'ol', { class: 'people' });
+    ranked.slice(0, n).forEach((r, i) => {
       const top = [...r.apps.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1)).slice(0, 3);
       const appsLine = h(doc, 'p', { class: 'apps-line' });
-      if (r.isApp) {
-        appsLine.appendChild(doc.createTextNode('app: '));
-        appsLine.appendChild(link(doc, `#/app/${r.addr}`, appName(c.apps, r.addr), 'name'));
-        appsLine.appendChild(doc.createTextNode(' · '));
-      }
-      top.forEach(([a, n], j) => {
+      top.forEach(([a, k], j) => {
         if (j) appsLine.appendChild(doc.createTextNode(' · '));
         appsLine.appendChild(link(doc, `#/app/${a}`, appName(c.apps, a), 'name'));
-        appsLine.appendChild(doc.createTextNode(` ${n}`));
+        appsLine.appendChild(doc.createTextNode(` ${k}`));
       });
       if (r.apps.size > 3) appsLine.appendChild(doc.createTextNode(` · +${r.apps.size - 3} more`));
       list.appendChild(h(doc, 'li', { class: 'person' },
-        h(doc, 'span', { class: 'rank label' }, String(pg.start + i + 1)),
-        h(doc, 'div', { class: 'person-body' },
-          link(doc, `#/profile/${r.addr}`, walletLabel(r.addr, c.names), 'name'),
-          appsLine),
+        h(doc, 'span', { class: 'rank label' }, String(i + 1)),
+        avatar(doc, r.addr),
+        h(doc, 'div', { class: 'person-body' }, walletLink(doc, r.addr, c.names, 'name'), appsLine),
         h(doc, 'span', { class: 'count label' }, `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)));
     });
   }
-  const labels = ['top', '← higher', 'lower →', 'bottom'];
-  const nav = pager(doc, pg, '#/people', [], labels, 'ranks');
-  place(root, page(doc, c, 'people-view', 'people', head, nav, list, nav ? pager(doc, pg, '#/people', [], labels, 'ranks') : null));
-  return { people: ranked.length, events: total, page: pg.pageNo, pages: pg.pages, shown: pg.end - pg.start };
+  const more = ranked.length ? moreButton(doc, ranked.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }) : null;
+  place(root, page(doc, c, 'people-view', 'people', head, tabs, list, more));
+  return { people: ranked.length, shown: Math.min(n, ranked.length), period: p.key };
 }
 
 // ---------- router ----------
@@ -406,8 +434,8 @@ export function route(hash, root, state) {
   if (!r || !root) return false;
   const doc = root.ownerDocument;
   if (r.page === 'app') renderApp(root, state, r.addr, r.pageNo);
-  else if (r.page === 'profile') renderProfile(root, state, r.addr, r.pageNo, r.app || null);
-  else if (r.page === 'people') renderPeople(root, state, r.pageNo);
+  else if (r.page === 'profile') renderProfile(root, state, r.addr, r.pageNo, r.app || null, r.view);
+  else if (r.page === 'people') renderPeople(root, state, r.period);
   else {
     const c = ctx(state);
     setTitle(doc, 'not found');
