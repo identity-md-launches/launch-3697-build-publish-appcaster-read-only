@@ -95,11 +95,13 @@ for (const o of intake.orders || []) if (ADDR.test(String(o.payer).toLowerCase()
 function orderedPage(html) {
   const jobs = [];
   for (const p of String(html || '').split('class="feed-title"').slice(1)) {
-    const m = /^\s*href="\/jobs\/([0-9a-f-]{36})">([^<]{0,300})<\/a>/.exec(p);
+    // the whole anchor text, however long (tags inside it are dropped: plain text only)
+    const m = /^\s*href="\/jobs\/([0-9a-f-]{36})"[^>]*>([\s\S]*?)<\/a>/.exec(p);
     if (!m) continue;
-    const t = /dateTime="([^"]+)"/.exec(p);
+    const t = /dateTime="([^"]+)"/i.exec(p.split('class="feed-title"')[0]);
     const at = t ? Math.floor(Date.parse(t[1]) / 1000) : null;
-    jobs.push({ id: m[1], title: unescape(m[2]).trim(), at: Number.isFinite(at) ? at : null });
+    const title = unescape(m[2].replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim().slice(0, 2000);
+    jobs.push({ id: m[1], title, at: Number.isFinite(at) ? at : null }); // a job with no date is kept (shown "date unknown")
   }
   const n = /<a rel="next"[^>]*href="(\/wallet\/0x[0-9a-fA-F]{40}\/ordered\?page=\d{1,4})"/.exec(String(html || ''));
   return { jobs, next: n ? n[1] : null };
@@ -119,4 +121,7 @@ await pool([...wallets], 6, async (w) => {
   console.log('ordered', w, jobs.length, 'jobs on', seenPages.size, 'pages');
 });
 console.log('launches with a maker:', Object.keys(out.launches).length, 'of', launches.size, '· wallets:', Object.keys(out.wallets).length);
-await writeFile(resolve(root, 'site/makers.json'), JSON.stringify(out) + '\n');
+// the launch makers are bundled with the page (site/makers.json); the jobs per wallet are build
+// input only (site/jobs.json): scripts/split.mjs puts each wallet's jobs in its own data file
+await writeFile(resolve(root, 'site/makers.json'), JSON.stringify({ source: out.source, readAt: out.readAt, launches: out.launches }) + '\n');
+await writeFile(resolve(root, 'site/jobs.json'), JSON.stringify({ source: out.source, readAt: out.readAt, wallets: out.wallets }) + '\n');

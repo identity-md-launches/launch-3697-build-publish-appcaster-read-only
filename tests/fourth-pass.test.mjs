@@ -37,7 +37,7 @@ test('a merged item counts people, not transactions', () => {
   assert.equal(out.length, 1);
   assert.equal(out[0].rows.length, 4);
   assert.equal(out[0].actors.length, 3);
-  assert.match(readFileSync(new URL('../site/feed.mjs', import.meta.url), 'utf8'), /\$\{it\.actors\.length\} people/);
+  assert.match(readFileSync(new URL('../site/feed.mjs', import.meta.url), 'utf8'), /\$\{it\.actors\.length\} wallets/);
 });
 
 // a stub chain for the Intake catch-up: head, and Paid logs at chosen blocks

@@ -397,7 +397,13 @@ function quietLinks(doc, site, name, tx, request = null, ...extra) {
   return h(doc, 'p', { class: 'quiet' },
     site ? (() => { const a = link(doc, site, '', 'q', true); a.replaceChildren?.(...twoWay(doc, `open ${name}`, 'open site')); a.setAttribute('aria-label', `open ${name}`); return a; })() : null,
     t ? link(doc, t, 'transaction', 'q', true) : null,
-    r ? link(doc, r, 'request transaction', 'q', true) : null, ...extra);
+    r ? (() => {
+      // "request" where three full labels do not fit (320 wide); the name stays "request transaction"
+      const a = link(doc, r, '', 'q', true);
+      a.replaceChildren?.(h(doc, 'span', { class: 'lab-req-long' }, 'request transaction'), h(doc, 'span', { class: 'lab-req-short', 'aria-hidden': 'true' }, 'request'));
+      a.setAttribute('aria-label', 'request transaction');
+      return a;
+    })() : null, ...extra);
 }
 /**
  * A wish: the sentence up to the wish ("pegzeus.eth made a wish on changeme"), then the wish's own

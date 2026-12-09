@@ -340,7 +340,10 @@ export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl }
       }
     }
     if (!out.src && !out.text) return null;
-    return { src: out.src || null, text: out.src ? (out.text || null) : out.text, remote: Boolean(out.src) && out.src.startsWith('https:'), lazy: true };
+    const media = { src: out.src || null, text: out.src ? (out.text || null) : out.text, remote: Boolean(out.src) && out.src.startsWith('https:'), lazy: true };
+    // a token with animation_url keeps its video beside the poster (played only on a click)
+    if (out.video && out.src) media.video = out.video;
+    return media;
   } catch {
     return null;
   }
@@ -417,6 +420,7 @@ const SHRINKABLE = /invalid argument|-32602|more than|too many|range|limit|excee
 
 export async function readEventsChunked(readEv, { fromBlock, toBlock, chunk = 10000, minChunk = 50, ...rest }) {
   const all = [];
+  let failed = null;
   let size = Math.max(1, Math.min(10000, chunk));
   let a = fromBlock;
   while (a <= toBlock) {
@@ -430,7 +434,9 @@ export async function readEventsChunked(readEv, { fromBlock, toBlock, chunk = 10
         size = Math.max(minChunk, Math.floor(size / 2));
         continue;
       }
-      throw e;
+      if (a === fromBlock) throw e;
+      failed = e; // keep what was read: the cursor stops after the last complete window
+      break;
     }
     if (!Array.isArray(got)) throw new Error('readEvents returned no list');
     all.push(...got);
@@ -439,7 +445,10 @@ export async function readEventsChunked(readEv, { fromBlock, toBlock, chunk = 10
   }
   const seen = new Map();
   for (const ev of all) seen.set(`${ev.tx}:${ev.logIndex}`, ev);
-  return [...seen.values()].sort((x, y) => y.block - x.block || y.logIndex - x.logIndex);
+  const out = [...seen.values()].sort((x, y) => y.block - x.block || y.logIndex - x.logIndex);
+  out.readTo = failed ? a - 1 : toBlock; // the last block of the last complete window
+  out.error = failed;
+  return out;
 }
 
 // ------------------------------------------------------------------ live
@@ -459,9 +468,22 @@ export async function live(state = {}, opts = {}) {
   // 1. launches missing from apps.json (throws)
   const apps = await readNewLaunches(known, { fetch: f, api: opts.api || API });
 
-  // 2. ABIs (throws)
+  // 2. ABIs. With state.abiList (the contracts that have one, from the page's own file) only the
+  //    ABIs of contracts that logged something in the new blocks are fetched (data/abi/{addr}.json).
   let abis = state.abis;
-  if (!abis || typeof abis !== 'object') {
+  const abiList = Array.isArray(state.abiList) ? state.abiList.map(lower) : null;
+  let abiAddresses = null;
+  if (abiList && (!abis || typeof abis !== 'object')) {
+    const cache = state.abiCache && typeof state.abiCache === 'object' ? state.abiCache : (state.abiCache = {});
+    const base = opts.abiBase || new URL('./data/abi/', globalThis.document?.baseURI || 'http://localhost/').href;
+    abiAddresses = abiList;
+    abis = async (addrs) => {
+      await pool(addrs.filter((a) => !cache[a]), 4, async (a) => {
+        try { const v = await getJson(f, `${base}${a}.json`); if (Array.isArray(v)) cache[a] = v; } catch { /* that contract's logs stay undecoded */ }
+      });
+      return cache;
+    };
+  } else if (!abis || typeof abis !== 'object') {
     const abisUrl = opts.abisUrl || new URL('./data/abi-events.json', globalThis.document?.baseURI || 'http://localhost/').href;
     abis = await getJson(f, abisUrl);
     if (!abis || typeof abis !== 'object' || Array.isArray(abis)) throw new Error('abis.json: not an object');
@@ -477,22 +499,24 @@ export async function live(state = {}, opts = {}) {
     fromBlock = snapTo + 1;
   } else {
     const blocks = Object.entries(allApps)
-      .filter(([addr]) => Array.isArray(abis[addr]))
+      .filter(([addr]) => (abiAddresses ? abiAddresses.includes(addr) : Array.isArray(abis[addr])))
       .map(([, a]) => num(a && a.launchBlock)).filter((n) => n != null && n > 0);
     fromBlock = blocks.length ? Math.min(...blocks) : latest.number + 1;
   }
-  const toBlock = latest.number;
+  let toBlock = latest.number;
 
   // 4. events (throws: readEvents raises RangeMissingError instead of a partial result)
   let events = [];
   if (fromBlock <= toBlock) {
     events = await readEventsChunked(readEv, {
-      apps: Object.keys(allApps), abis, fromBlock, toBlock, rpcUrl, fetch: f,
+      apps: Object.keys(allApps), abis, abiAddresses, fromBlock, toBlock, rpcUrl, fetch: f,
       blockTimes: state.blockTimes instanceof Map ? state.blockTimes : (state.blockTimes = new Map()),
       onProgress: opts.onProgress || null,
       chunk: opts.chunk || 10000,
       retries: opts.retries ?? 2,
     });
+    // a window that could not be read ends this pass there: the next pass starts after the last good one
+    if (Number.isSafeInteger(events.readTo) && events.readTo < toBlock) toBlock = events.readTo;
   }
 
   // 4a. the transactions behind the new events, read once (bounded, never throws): their sender
@@ -550,20 +574,31 @@ export async function live(state = {}, opts = {}) {
 
   // 4b'. the picture each new delivery made: its event's result (args.uri, ipfs://…/result.json)
   //      lists the job's files; the first image file is shown, as scripts/results.mjs does at build time.
+  //      Every gateway is tried; a result that still fails stays in `pending` (kept with the cached
+  //      events in the browser) and is asked again on the next pass, even when no block is new.
   const results = {};
+  const pending = {};
   try {
-    const done = (tx) => swarm.completed[tx] || SWARM_SNAP?.completed?.[tx];
+    const done = (tx) => swarm.completed[tx] || SWARM_SNAP?.completed?.[tx] || (state.pendingResults && state.pendingResults[tx]);
     const want = new Map();
+    for (const [tx, d] of Object.entries(state.pendingResults && typeof state.pendingResults === 'object' ? state.pendingResults : {})) {
+      if (/^0x[0-9a-f]{64}$/.test(tx) && d && typeof d.cid === 'string' && typeof d.path === 'string' && RESULT_URI.test(`ipfs://${d.cid}/${d.path}`)) want.set(tx, { cid: d.cid, path: d.path });
+    }
     for (const ev of events) {
       const tx = lower(ev?.tx);
       const m = typeof ev?.args?.uri === 'string' ? RESULT_URI.exec(ev.args.uri.trim()) : null;
       if (m && done(tx) && !want.has(tx)) want.set(tx, { cid: m[1], path: m[2] });
     }
-    await pool([...want.entries()].slice(0, opts.maxResults ?? 24), 3, async ([tx, d]) => {
-      const r = await f(IPFS_GATEWAY + `${d.cid}/${d.path}`);
-      if (!r.ok) return;
-      const out = liveResultPicture(await r.json(), d);
+    const list = [...want.entries()];
+    list.slice(opts.maxResults ?? 24).forEach(([tx, d]) => { pending[tx] = d; });
+    await pool(list.slice(0, opts.maxResults ?? 24), 3, async ([tx, d]) => {
+      let body = null;
+      for (const u of pictureCandidates(IPFS_GATEWAY + `${d.cid}/${d.path}`)) {
+        try { const r = await f(u); if (r && r.ok) { body = await r.json(); break; } } catch { /* next gateway */ }
+      }
+      const out = body ? liveResultPicture(body, d) : null;
       if (out) results[tx] = out;
+      else if (!body) pending[tx] = d; // fetch failed: asked again next time
     });
   } catch { /* the row stays a swarm row without its picture until the next read */ }
 
@@ -610,7 +645,9 @@ export async function live(state = {}, opts = {}) {
   const names = await readNames(wallets, { rpcUrl, loadEns: opts.loadEns || defaultLoadEns });
 
   state.liveTo = toBlock;
-  return { apps, events, media, names, fromBlock, toBlock, swarm, senders, results };
+  state.pendingResults = pending;
+  return { apps, events, media, names, fromBlock, toBlock, swarm, senders, results, pending,
+    partial: events.error ? String(events.error.message || events.error) : null };
 }
 
 const RESULT_URI = /^ipfs:\/\/(?:ipfs\/)?((?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,}))\/([A-Za-z0-9._\-/]+)$/;

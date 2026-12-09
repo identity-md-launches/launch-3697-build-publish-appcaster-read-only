@@ -100,7 +100,7 @@ test('builders: wallets ranked by jobs ordered in the period; contracts and apps
   assert.ok(all.every((r) => !apps[r.addr] && !snap.contracts.includes(r.addr)));
   for (let i = 1; i < all.length; i++) assert.ok(all[i - 1].count >= all[i].count);
   assert.ok(rankBuilders(state, 'week').length <= all.length);
-  assert.equal(rankBuilders({ apps, events: [] }, 'all'), null); // still reading
+  assert.ok(Array.isArray(rankBuilders({ apps, events: [] }, 'all'))); // makers and explorer jobs rank before any order is read
   assert.ok(ordersOf({ orders: snap.orders, apps }, '0xb9aae5df8205c0393e58782cd437bdeb94f1421d').length > 0);
 });
 
@@ -165,7 +165,7 @@ test('top users: ten wallets per period, counted from now, wallets only', async 
 });
 
 test('routes: "ordered" view, builders switch; "← all apps" goes to by app', () => {
-  assert.equal(parseRoute(`#/profile/${A}?view=ordered`).view, 'ordered');
+  assert.equal(parseRoute(`#/profile/${A}?view=ordered`).view, 'built'); // the tab is "built"; old links still open it
   assert.equal(parseRoute(`#/profile/${A}?view=apps`).view, 'apps');
   assert.equal(parseRoute('#/people?who=builders&period=month').who, 'builders');
   assert.equal(parseRoute('#/people?who=builders&period=month').period, 'month');

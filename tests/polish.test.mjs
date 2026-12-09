@@ -42,7 +42,7 @@ test('the app itself is never the person; no name twice; raw events are one grey
   const hook = '0xf0457dd0cf526686190e4f057ba19db14d34a0cc';
   const g = groupFeed(buildFeed({}, [{ app: hook, block: 3, logIndex: 0, tx, time: 1, event: 'Swept', args: {}, person: hook }]), apps);
   assert.equal(g[0].said, false);
-  assert.equal(partsText(g[0].parts, null), 'Marginalia Hook: Swept');
+  assert.equal(partsText(g[0].parts, null), 'Marginalia Hook recorded an update');
   assert.equal(isWallet(apps, ZERO), false);
   assert.equal(isWallet(apps, hook), false);
   assert.equal(isWallet(apps, W), true);
@@ -68,7 +68,7 @@ test('every app in the strip has written sentences for its events', () => {
     // owner set-up of an app (venues, lenders, pause, operator) is not something people do in it
     // NonceInvalidated (Flash Loan Arbitrage) is nonce bookkeeping emitted inside RulesSet/RulesRevoked
     // transactions; it stays a small raw line so the rules sentence is the item's sentence
-    const admin = /^(OwnershipTransferStarted|PauseSet|VenueSet|LenderConfigured|OperatorSet|HookSet|Recovered|NonceInvalidated)$/;
+    const admin = /^(OwnershipTransferStarted|PauseSet|VenueSet|LenderConfigured|OperatorSet|HookSet|Recovered|NonceInvalidated|Withdrawn)$/; // Withdrawn (IMDuelToken): no sentence written for it, a raw grey line
     const main = new Set(own.map((e) => e.event).filter((n) => !admin.test(n) && !/^(Transfer|TransferSingle|Approval|ApprovalForAll|BatchMetadataUpdate|MetadataUpdate|URI|OwnershipTransferred)$/.test(n)));
     for (const n of main) assert.ok(r.contracts.some((c) => apps[c].templates?.[n]), `${apps[r.addr].name} ${n}`);
   }

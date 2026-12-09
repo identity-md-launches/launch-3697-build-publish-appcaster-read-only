@@ -214,7 +214,14 @@ function sayVideo(fig) {
     const host = fig.closest?.('li') || li;
     if (!host || !host.ownerDocument?.createTreeWalker) return false;
     const w = host.ownerDocument.createTreeWalker(host, 4);
-    let n; while ((n = w.nextNode())) if (n.nodeValue && n.nodeValue.includes('its picture')) n.nodeValue = n.nodeValue.replace('took its picture', 'took its video');
+    let said = false;
+    let n; while ((n = w.nextNode())) {
+      if (n.nodeValue && n.nodeValue.includes('took its picture')) { n.nodeValue = n.nodeValue.replace('took its picture', 'took its video'); said = true; }
+      else if (n.nodeValue && n.nodeValue.includes('took its video')) said = true;
+    }
+    // a sentence of the app's own ("gave the word 'bullish' to door 6") ends with what was taken
+    const sentence = host.querySelector?.('.sentence');
+    if (!said && sentence) sentence.appendChild(host.ownerDocument.createTextNode(' and took its video'));
     return true;
   };
   if (!run()) globalThis.setTimeout?.(run, 0);

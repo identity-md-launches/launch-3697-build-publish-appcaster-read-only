@@ -623,3 +623,14 @@ img.mark { vertical-align: middle; position: relative; top: -1px; }
   .lab-short { display: inline; }
   .item .quiet { white-space: nowrap; }
 }
+
+/* a letter tile inside a sentence: inline-flex (letter centred both ways) on the same line position
+   as an image mark (vertical-align -4px, top -1px), the same 20px square */
+.sentence .nm > .mark.icon.letter, .rawline .nm > .mark.icon.letter, .sub .nm > .mark.icon.letter {
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; vertical-align: -4px; }
+/* swarm footer at the narrowest phones: "request" instead of "request transaction" */
+.lab-req-short { display: none; }
+@media (max-width: 360px) {
+  .lab-req-long { display: none; }
+  .lab-req-short { display: inline; }
+}

@@ -73,7 +73,7 @@ test('maker credit only from a matched explorer job', () => {
 });
 
 test('explorer jobs are read through every page', () => {
-  const m = R('makers.json');
+  const m = R('jobs.json'); // jobs per wallet moved out of the bundled makers.json
   assert.ok(m.wallets['0x887b86b6b6957f7bbea88b8cefd392f39236a88c'].length >= 41);
   assert.ok(Object.values(m.wallets).some((j) => j.length > 25));
 });

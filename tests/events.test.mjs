@@ -100,8 +100,9 @@ function fakeRpc({ logs = LOGS, failRange = () => null, latest = 30000, hashes =
       if (fail === 'http500') return { ok: false, status: 500, text: async () => 'internal error', json: async () => ({}) };
       if (fail === 'range') return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: req.id, error: { code: -32005, message: 'block range too large' } }), text: async () => '' };
       const addrs = new Set(f.address);
-      const t0 = new Set(f.topics[0]);
-      let out = logs.filter((l) => addrs.has(l.address) && t0.has(l.topics[0]) && parseInt(l.blockNumber, 16) >= from && parseInt(l.blockNumber, 16) <= to);
+      // the reader names addresses only (no topic list) and decodes and filters the logs itself
+      const t0 = Array.isArray(f.topics) ? new Set(f.topics[0]) : null;
+      let out = logs.filter((l) => addrs.has(l.address) && (!t0 || t0.has(l.topics[0])) && parseInt(l.blockNumber, 16) >= from && parseInt(l.blockNumber, 16) <= to);
       // overlapping: the node repeats the wish log in every window
       if (duplicate) out = out.concat(logs[0]);
       return reply(out);

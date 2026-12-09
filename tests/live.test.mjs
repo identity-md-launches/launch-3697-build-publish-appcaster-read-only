@@ -133,7 +133,10 @@ test('live: new launches, events after toBlock, mint pictures, names; calls in o
   assert.deepEqual(asked.addrs, [Q, P]);
   assert.deepEqual(asked.o, { rpcUrl: RPC });
   assert.equal(state.liveTo, 205);
-  assert.deepEqual(w.calls.filter((c) => !c.startsWith('eth_getLogs')), [
+  // the transactions behind new events are read once (sender, and Intake as recipient), and the
+  // addresses they name are checked for code; those reads sit between the block reads and the mints
+  assert.ok(w.calls.includes('eth_getTransactionByHash'));
+  assert.deepEqual(w.calls.filter((c) => !c.startsWith('eth_getLogs') && c !== 'eth_getTransactionByHash' && c !== 'eth_getCode'), [
     `GET ${API}/launches?limit=500`, `GET ${ABIS_URL}`, 'eth_getBlockByNumber', 'getLogs 201-205',
     'eth_getBlockByNumber', 'eth_getBlockByNumber', 'eth_call', 'eth_call',
   ]);

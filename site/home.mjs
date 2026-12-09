@@ -731,7 +731,9 @@ export function renderHome(root, opts = {}) {
     ol.regroup = (m) => groupsSig(filterFeed(mergePeople(groupFeed(items, apps), apps, m), filter, apps, m));
     sec.appendChild(ol);
     const left = feed.length - start - list.length;
-    const more = typeof opts.onMore === 'function' ? (left > 0 ? moreButton(doc, left, STEP, opts.onMore) : opts.hasOlder ? olderButton(doc, opts.onMore) : null) : null;
+    // "show 50 more" counts the rows still hidden as drawn (grouped); "show older" always reads the next page
+    const more = typeof opts.onMore === 'function' ? (left > 0 ? moreButton(doc, left, STEP, opts.onMore)
+      : opts.hasOlder ? olderButton(doc, typeof opts.onOlder === 'function' ? opts.onOlder : opts.onMore) : null) : null;
     if (more) sec.appendChild(more);
   } else {
     sec.appendChild(h(doc, 'p', { class: 'empty' }, filter === 'all' ? 'nothing in the feed yet' : 'nothing like that in the feed yet'));
@@ -1013,7 +1015,7 @@ export async function start(root, win = globalThis) {
   let ready = false; let liveTried = false; let inflight = null; let historyFlight = null;
   let catalogue = {}; let catalogueLoaded = false; let baseEvents = []; let newerEvents = []; let newerApps = {};
   let preview = null; let snapshot = null; let metadata = null; let asOf = 0;
-  let epoch = 0; let refreshNeeded = false; let liveStatus = null;
+  let epoch = 0; let refreshNeeded = false; let liveStatus = null; let ordersCut = null;
   const clock = () => Math.floor((typeof win.Date?.now === 'function' ? win.Date.now() : Date.now()) / 1000);
 
   const homePage = () => {
@@ -1081,7 +1083,8 @@ export async function start(root, win = globalThis) {
     }
     renderHome(root, { ...state, ...partial, state, filter: homeFilter, onFilter: (k) => { homeFilter = k; homeShown = STEP; draw(); },
       shown: homeShown, startPage: homePage(), onRetry: refresh,
-      onMore: () => { homeShown += STEP; if (homeCount - homeShown < 2 * STEP) loadNextPage(); draw(); } });
+      onMore: () => { homeShown += STEP; if (homeCount - homeShown < 2 * STEP) loadNextPage(); draw(); },
+      onOlder: () => { loadNextPage().then(() => { homeShown += STEP; draw(); }); } });
   };
 
   // ENS names for every wallet shown on the page being viewed (checked both ways, ens.mjs).
@@ -1135,7 +1138,8 @@ export async function start(root, win = globalThis) {
     liveStatus = null; liveTried = false;
   }
   // ---------- split data (scripts/split.mjs): every page reads only its own small file ----------
-  const pre = { home: null, app: {}, wallet: {}, people: null, apps: null, pages: new Set(), pageMin: {}, flights: new Map(), failed: new Set() };
+  let jobWallets = new Set();
+  const pre = { home: null, app: {}, wallet: {}, jobs: {}, people: null, apps: null, pages: new Set(), pageMin: {}, flights: new Map(), failed: new Set() };
   state.pre = pre;
   let homeCount = 0;
   const addFile = (d) => {
@@ -1184,7 +1188,12 @@ export async function start(root, win = globalThis) {
       const lead = leadOf(state.apps, m[1]);
       return { rel: `app/${lead}.json`, ready: Boolean(pre.app[lead]) || !state.apps[lead] };
     }
-    if ((m = /^#\/profile\/(0x[0-9a-f]{40})/.exec(hsh))) return { rel: `wallet/${m[1]}.json`, ready: Boolean(pre.wallet[m[1]]) };
+    if ((m = /^#\/profile\/(0x[0-9a-f]{40})/.exec(hsh))) {
+      if (!pre.wallet[m[1]]) return { rel: `wallet/${m[1]}.json`, ready: false };
+      // a wallet the explorer lists jobs for: its jobs file too (the built tab and its count)
+      if (jobWallets.has(m[1]) && !pre.jobs[m[1]]) return { rel: `jobs/${m[1]}.json`, ready: false };
+      return { rel: `wallet/${m[1]}.json`, ready: true };
+    }
     if (/^#\/people/.test(hsh)) return { rel: 'people.json', ready: Boolean(pre.people) };
     if (/^#\/apps/.test(hsh)) return { rel: 'apps.json', ready: Boolean(pre.apps) };
     return { rel: 'home.json', ready: Boolean(pre.home) };
@@ -1198,6 +1207,8 @@ export async function start(root, win = globalThis) {
     if ((m = /^wallet\/(0x[0-9a-f]{40})\.json$/.exec(rel))) {
       // a wallet with nothing in the snapshot has no file: its page shows what the live read finds
       pre.wallet[m[1]] = d || { stats: null, events: [], older: [] }; pre.failed.delete(rel);
+    } else if ((m = /^jobs\/(0x[0-9a-f]{40})\.json$/.exec(rel))) {
+      pre.jobs[m[1]] = d || { jobs: [] }; pre.failed.delete(rel); if (ready) draw(); return;
     } else if (!d) { if (ready) draw(); return; }
     else if ((m = /^app\/(0x[0-9a-f]{40})\.json$/.exec(rel))) pre.app[m[1]] = d;
     else if (rel === 'people.json') pre.people = d;
@@ -1211,9 +1222,33 @@ export async function start(root, win = globalThis) {
     addFile(d); rebuild();
     if (ready) draw();
   }
+  // a link to an older transaction: data/tx/{xx}.json says which history page holds it
+  const txAsked = new Map();
+  state.findTx = (tx) => {
+    const t = String(tx || '').toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(t)) return Promise.resolve(false);
+    if (!txAsked.has(t)) txAsked.set(t, getData(`tx/${t.slice(2, 4)}.json`).then(async (d) => {
+      const n = num(d?.tx?.[t.slice(4, 16)]);
+      if (n == null || n === 0 || pre.pages.has(n)) return false;
+      return loadPage(n);
+    }).catch(() => false));
+    return txAsked.get(t);
+  };
+  // the rest of a people ranking (data/people/{period}/{n}.json), one page per "show 50 more" that needs it
+  state.loadPeople = async (period) => {
+    const have = (pre.peopleMore ||= {})[period] ||= [];
+    const total = num(pre.people?.totals?.[period]) ?? 0;
+    const size = num(pre.people?.pageSize) ?? 300;
+    const n = Math.floor(((pre.people?.users?.[period]?.length ?? 0) + have.length) / size);
+    if (!n || n * size >= total) return false;
+    const d = await getData(`people/${period}/${n}.json`);
+    if (!Array.isArray(d?.users)) return false;
+    if (have.length < n * size) have.push(...d.users);
+    return true;
+  };
   state.retryRoute = () => { const need = routeFile(); if (need) { pre.failed.delete(need.rel); loadRoute(need.rel); } };
   // ---------- the live read's cursor and finds, kept in the browser (IndexedDB) ----------
-  const liveKept = { swarm: { completed: {}, requests: {} }, results: {}, senders: { contracts: [], senders: {} }, media: {} };
+  const liveKept = { swarm: { completed: {}, requests: {} }, results: {}, pending: {}, senders: { contracts: [], senders: {} }, media: {} };
   const snapKey = () => `${state.snapTo}:${String(snapshot?.blockHash || '').toLowerCase()}`;
   function keepLive() {
     idb(win, 'put', { key: snapKey(), liveTo: state.liveTo, swarmTo: state.swarmTo ?? null, events: newerEvents.slice(-5000), apps: newerApps, ...liveKept, at: clock() });
@@ -1223,7 +1258,8 @@ export async function start(root, win = globalThis) {
     if (!kept || kept.key !== snapKey() || num(kept.liveTo) == null || !Array.isArray(kept.events)) return false;
     newerEvents = mergeEvents(newerEvents, kept.events.filter((e) => e && num(e.block) != null && num(e.block) > state.snapTo));
     if (kept.apps && typeof kept.apps === 'object') newerApps = { ...kept.apps, ...newerApps };
-    for (const k of ['swarm', 'results', 'senders', 'media']) if (kept[k] && typeof kept[k] === 'object') liveKept[k] = kept[k];
+    for (const k of ['swarm', 'results', 'pending', 'senders', 'media']) if (kept[k] && typeof kept[k] === 'object') liveKept[k] = kept[k];
+    state.pendingResults = { ...liveKept.pending };
     addSwarm(liveKept.swarm); addResults(liveKept.results); addSenders(liveKept.senders);
     state.media = { ...liveKept.media, ...state.media };
     state.liveTo = num(kept.liveTo); if (num(kept.swarmTo) != null) state.swarmTo = num(kept.swarmTo);
@@ -1240,7 +1276,7 @@ export async function start(root, win = globalThis) {
   async function doRefresh() {
     if (!catalogueLoaded) {
       const cat = await getJson(['./data/catalogue.json']);
-      if (cat?.apps && typeof cat.apps === 'object') { catalogue = overlayWritten(cat.apps, state.written); catalogueLoaded = true; state.media = { ...(cat.media || {}), ...state.media }; }
+      if (cat?.apps && typeof cat.apps === 'object') { catalogue = cat.apps; catalogueLoaded = true; state.media = { ...(cat.media || {}), ...state.media }; state.abiList = Object.keys(catalogue).filter((k) => catalogue[k]?.abi); }
       rebuild();
     }
     if (!state.loaded) { draw(); return; }
@@ -1264,6 +1300,10 @@ export async function start(root, win = globalThis) {
       if (fresh?.names && typeof fresh.names === 'object') state.names = { ...(state.names || {}), ...fresh.names };
       if (fresh?.swarm) { addSwarm(fresh.swarm); Object.assign(liveKept.swarm.completed, fresh.swarm.completed || {}); Object.assign(liveKept.swarm.requests, fresh.swarm.requests || {}); }
       if (fresh?.results) { addResults(fresh.results); Object.assign(liveKept.results, fresh.results); }
+      // result.json files that could not be read yet: kept with the events and asked again next time
+      liveKept.pending = fresh?.pending && typeof fresh.pending === 'object' ? { ...fresh.pending } : {};
+      state.pendingResults = { ...liveKept.pending };
+      if (input.abiCache) state.abiCache = input.abiCache;
       if (fresh?.senders) { addSenders(fresh.senders); liveKept.senders.contracts = [...new Set([...liveKept.senders.contracts, ...(fresh.senders.contracts || [])])]; Object.assign(liveKept.senders.senders, fresh.senders.senders || {}); }
       if (input.swarmTo != null) state.swarmTo = input.swarmTo;
       if (input.txInfo) state.txInfo = input.txInfo;
@@ -1271,7 +1311,9 @@ export async function start(root, win = globalThis) {
       if (input.blockTimes) state.blockTimes = input.blockTimes;
       const to = num(fresh?.toBlock) ?? num(input.liveTo);
       if (to != null) state.liveTo = to;
-      liveStatus = { state: 'live', text: `live · snapshot${cutoffText()}` };
+      liveStatus = fresh?.partial
+        ? { state: 'error', text: `live to block ${state.liveTo} · newer blocks could not be read yet` }
+        : { state: 'live', text: `live · snapshot${cutoffText()}` };
       rebuild();
       keepLive();
     } catch {
@@ -1332,12 +1374,17 @@ export async function start(root, win = globalThis) {
   // pages read their own file when they open. Nothing reads events.json any more.
   // the home page's own file is asked for at once, beside the catalogue; other pages read theirs
   // as soon as the catalogue says which app a contract belongs to
-  if (isHome()) getData('home.json');
-  const [cat, written] = await Promise.all([getJson(['./data/catalogue.json']), getJson(['./written.json'])]);
-  if (written && typeof written === 'object' && !Array.isArray(written)) state.written = written;
+  // home.json carries the catalogue (written.json already laid over), so the home page reads that one file
+  let cat = null;
+  if (isHome()) cat = (await getData('home.json'))?.catalogue || null;
+  if (!cat) cat = await getJson(['./data/catalogue.json']);
   catalogueLoaded = Boolean(cat?.apps && typeof cat.apps === 'object' && !Array.isArray(cat.apps));
-  catalogue = overlayWritten(catalogueLoaded ? cat.apps : {}, state.written);
+  catalogue = catalogueLoaded ? cat.apps : {};
   state.media = { ...(cat?.media || {}) };
+  // the contracts whose event ABIs the live catch-up may read (data/abi/{addr}.json)
+  state.abiList = Object.keys(catalogue).filter((k) => catalogue[k]?.abi);
+  if (Array.isArray(cat?.jobWallets)) jobWallets = new Set(cat.jobWallets.map((w) => String(w).toLowerCase()));
+  ordersCut = num(cat?.ordersTo);
   rebuild();
   await loadRoute(routeFile().rel);
   if (!state.loaded) await loadRoute('home.json');
@@ -1366,11 +1413,11 @@ export async function start(root, win = globalThis) {
   let ordersMod = null; let ordersBusy = false;
   const ordersRedraw = () => { if (ready) draw(); };
   const catchUpOrders = async () => {
-    if (ordersBusy || !ordersMod || !Array.isArray(state.orders)) return;
+    if (ordersBusy || !ordersMod || !Array.isArray(state.ordersNew)) return;
     ordersBusy = true; state.ordersStatus = 'reading'; ordersRedraw();
     try {
       const r = await ordersMod.readSince(state.ordersTo, (fresh, to) => {
-        if (fresh.length) state.orders = ordersMod.distinctOrders([...state.orders, ...fresh]);
+        if (fresh.length) state.ordersNew = ordersMod.distinctOrders([...state.ordersNew, ...fresh]);
         state.ordersTo = to;
         if (fresh.length) ordersRedraw();
       }, fetchOpt);
@@ -1380,21 +1427,25 @@ export async function start(root, win = globalThis) {
   };
   const loadOrders = async () => {
     if (ordersBusy) return;
-    if (!Array.isArray(state.orders)) {
+    // The snapshot's orders travel with each wallet's file (and the builders ranking with
+    // people.json), so intake.json is never downloaded: only the orders newer than its cutoff are read.
+    if (!Array.isArray(state.ordersNew)) {
       state.ordersStatus = 'loading';
       try {
         ordersMod = ordersMod || await import('./orders.mjs');
-        const snap = await ordersMod.loadOrderSnapshot(fetchOpt);
-        state.orders = snap.orders; state.orderContracts = snap.contracts; state.orderPayers = snap.payers;
-        state.ordersTo = snap.toBlock;
+        if (!state.loaded) await state.history;
+        const to = ordersCut;
+        if (to == null) throw new Error('no order cutoff');
+        state.ordersNew = []; state.ordersTo = to;
       } catch { state.ordersStatus = 'error'; ordersRedraw(); return; }
     }
     await catchUpOrders();
   };
   state.ordersRetry = () => { loadOrders(); };
-  const needsOrders = () => /^#\/(profile\/|people\?(?:.*&)?who=builders)/.test(String(win.location?.hash || ''));
+  // only the built tab and the builders ranking show orders; the read starts once that page is drawn
+  const needsOrders = () => /^#\/(profile\/0x[0-9a-fA-F]{40}\?(?:.*&)?view=(built|ordered)|people\?(?:.*&)?who=builders)/.test(String(win.location?.hash || ''));
   if (needsOrders()) loadOrders();
-  win.addEventListener?.('hashchange', () => { if (needsOrders() && !Array.isArray(state.orders)) loadOrders(); });
+  win.addEventListener?.('hashchange', () => { if (needsOrders() && !Array.isArray(state.ordersNew)) loadOrders(); });
   win.addEventListener?.('hashchange', () => {
     homeShown = STEP; failedNames.clear(); visit++; // a new route visit asks again for names that failed
     draw(); win.scrollTo?.(0, 0);

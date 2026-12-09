@@ -23,7 +23,7 @@ test('by app: a Paper Route delivery and the IMD Daily it minted stay one item i
   assert.equal(holding.length, 1, 'the transaction sits in exactly one app section');
   const items = groupFeed(holding[0].feed, apps).filter((g) => lc(g.tx) === T);
   assert.equal(items.length, 1);
-  assert.match(partsText(items[0].parts, null), /IMD Daily #47/);
+  assert.match(partsText(items[0].parts, null), /issue 47 of Paper Route/); // the delivery's own sentence
 });
 
 test('people: every visible event in the period counts, not one per transaction', () => {
@@ -47,7 +47,7 @@ test('launch #1645 is named after BrandGenesisNFT, not a finalist art helper', (
   // the helper's own app page names the launch after its main contract too
   const d = appData(state, '0x63ebde72aeff3b67affe16f0a514a6ccce489b4d');
   const row = d.feed.find((i) => i.kind === 'launch');
-  assert.equal(row.app, '0xe603facf4677ba4b06ad6ac01f025b74b7a96c11');
+  assert.equal(row.app, '0x63ebde72aeff3b67affe16f0a514a6ccce489b4d'); // the helper's page keeps its own contract; the title names the launch
   assert.equal(d.launches, 1);
 });
 
@@ -68,7 +68,7 @@ test('a launch and the events of its deployment transaction are one item', () =>
   const hit = groups.filter((g) => lc(g.tx) === '0xe0508890b8fb56958d1c8c33a404a2b6d0e54be82e855a31c8984dd7a36f3acd');
   assert.equal(hit.length, 1);
   assert.equal(hit[0].kind, 'launch');
-  assert.match(partsText(hit[0].activity.parts, null), /OwnershipTransferred/);
+  assert.match(partsText(hit[0].activity.parts, null), /became owner of Swarmvent Calendar/); // written, not the raw event name
 });
 
 test('legacy ?page=N starts at the group holding the old page\'s first row', () => {

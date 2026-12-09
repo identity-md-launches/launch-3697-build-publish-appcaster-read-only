@@ -1,6 +1,6 @@
 // appcaster event reader: browser and Node, no dependencies, read-only JSON-RPC.
 // readEvents({apps, abis, fromBlock, toBlock, rpcUrl}) scans an inclusive block range
-// with eth_getLogs over all app addresses at once and returns normalized events, newest first:
+// with eth_getLogs over the app addresses (no topic filter; decoded here) and returns normalized events, newest first:
 //   {app, block, logIndex, tx, time, event, args, person, tokenId}
 // It throws (RangeMissingError) rather than returning a partial result when a range cannot be read.
 
@@ -157,6 +157,7 @@ export async function readEvents({
   concurrency = 6,
   blockTimes = new Map(),
   onProgress = null,
+  abiAddresses = null,
 } = {}) {
   const from = toBlockNumber(fromBlock, 'fromBlock');
   const to = toBlockNumber(toBlock, 'toBlock');
@@ -164,32 +165,47 @@ export async function readEvents({
   const maxWindow = Math.max(1, Math.min(MAX_WINDOW, Math.floor(window) || MAX_WINDOW));
   const appList = (Array.isArray(apps) ? apps : Object.keys(apps || {})).map(lower);
   const abiMap = {};
-  for (const [k, v] of Object.entries(abis || {})) abiMap[lower(k)] = v;
+  if (typeof abis !== 'function') for (const [k, v] of Object.entries(abis || {})) abiMap[lower(k)] = v;
 
-  // apps without a verified ABI yield no decoded events, so they are not queried
-  const indexes = new Map();
-  const topics = new Set();
-  for (const a of new Set(appList)) {
-    const abi = abiMap[a];
-    if (!Array.isArray(abi)) continue;
+  // Apps without a verified ABI yield no decoded events, so they are not queried. The filter names
+  // addresses only: a topic list of every app event (over a thousand signatures) is rejected by the
+  // provider even for one block (-32602), so logs are decoded and filtered here instead.
+  // `abis` is a contract-keyed map, or a function (addresses with logs) -> Promise<map> so a page
+  // fetches only the ABIs of contracts that actually logged something (opts.abiAddresses lists
+  // which contracts have one).
+  const lazyAbis = typeof abis === 'function';
+  let indexes = new Map();
+  const indexOf = (a, abi) => {
+    if (!Array.isArray(abi)) return;
     const idx = eventIndex(abi);
-    if (!idx.size) continue;
-    indexes.set(a, idx);
-    for (const [t, items] of idx) {
-      if (items.some((it) => it.name !== 'Approval' && it.name !== 'ApprovalForAll')) topics.add(t);
-    }
+    if (idx.size) indexes.set(a, idx);
+  };
+  let addresses;
+  if (lazyAbis) {
+    const have = new Set((Array.isArray(abiAddresses) ? abiAddresses : []).map(lower));
+    addresses = [...new Set(appList)].filter((a) => have.has(a)).sort();
+  } else {
+    for (const a of new Set(appList)) indexOf(a, abiMap[a]);
+    addresses = [...indexes.keys()].sort();
   }
-  if (!indexes.size || !topics.size) return [];
-  const addresses = [...indexes.keys()].sort();
-  const topic0 = [...topics].sort();
+  if (!addresses.length) return [];
   const opts = { retries, retryDelayMs };
+  const ADDR_BATCH = 300; // a bounded address list per request
 
   const logs = [];
   const total = to - from + 1;
   let done = 0;
-  const getLogs = (a, b) => rpcCall(rpcUrl, 'eth_getLogs', [{
-    address: addresses, topics: [topic0], fromBlock: toHex(a), toBlock: toHex(b),
-  }], fetchImpl);
+  const getLogs = async (a, b) => {
+    const out = [];
+    for (let i = 0; i < addresses.length; i += ADDR_BATCH) {
+      const r = await rpcCall(rpcUrl, 'eth_getLogs', [{
+        address: addresses.slice(i, i + ADDR_BATCH), fromBlock: toHex(a), toBlock: toHex(b),
+      }], fetchImpl);
+      if (!Array.isArray(r)) return r;
+      out.push(...r);
+    }
+    return out;
+  };
 
   // read [a, b]; on a range limit, split and read both halves
   const readRange = async (a, b) => {
@@ -213,6 +229,14 @@ export async function readEvents({
 
   for (let a = from; a <= to; a += maxWindow) {
     await readRange(a, Math.min(to, a + maxWindow - 1));
+  }
+
+  if (lazyAbis) {
+    const logged = [...new Set(logs.filter((l) => l && !l.removed).map((l) => lower(l.address)))].filter((a) => addresses.includes(a));
+    if (logged.length) {
+      const got = (await abis(logged)) || {};
+      for (const [k, v] of Object.entries(got)) indexOf(lower(k), v);
+    }
   }
 
   // decode, filter, dedupe by tx/logIndex

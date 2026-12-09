@@ -58,7 +58,7 @@ export function parseRoute(hash) {
     r.view = q.view === 'apps' ? 'apps' : q.view === 'built' || q.view === 'ordered' ? 'built' : 'latest';
     return r;
   }
-  if (s === '/apps') return { page: 'apps', sort: ['active', 'new', 'az'].includes(q.sort) ? q.sort : 'active', filter: q.filter === 'site' ? 'site' : 'all' };
+  if (s === '/apps') return { page: 'apps', sort: ['active', 'new', 'az'].includes(q.sort) ? q.sort : 'active', filter: q.filter === 'site' ? 'site' : 'all', period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week' };
   if (s === '/people') return { page: 'people', pageNo, period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week', who: q.who === 'builders' ? 'builders' : 'users' };
   if (/^\/(app|profile)\//.test(s)) return { page: 'bad', what: s.startsWith('/app/') ? 'app' : 'wallet' };
   return null;
@@ -93,6 +93,7 @@ function ctx(state) {
     status: s.status,
     retry: typeof s.retry === 'function' ? s.retry : null,
     orders: Array.isArray(s.orders) ? s.orders : null, // null while the Intake read is under way
+    ordersNew: Array.isArray(s.ordersNew) ? s.ordersNew : null, // orders read after the snapshot's cutoff
     orderContracts: s.orderContracts instanceof Set ? s.orderContracts : new Set(),
     orderPayers: s.orderPayers instanceof Set ? s.orderPayers : new Set(), // classified with the Intake snapshot
     ordersStatus: s.ordersStatus || null, // loading | reading | paused | partial | live | error
@@ -383,6 +384,8 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   if (tx) {
     const at = mergePeople(groupFeed(d.feed, c.apps), c.apps, c.media).findIndex((g) => (g.sources || []).some((s) => lc(s.tx) === tx) || lc(g.tx) === tx);
     const key0 = `app:${addr}:${pageNo}:all`;
+    // an older transaction: its history page (data/tx/{xx}.json says which) is read, then this redraws
+    if (at < 0 && typeof state.findTx === 'function') state.findTx(tx).then((got) => { if (got) redrawSoon(); });
     if (at >= shownFor(key0)) shownBy.set(key0, Math.ceil((at + 1) / STEP) * STEP);
     appFilter.set(addr, 'all');
     globalThis.setTimeout?.(() => {
@@ -392,7 +395,9 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   }
   const src = d.contracts.map((x) => previewOf(x, c.apps[x], c.media)).find(Boolean) || null;
   const site = safeUrl(app.siteUrl) || d.contracts.map((x) => safeUrl(c.apps[x]?.siteUrl)).find(Boolean) || null;
-  const source = safeUrl(app.sourceRepoUrl);
+  // the data files leave out a repository address that follows the launch's own number and slug
+  const source = safeUrl(app.sourceRepoUrl) || (num(app.launchNumber) != null && /^[a-z0-9-]+$/.test(String(app.launchSlug || ''))
+    ? `https://github.com/identity-md-launches/launch-${num(app.launchNumber)}-${app.launchSlug}` : null);
   const line = cleanDesc(app.description, name, app.name, app.launchSlug);
   const week = d.week ?? d.feed.filter((e) => e.kind === 'event' && (num(e.time) ?? 0) >= c.now - WEEK_S).length;
   const facts = [
@@ -469,11 +474,17 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
 
 // ---------- apps (#/apps) ----------
 /** One row per launch, with this week's activity, whether it has a site and written sentences. */
-export function appRows(c) {
-  // weekly activity worked out at build time (data/apps.json), rolled to now, plus live events
+export function appRows(c, period = 'week') {
+  const p = PERIODS.find((x) => x.key === period) || PERIODS[1];
+  // weekly activity worked out at build time (data/apps.json), rolled to now, plus live events;
+  // 24 hours, month and all time are counted at build time too (data/apps.json "counts")
   const act = c.pre?.apps?.activity || c.pre?.home?.activity;
+  const pc = p.key !== 'week' ? c.pre?.apps?.counts?.[p.key] : null;
   let counts = null;
-  if (act) {
+  if (pc && typeof pc === 'object') {
+    counts = { ...pc };
+    for (const e of visibleEvents(c.events)) if (newer(c, e) && (p.secs == null || (num(e.time) ?? 0) >= c.now - p.secs)) counts[lc(e.contract || e.app)] = (counts[lc(e.contract || e.app)] || 0) + 1;
+  } else if (act && p.key === 'week') {
     counts = {};
     for (const [a, times] of Object.entries(act)) for (const [t, n] of times) if (t >= c.now - WEEK_S && t <= c.now + 3600) counts[a] = (counts[a] || 0) + n;
     for (const e of visibleEvents(c.events)) if (newer(c, e) && (num(e.time) ?? 0) >= c.now - WEEK_S) counts[lc(e.contract || e.app)] = (counts[lc(e.contract || e.app)] || 0) + 1;
@@ -491,33 +502,38 @@ export function appRows(c) {
   }
   return rows;
 }
-export function renderApps(root, state, sort = 'active', filter = 'all') {
+export function renderApps(root, state, sort = 'active', filter = 'all', period = 'week') {
   const doc = root.ownerDocument;
   const c = ctx(state);
   setTitle(doc, 'apps');
-  let rows = appRows(c);
+  const per = PERIODS.find((x) => x.key === period) || PERIODS[1];
+  let rows = appRows(c, per.key);
   const total = rows.length;
   if (filter === 'site') rows = rows.filter((r) => r.site);
   const by = { active: (x, y) => (y.recent - x.recent) || (y.n - x.n), new: (x, y) => (y.n - x.n),
     az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
   rows.sort(by[sort] || by.active);
-  const href = (so, fi) => { const q = [so !== 'active' ? `sort=${so}` : null, fi !== 'all' ? `filter=${fi}` : null].filter(Boolean); return q.length ? `#/apps?${q.join('&')}` : '#/apps'; };
+  const href = (so, fi, pe = per.key) => { const q = [so !== 'active' ? `sort=${so}` : null, fi !== 'all' ? `filter=${fi}` : null, so === 'active' && pe !== 'week' ? `period=${pe}` : null].filter(Boolean); return q.length ? `#/apps?${q.join('&')}` : '#/apps'; };
   const tabs = (label, list, on, mk) => h(doc, 'nav', { class: 'chips', 'aria-label': label },
     h(doc, 'span', { class: 'chips-label' }, label),
     ...list.map(([k, t]) => h(doc, 'a', { href: mk(k), class: `chip${k === on ? ' on' : ''}`, 'aria-current': k === on ? 'true' : null }, t)));
-  const key = `apps:${sort}:${filter}`;
+  const key = `apps:${sort}:${filter}:${per.key}`;
+  const when = per.key === 'week' ? 'this week' : per.key === 'all' ? 'of all time' : `in the ${per.label}`;
+  const periodTabs = sort === 'active' ? h(doc, 'nav', { class: 'tabs', 'aria-label': 'period' },
+    ...PERIODS.map((x) => h(doc, 'a', { href: href('active', filter, x.key), class: `tab${x.key === per.key ? ' on' : ''}`, 'aria-current': x.key === per.key ? 'page' : null }, x.tab))) : null;
   const n = shownFor(key);
-  const list = h(doc, 'ol', { class: 'app-rows' }, ...rows.slice(0, n).map((r) => appRow(doc, c, r)));
+  const list = h(doc, 'ol', { class: 'app-rows' }, ...rows.slice(0, n).map((r) => appRow(doc, c, { ...r, when })));
   place(root, page(doc, c, 'apps-view', 'apps',
     h(doc, 'div', { class: 'head' }, h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'apps'),
-      h(doc, 'p', { class: 'label counts' }, `${plural(total, 'app')} on Ethereum · ${plural(rows.filter((r) => r.recent).length, 'app')} active this week`))),
+      h(doc, 'p', { class: 'label counts' }, `${plural(total, 'app')} on Ethereum · ${plural(rows.filter((r) => r.recent).length, 'app')} active ${when}`))),
     h(doc, 'div', { class: 'chip-rows' },
       tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter)),
       tabs('show', [['all', 'all'], ['site', 'with a site']], filter, (k) => href(sort, k))),
+    periodTabs,
     rows.length ? list : h(doc, 'p', { class: 'empty' }, 'no apps like that'),
     moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })));
-  return { apps: rows.length, total, sort, filter };
+  return { apps: rows.length, total, sort, filter, period: per.key };
 }
 /** An app as one row: small screenshot (when it has one), icon, name, one line, chips, activity. */
 export function appRow(doc, c, r) {
@@ -531,7 +547,7 @@ export function appRow(doc, c, r) {
       line ? h(doc, 'p', { class: 'line' }, line) : null,
       h(doc, 'p', { class: 'chips-sm' },
         h(doc, 'span', { class: `chip-sm${r.site ? ' lit' : ''}` }, r.site ? 'site' : 'no site'))),
-    h(doc, 'span', { class: 'count label' }, r.recent ? `${r.recent} this week` : 'quiet this week'));
+    h(doc, 'span', { class: 'count label' }, r.recent ? `${r.recent} ${r.when || 'this week'}` : `quiet ${r.when || 'this week'}`));
 }
 
 // A ranking with `checking`: the number of first-seen addresses it left out while their
@@ -673,6 +689,17 @@ export function profileData(state, addr) {
   return { made, did, groups, isApp: Boolean(c.apps[who]) };
 }
 
+// Explorer jobs per wallet (scripts/explorer.mjs -> site/jobs.json). The browser reads a wallet's
+// jobs from its own file (data/wallet/{address}.json, "jobs"); the build sets the whole map.
+let JOBS = {};
+export function setJobs(j) { JOBS = j && typeof j === 'object' ? j : {}; }
+export function jobsOf(c, addr) {
+  const who = lc(addr);
+  const w = c?.pre?.jobs?.[who];
+  if (w && Array.isArray(w.jobs)) return w.jobs;
+  return Array.isArray(JOBS[who]) ? JOBS[who] : (MAKERS?.wallets?.[who] || []);
+}
+
 // which by-app groups the visitor opened or closed, kept until the page is reloaded
 const openGroups = new Map();
 
@@ -682,7 +709,14 @@ const openGroups = new Map();
 export function ordersOf(c, addr) {
   const who = lc(addr);
   // before intake.json is read: the wallet's own orders, from its file (scripts/split.mjs)
-  if (!c.orders) { const w = c.pre?.wallet?.[who]; return w && Array.isArray(w.orders) ? w.orders : null; }
+  const fresh = (Array.isArray(c.ordersNew) ? c.ordersNew : []).filter((o) => lc(o?.payer) === who);
+  if (!c.orders) {
+    const w = c.pre?.wallet?.[who];
+    if (!w || !Array.isArray(w.orders)) return fresh.length ? fresh : null;
+    const seen = new Set(); const out = [];
+    for (const o of [...fresh, ...w.orders]) { const k = `${lc(o?.tx)}:${num(o?.i) ?? 0}`; if (!seen.has(k)) { seen.add(k); out.push(o); } }
+    return out.sort((x, y) => (num(y.time) ?? 0) - (num(x.time) ?? 0));
+  }
   return c.orders.filter((o) => lc(o?.payer) === who);
 }
 
@@ -691,15 +725,36 @@ export function ordersOf(c, addr) {
  * the explorer lists on the wallet's /ordered page (title, age, a link to its job page), then each
  * Intake order that matches none of them in time (within JOB_WINDOW_S) as "request · time · transaction".
  */
-export function builtJobs(addr, orders) {
+export function builtJobs(addr, orders, jobList = null) {
   const who = lc(addr);
-  const jobs = (MAKERS?.wallets?.[who] || []).filter((j) => /^[0-9a-f-]{36}$/.test(String(j?.id)) && num(j.at) != null)
+  const src = Array.isArray(jobList) ? jobList : (Array.isArray(JOBS[who]) ? JOBS[who] : (MAKERS?.wallets?.[who] || []));
+  const seenJob = new Set();
+  const jobs = src.filter((j) => /^[0-9a-f-]{36}$/.test(String(j?.id)) && !seenJob.has(j.id) && seenJob.add(j.id))
     .map((j) => ({ job: true, id: j.id, title: typeof j.title === 'string' && j.title.trim() ? j.title.trim() : 'job', time: num(j.at) }));
-  const extra = (orders || []).filter((o) => lc(o?.payer) === who && !jobs.some((j) => num(o.time) != null && Math.abs(j.time - num(o.time)) <= JOB_WINDOW_S));
-  return [...jobs, ...extra.map((o) => ({ ...o, job: false }))].sort((x, y) => (num(y.time) ?? 0) - (num(x.time) ?? 0));
+  const seenOrder = new Set();
+  const mine = (orders || []).filter((o) => {
+    if (lc(o?.payer) !== who) return false;
+    const k = `${lc(o.tx)}:${num(o.i) ?? 0}`;
+    if (seenOrder.has(k)) return false;
+    seenOrder.add(k); return true;
+  });
+  // One order matches one job, and only when the pairing is unambiguous: the job has exactly one
+  // order within JOB_WINDOW_S and that order has exactly one job within it (orders carry no job id).
+  const near = (t, u) => t != null && u != null && Math.abs(t - u) <= JOB_WINDOW_S;
+  const ordersNear = jobs.map((j) => mine.filter((o) => near(j.time, num(o.time))));
+  const jobsNear = mine.map((o) => jobs.filter((j) => near(j.time, num(o.time))));
+  const matched = new Set();
+  jobs.forEach((j, i) => {
+    if (ordersNear[i].length !== 1) return;
+    const o = ordersNear[i][0];
+    if (jobsNear[mine.indexOf(o)].length === 1) matched.add(o);
+  });
+  const extra = mine.filter((o) => !matched.has(o)).map((o) => ({ ...o, job: false }));
+  return [...jobs, ...extra].sort((x, y) => (num(y.time) ?? -1) - (num(x.time) ?? -1));
 }
 function orderedView(doc, c, addr, made, ordered0) {
-  const ordered = ordered0 || MAKERS?.wallets?.[lc(addr)] ? builtJobs(addr, ordered0 || []) : null;
+  const jl = jobsOf(c, addr);
+  const ordered = ordered0 || jl.length ? builtJobs(addr, ordered0 || [], jl) : null;
   const out = [];
   if (made.length) {
     const week = c.now - 7 * 24 * 3600;
@@ -736,7 +791,7 @@ function orderedView(doc, c, addr, made, ordered0) {
 /** How far the Intake history has been read, when it is not complete: a status line with a retry. */
 export function ordersNote(doc, c) {
   const st = c.ordersStatus;
-  if (st === 'live' || !c.orders) return null;
+  if (st === 'live' || (!c.orders && !c.ordersNew)) return null;
   const upTo = c.ordersTo != null ? `block ${c.ordersTo}` : 'the snapshot';
   const text = st === 'reading' ? `orders read up to ${upTo} · reading newer blocks…`
     : st === 'paused' ? `orders read up to ${upTo} · newer blocks not read yet`
@@ -755,18 +810,15 @@ function retryOrders(doc, c) {
 export function jobItem(doc, j, c) {
   return h(doc, 'li', { class: 'job', 'data-key': `job:${j.id}` },
     link(doc, `${EXPLORER}/jobs/${j.id}`, j.title, 'ask', true),
-    h(doc, 'span', { class: 'label', 'data-time': num(j.time) }, timeText(j.time, c.now)));
+    num(j.time) != null ? h(doc, 'span', { class: 'label', 'data-time': num(j.time) }, timeText(j.time, c.now))
+      : h(doc, 'span', { class: 'label' }, 'date unknown'));
 }
 /** One order with no explorer job: "request · time · transaction". */
 export function orderItem(doc, o, c) {
   const t = txUrl(o.tx);
-  const ask = typeof o.text === 'string' && o.text ? o.text.slice(0, 140) : null;
-  // no readable ask: the title and job link from the wallet's ordered page on the explorer
-  const ex = ask ? null : explorerJob(o, c?.orders);
   return h(doc, 'li', { class: 'job', 'data-key': `order:${lc(o.tx)}:${num(o.i) ?? 0}` },
     h(doc, 'span', { class: 'tag' }, 'request'),
     h(doc, 'span', { class: 'label', 'data-time': num(o.time), title: `block ${o.block}` }, timeText(o.time, c.now)),
-    ask ? h(doc, 'span', { class: 'ask' }, ask) : ex ? link(doc, `${EXPLORER}/jobs/${ex.id}`, ex.title, 'ask', true) : null,
     t ? link(doc, t, 'transaction', 'q', true) : null);
 }
 export const EXPLORER = 'https://explorer.imd.fun';
@@ -779,7 +831,7 @@ export const EXPLORER = 'https://explorer.imd.fun';
 export const JOB_WINDOW_S = 7200;
 export function explorerJob(o, orders = null) {
   const who = lc(o?.payer);
-  const jobs = MAKERS?.wallets?.[who];
+  const jobs = jobsOf(null, who);
   const t = num(o?.time);
   if (!Array.isArray(jobs) || t == null) return null;
   const near = jobs.filter((j) => num(j.at) != null && /^[0-9a-f-]{36}$/.test(String(j.id)) && j.title && Math.abs(j.at - t) <= JOB_WINDOW_S);
@@ -846,7 +898,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const ordered = ordersOf(c, addr);
   const toggle = h(doc, 'nav', { class: 'tabs', 'aria-label': 'profile view' },
     tab('latest', 'latest', base), did.length ? tab('apps', 'by app', `${base}?view=apps`) : null,
-    (ordered && ordered.length) || made.length || MAKERS?.wallets?.[lc(addr)]?.length ? tab('built', 'built', `${base}?view=built`) : null);
+    (ordered && ordered.length) || made.length || jobsOf(c, addr).length ? tab('built', 'built', `${base}?view=built`) : null);
   if (view === 'built') {
     place(root, page(doc, c, 'profile-view', label, head, toggle, ...orderedView(doc, c, addr, made, ordered)));
     return { groups: groups.length, events: did.length, made: made.length, view: 'built', orders: ordered ? ordered.length : null };
@@ -927,7 +979,8 @@ export function rankPeople(state, period = 'all') {
   const since = p.secs == null ? null : c.now - p.secs;
   const map = new Map();
   const ok = rankableWallets(c);
-  const preRows = c.pre?.people?.users?.[p.key];
+  const preRows0 = c.pre?.people?.users?.[p.key];
+  const preRows = Array.isArray(preRows0) ? [...preRows0, ...(c.pre?.peopleMore?.[p.key] || [])] : preRows0;
   if (Array.isArray(preRows)) for (const r of fromPre(preRows)) map.set(r.addr, r);
   for (const e of visibleEvents(c.events)) {
     if (Array.isArray(preRows) && !newer(c, e)) continue;
@@ -958,7 +1011,20 @@ export function rankBuilders(state, period = 'all') {
   const since = p.secs == null ? null : c.now - p.secs;
   const inP = (t) => since == null || (t != null && t >= since);
   const preB = c.pre?.people?.builders?.[p.key];
-  if (!c.orders && Array.isArray(preB)) return Object.assign(preB.slice(), { checking: 0 });
+  if (!c.orders && Array.isArray(preB)) {
+    // worked out at build time; orders read since then add their unmatched requests to the same count
+    const fresh = (Array.isArray(c.ordersNew) ? c.ordersNew : []).filter((o) => inP(num(o.time)));
+    if (!fresh.length) return Object.assign(preB.slice(), { checking: 0 });
+    const rows = new Map(preB.map((r) => [r.addr, { ...r }]));
+    for (const o of fresh) {
+      const who = lc(o?.payer);
+      if (!ADDR_LC.test(who) || c.apps[who] || (c.orderContracts instanceof Set && c.orderContracts.has(who))) continue;
+      const r = rows.get(who) || { addr: who, made: [], jobs: 0, count: 0, last: -1 };
+      r.jobs++; r.count = r.jobs; r.last = Math.max(r.last ?? -1, num(o.time) ?? -1);
+      rows.set(who, r);
+    }
+    return Object.assign([...rows.values()].sort((x, y) => (y.made.length - x.made.length) || (y.jobs - x.jobs) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)), { checking: 0 });
+  }
   const map = new Map();
   const ok = rankableWallets(c);
   const row = (who) => map.get(who) || (map.set(who, { addr: who, made: [], orders: 0, explorer: 0, kinds: new Map(), last: -1 }), map.get(who));
@@ -977,14 +1043,14 @@ export function rankBuilders(state, period = 'all') {
     const r = row(who); r.orders++; r.last = Math.max(r.last, t ?? -1);
     if (o.kind) r.kinds.set(o.kind, (r.kinds.get(o.kind) || 0) + 1);
   }
-  for (const [w, jobs] of Object.entries(MAKERS?.wallets || {})) {
+  for (const [w, jobs] of Object.entries(Object.keys(JOBS).length ? JOBS : (MAKERS?.wallets || {}))) {
     if (!Array.isArray(jobs) || !ok(lc(w))) continue;
     const n = jobs.filter((j) => inP(num(j.at))).length;
     if (!n) continue;
     const r = row(lc(w)); r.explorer = n; r.last = Math.max(r.last, ...jobs.map((j) => num(j.at) ?? -1));
   }
   ok.flush();
-  const list = [...map.values()].map((r) => { const n = builtJobs(r.addr, c.orders).filter((j) => inP(num(j.time))).length; return { ...r, jobs: n, count: n }; })
+  const list = [...map.values()].map((r) => { const n = builtJobs(r.addr, c.orders).filter((j) => since == null || inP(num(j.time))).length; return { ...r, jobs: n, count: n }; })
     .filter((r) => r.made.length || r.jobs);
   return withChecking(list.sort((x, y) => (y.made.length - x.made.length) || (y.jobs - x.jobs) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)), ok);
 }
@@ -1047,10 +1113,16 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
     return { people: ranked ? ranked.length : null, shown: ranked ? Math.min(n, ranked.length) : 0, period: p.key, who };
   }
   const ranked = rankPeople(state, p.key);
+  // the ranking was worked out at build time for every wallet; the first 300 travel in people.json
+  // and the rest in pages (data/people/{period}/{n}.json) read when "show 50 more" reaches them
+  const preRows = c.pre?.people?.users?.[p.key];
+  const preTotal = num(c.pre?.people?.totals?.[p.key]);
+  const unread = Array.isArray(preRows) && preTotal != null ? Math.max(0, preTotal - preRows.length) : 0;
+  const total = ranked.length + unread;
   const head = h(doc, 'div', { class: 'head' },
     h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'people'),
-      h(doc, 'p', { class: 'caption' }, `${plural(ranked.length, 'wallet')} active in the ${p.label === 'all time' ? 'snapshot and since' : p.label} · ranked by events in that time`)));
+      h(doc, 'p', { class: 'caption' }, `${plural(total, 'wallet')}, ${p.label} · ranked by events in that time`)));
   const key = `people:${p.key}`;
   const n = shownFor(key);
   let list;
@@ -1059,7 +1131,11 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
     list = h(doc, 'ol', { class: 'people' }, ...ranked.slice(0, n).map((r, i) => personRow(doc, c, r, i,
       [...r.apps.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1)), `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)));
   }
-  const more = ranked.length ? moreButton(doc, ranked.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }) : null;
+  const more = ranked.length ? moreButton(doc, total - n, STEP, () => {
+    shownBy.set(key, n + STEP);
+    if (unread && n + STEP > ranked.length - STEP && typeof state.loadPeople === 'function') state.loadPeople(p.key).then(() => redrawSoon());
+    else redrawSoon();
+  }) : null;
   const checking = ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null;
   place(root, page(doc, c, 'people-view', 'people', head, kindSwitch, periodTabs, list, checking, more));
   return { people: ranked.length, shown: Math.min(n, ranked.length), period: p.key, who: 'users' };
@@ -1074,7 +1150,7 @@ export function route(hash, root, state) {
   if (r.page === 'app') renderApp(root, state, r.addr, r.pageNo, r.tx);
   else if (r.page === 'profile') renderProfile(root, state, r.addr, r.pageNo, r.app || null, r.view);
   else if (r.page === 'people') renderPeople(root, state, r.period, r.who);
-  else if (r.page === 'apps') renderApps(root, state, r.sort, r.filter);
+  else if (r.page === 'apps') renderApps(root, state, r.sort, r.filter, r.period);
   else {
     const c = ctx(state);
     setTitle(doc, 'not found');
