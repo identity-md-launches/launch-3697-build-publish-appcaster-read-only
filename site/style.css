@@ -627,10 +627,22 @@ img.mark { vertical-align: middle; position: relative; top: -1px; }
 /* a letter tile inside a sentence: inline-flex (letter centred both ways) on the same line position
    as an image mark (vertical-align -4px, top -1px), the same 20px square */
 .sentence .nm > .mark.icon.letter, .rawline .nm > .mark.icon.letter, .sub .nm > .mark.icon.letter {
-  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; vertical-align: -4px; }
+  display: inline-block; overflow: hidden; line-height: 20px; text-align: center; width: 20px; height: 20px; vertical-align: -4px; top: 0; }
 /* swarm footer at the narrowest phones: "request" instead of "request transaction" */
 .lab-req-short { display: none; }
 @media (max-width: 360px) {
   .lab-req-long { display: none; }
   .lab-req-short { display: inline; }
 }
+
+/* one picture, one item: the picture once, full width, each original sentence a small line under it */
+.item.folded .fold-pic .pics { display: block; }
+.item.folded .fold-pic .pic { width: 100%; max-width: none; }
+.fold-lines { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.fold-line { margin: 0; font-size: 13px; line-height: 20px; color: #444; }
+.fold-line .when { color: #666; }
+/* swarm work and site rows: imd favicon, light blue edge */
+.item.who-swarm, .item.site-row, .item.work-row { border-left: 3px solid #BFE3FF; }
+.kind-tag { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; border: 1px solid #ddd; border-radius: 4px; margin-left: 6px; color: #444; vertical-align: 1px; }
+.site-page .shot-full { width: 100%; height: auto; display: block; border: 1px solid #eee; border-radius: 6px; }
+.versions { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; font-size: 13px; }

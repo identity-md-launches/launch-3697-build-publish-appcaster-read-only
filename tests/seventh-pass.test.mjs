@@ -71,7 +71,7 @@ test('filters that would show nothing are not offered', () => {
   const list = [{ key: 'all' }, { key: 'people' }, { key: 'swarm' }, { key: 'pictures' }];
   const groups = [{ kind: 'tx', who: 'person', tx: '0x02', mints: [] }];
   assert.deepEqual(availableFilters(list, groups, (g, k) => byFilter([g], k, {}).length > 0).map((f) => f.key), ['all', 'people']);
-  assert.deepEqual(availableFilters(HOME_FILTERS, groups, (g, k) => filterFeed([g], k, {}, {}).length > 0).map((f) => f.key), ['all']);
+  assert.deepEqual(availableFilters(HOME_FILTERS, groups, (g, k) => filterFeed([g], k, {}, {}).length > 0).map((f) => f.key), ['all', 'onchain']); // onchain is offered whenever the feed has chain items (feed pass)
 });
 
 test('the wish names the app in the sentence; its form is still "made a wish"', () => {

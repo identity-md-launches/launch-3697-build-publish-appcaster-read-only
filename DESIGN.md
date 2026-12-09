@@ -183,3 +183,12 @@ Revision 8 states, no new tokens or classes:
   - Latest and `?app=`: `.empty` "older activity not loaded yet" and the `.show-more` "show older" button.
   - By app: the group body has the same text and a `.q` "all events in {app}" link.
   - The by-app tab shows whenever the snapshot counts list an app.
+
+## Feed pass additions
+
+- **Folded picture item** (`.item.folded`): the picture once in `.fold-pic` (full width), then `.fold-lines`, a list of `.fold-line` rows at 13px / 20px line height, colour #444, time in #666, each with a `transaction` link.
+- **Site and swarm work rows** (`.item.site-row`, `.item.work-row`): the imd mark before the sentence and the swarm edge (4px `--blue` left border, as `.item.who-swarm`); a `figure.pic.shot-pic` small screenshot; quiet links `site page · open site · explorer job`.
+- **Kind label** (`.kind-tag`): 11px / 16px, 1px #ddd border, 4px radius, beside a row name: `app` or `site`.
+- **Site page** (`#/site/{host}`, `.site-page`): `h1` name, counts line, full screenshot (`.shot-full`, 100% wide, 6px radius), `open site` button, made by, `versions` list (`.versions`, 13px).
+- **Letter tile in a sentence**: inline-block 20×20, overflow hidden, line-height 20px, centred, vertical-align -4px.
+- Responsive: all new blocks are single-column and width 100% of the feed column; no new breakpoints.

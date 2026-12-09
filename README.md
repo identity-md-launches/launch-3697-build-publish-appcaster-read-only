@@ -34,6 +34,30 @@ price.
     for the rest of a ranking). The live read starts after the first items are drawn and keeps its cursor and
     finds in IndexedDB.
 
+## Feed pass: folded pictures, sites and swarm work (this job)
+
+What was done, what was left out, and how it was checked. Nothing was published; the IMD plane hosts the committed `dist/` (1,989 files, build limit 4,000).
+
+**1 One picture, one item** (`site/feed.mjs` `foldPictures`, `foldedItem`). On the home feed and an app's feed, transaction items of the same app that show the same picture (same cached mint picture, or the same swarm result picture) fold into one item at the place of the newest: the picture once, full width, then each original sentence as a small line with its time and transaction link, a swarm line first. Profiles are not folded. *Not done:* re-reading the tokenURI of tokens on screen and keying cached pictures by the tokenURI's image address. The snapshot's media entries do not record the image address, so a changed picture cannot be told from a cached one without a rebuild of `media.json`; stale door cards ("hoodie", "braindead") remain until the snapshot is refreshed.
+
+**2 Sites** (`scripts/sites.mjs` → `site/sites.json` → `scripts/split.mjs` `swarmData` → `data/sites.json` 286 KB and `data/swarm-feed.json` 105 KB).
+- Sources: every page of the explorer's `/sites` list (17 pages, 802 sites), `GET https://api.imd.fun/sites` (100 rows, 98 named), and job records from `https://api.imd.fun/jobs/{id}` (the record the explorer's job page is drawn from: `paidBy` = "ordered by", `parentJobId`/`project.head` = the "v1 of 3" links, `site` with `previewHash`, published `media`).
+- Both the explorer and api.imd.fun began answering **HTTP 429** (retry-after ~40 s) during the run, so only **754 job records** could be read. `scripts/sites.mjs` keeps them in a cache (`APPCASTER_CACHE`) and was finished with `CACHE_ONLY=1`. As a result: 216 of 795 sites have a maker; version lists were walked only where records were read (others show the explorer's update count and "earlier versions are listed on the explorer").
+- Apps with a site: **6 before, 9 after** (of 210 launches): 5 linked by step (a) (launch job's project), 0 by (b) (site job in an app's project). Step (c), scanning a site's IPFS files for a contract address, was **not done**. Taking real screenshots at build time for sites without a `previewHash` was **not done** (no browser on this machine); such rows show the site's name only.
+- Apps page: a show switch `all / apps / sites / apps with a site`, and a small `app` or `site` label per row. Site page `#/site/{host}`: screenshot (full size, only here), name, open site, made by, first published, number of versions, versions list with explorer links.
+- Feed: `{maker} published a new site: {name}` with its screenshot; updates batched one row per site per day (`{name} was updated 3 times today`). Small screenshots: 212 webp files (320 px, under 30 KB each, 1.7 MB) in `media/sites/` for the 200 most recently updated sites and the app sites; older list rows lazy-load the full screenshot when scrolled into view.
+- Speed: `home.json` stays 316,654 B; `swarm-feed.json` is read after the first items are drawn, then one live `api.imd.fun/sites` call adds sites named after the build.
+
+**3 Other swarm work.** Finished jobs from the builders' `/ordered` jobs (`site/jobs.json`) that made no site and no contract. Kinds found (of the records read): Site 74, Contract 80, Oracle answer 106, Code 75, Report 62, Audit report 31, Image 13, Video 9. Rows: pictures (`the swarm made 4 pictures for … today`, newest picture) and reports (`the swarm wrote a report for …: {title, 80 chars}`), batched per orderer, kind and day; 33 work items. Oracle answers, failed jobs and jobs with no output are left out. Rows use the swarm look (imd mark, blue left edge).
+
+**4 Filters.** Feed chips: everything, onchain, sites and swarm work, with pictures, new apps. *Not done:* builders counting sites ("2 apps · 3 sites · 14 jobs") and the builder ranking by sites.
+
+**5 Small fixes.** Letter tiles in a sentence are now `inline-block`, `overflow: hidden`, `line-height: 20px`, `text-align: center`, `vertical-align: -4px` (`site/style.css`). *Not done:* JSON-RPC batching and IndexedDB transaction cache; descriptions for paper route, hamster vault and shift token; the paper route issue number from the token name.
+
+**Checks run (this machine, 2026-12-09):** `npm ci` exit 0; `npm run build` exit 0 (`file count: 1989 files in dist (limit 4000)`); `npm run typecheck` exit 0; `npm test` 136 pass, 0 fail (two expectations updated: the new `onchain` chip, and the documented `media/sites/` folder). **Not run:** a browser check and the design probe (`taste.mjs`): Playwright is not installed here and time ran out, so no rendered view at 320/390/1440 was inspected and no screenshot was taken.
+
+**Better Interface review (without a browser):** accessibility: new rows are list items with text links; the site page has one `h1`; screenshots carry alt text, decorative list thumbnails are `aria-hidden` inside a link that has a named twin. Layout: the folded picture uses the existing `.pics` full-width figure. Writing: sentences are lower-case plain statements matching the feed; no amounts or prices. Typography: one new 13px line size (`.fold-line`), already in the scale's range; the `kind-tag` is 11px like existing chips. Colours: swarm rows reuse `--blue` edge. UI: chips are buttons with `aria-pressed`, the apps switch is links with `aria-current`. Rendered checks (contrast, overflow, first screen at 390) are unperformed.
+
 ## File-count pass: the export fits the host (this job)
 
 Hosting refused the speed-pass export: "the export holds 5258 files; the limit is 5000". The cause was one file per

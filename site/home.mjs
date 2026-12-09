@@ -6,7 +6,7 @@ import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampT
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
-import { groupFeed, mergePeople, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
+import { groupFeed, mergePeople, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 import ICONS from './icons.json' with { type: 'json' };
 import SWARM from './swarm.json' with { type: 'json' };
@@ -706,7 +706,7 @@ export function renderHome(root, opts = {}) {
   const total = appGroups(apps).length;
   let strip = appStrip(doc, ranked, media, total);
   const items = opts.feedItems || buildFeed(apps, events);
-  const all = mergePeople(groupFeed(items, apps), apps, media);
+  const all = withSwarmRows(foldPictures(mergePeople(groupFeed(items, apps), apps, media), media), opts.swarmRows);
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
   const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0);
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
@@ -735,7 +735,7 @@ export function renderHome(root, opts = {}) {
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
     // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
     ol.groupSig = groupsSig(feed);
-    ol.regroup = (m) => groupsSig(filterFeed(mergePeople(groupFeed(items, apps), apps, m), filter, apps, m));
+    ol.regroup = (m) => groupsSig(filterFeed(withSwarmRows(foldPictures(mergePeople(groupFeed(items, apps), apps, m), m), opts.swarmRows), filter, apps, m));
     sec.appendChild(ol);
     const left = feed.length - start - list.length;
     // "show 50 more" counts the rows still hidden as drawn (grouped); "show older" always reads the next page
@@ -751,6 +751,50 @@ export function renderHome(root, opts = {}) {
   return { apps: ranked.length, items: feed.length, launches: feed.filter((i) => i.kind === 'launch').length, shown: list.length };
 }
 
+/**
+ * Site and swarm work rows (data/swarm-feed.json and the live sites read) placed among the feed's
+ * groups by time. A row older than the oldest drawn group waits for "show older".
+ */
+export function withSwarmRows(groups, rows) {
+  if (!Array.isArray(rows) || !rows.length) return groups;
+  const timed = (groups || []).map((g) => num(g?.time)).filter((t) => t != null);
+  const oldest = timed.length ? Math.min(...timed) : -Infinity;
+  const rs = rows.filter((r) => num(r.t) != null && num(r.t) >= oldest).sort((a, b) => b.t - a.t).map((r) => ({ ...r, kind: 'swarmrow', time: r.t }));
+  const out = []; let i = 0;
+  for (const g of groups || []) {
+    const t = num(g?.time);
+    while (i < rs.length && t != null && rs[i].t > t) out.push(rs[i++]);
+    out.push(g);
+  }
+  while (i < rs.length) out.push(rs[i++]);
+  return out;
+}
+/** The site and swarm work rows, read after the first items are drawn; then one live sites call. */
+export async function loadSwarmRows(state, draw, fetchImpl = globalThis.fetch) {
+  try {
+    const r = await fetchImpl('./data/swarm-feed.json');
+    if (r.ok) { const d = await r.json(); state.swarmRows = Array.isArray(d.rows) ? d.rows : []; state.swarmMeta = d; draw(); }
+  } catch { return; }
+  try {
+    const meta = state.swarmMeta || {};
+    const known = new Map((meta.known || []).map((x) => [x[0], x[1]]));
+    const res = await fetchImpl('https://api.imd.fun/sites');
+    if (!res.ok) return;
+    const live = (await res.json())?.sites || [];
+    const add = [];
+    for (const x of live) {
+      if (!x || x.status !== 'named' || x.supersededBy || !(Number(x.blockNumber) > (meta.buildBlock || 0))) continue;
+      let hst = null; try { hst = new URL(x.url).host.toLowerCase(); } catch { continue; }
+      if (meta.appHosts?.includes(hst)) continue;
+      const t = Math.floor(Date.parse(x.namedAt || x.createdAt) / 1000);
+      const name = known.get(hst) || x.label || hst;
+      add.push({ id: `live:${x.id}`, k: known.has(hst) ? 'upd' : 'new', t, n: 1, host: hst, name, url: `https://${hst}`, job: x.jobId,
+        thumb: /^[0-9a-f]{64}$/.test(x.previewHash || '') ? `https://api.imd.fun/artifacts/${x.previewHash}` : null });
+    }
+    if (add.length) { state.swarmRows = [...add, ...state.swarmRows]; draw(); }
+  } catch { /* the built rows stay */ }
+}
+
 /** "show older": the next page of history (data/page/{n}.json), fetched only on this click. */
 export function olderButton(doc, more, text = 'show older') {
   const b = h(doc, 'button', { type: 'button', class: 'show-more' }, text);
@@ -761,12 +805,17 @@ export function olderButton(doc, more, text = 'show older') {
 // ---------- home: filters and the side column ----------
 export const HOME_FILTERS = [
   { key: 'all', label: 'everything' },
+  { key: 'onchain', label: 'onchain' },
+  { key: 'sites', label: 'sites and swarm work' },
   { key: 'pictures', label: 'with pictures' },
   { key: 'apps', label: 'new apps' },
 ];
 /** Feed groups that pass a filter: pictures = something minted or a screenshot; apps = launches. */
 export function filterFeed(groups, filter, apps, media) {
   if (filter === 'apps') return groups.filter((g) => g.kind === 'launch');
+  if (filter === 'onchain') return groups.filter((g) => g.kind !== 'swarmrow');
+  if (filter === 'sites') return groups.filter((g) => g.kind === 'swarmrow' || g.who === 'swarm' || g.lines?.some((l) => l.who === 'swarm'));
+  if (filter === 'pictures') return groups.filter((g) => (g.kind === 'swarmrow' && g.thumb) || hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media)));
   if (filter === 'pictures') return groups.filter((g) => hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media)));
   return groups;
 }
@@ -1489,6 +1538,8 @@ export async function start(root, win = globalThis) {
   // continues from the last block read (IndexedDB), so only newer blocks are read.
   await new Promise((r) => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => (win.setTimeout || setTimeout)(r, 0)) : setTimeout(r, 0)));
   if (state.loaded && await restoreLive().catch(() => false)) draw();
+  // sites and other swarm work: after the first items are on screen, before the chain catch-up
+  loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch);
   if (state.loaded && typeof cur().live === 'function') await refresh();
   return state;
 }

@@ -293,9 +293,42 @@ export function mergePeople(groups, apps, media) {
   return out;
 }
 
+/**
+ * One picture, one item: transaction items of the same app that show the same picture (the same
+ * cached picture of their mints, or the same swarm result picture) fold into one {folded:true}
+ * item at the place of the newest. It shows the picture once, full width, and under it each
+ * original sentence as a small line with its time and transaction link; a swarm line goes first.
+ * Profile pages do not call this.
+ */
+export function foldPictures(groups, media) {
+  const out = []; const byKey = new Map();
+  for (const g of groups || []) {
+    const k = foldKey(g, media);
+    if (!k) { out.push(g); continue; }
+    const f = byKey.get(k);
+    if (!f) { byKey.set(k, g); out.push(g); continue; }
+    const i = out.indexOf(f);
+    const lines = f.folded ? f.lines : [f];
+    const m = f.folded ? f : { ...f, folded: true, lines, events: [...(f.events || [])], sources: [...(f.sources || [])] };
+    m.lines.push(g); m.events.push(...(g.events || [])); m.sources.push(...(g.sources || []));
+    out[i] = m; byKey.set(k, m);
+  }
+  for (const m of out) if (m?.folded) m.lines.sort((x, y) => (x.who === 'swarm' ? 0 : 1) - (y.who === 'swarm' ? 0 : 1) || (num(y.time) ?? 0) - (num(x.time) ?? 0));
+  return out;
+}
+function foldKey(g, media) {
+  if (!g || g.kind !== 'tx' || !g.said || g.merged) return null;
+  const pic = pictureKey(g, media);
+  const r = g.who === 'swarm' && !(g.mints || []).length ? resultPic(g.tx)?.src : null;
+  const k = pic || r;
+  return k ? `${g.app}|${k}` : null;
+}
+
 export function groupKey(g) {
   if (!g) return null;
   if (g.merged) return `merged:${lc(g.tx)}:${g.rows.length}`;
+  if (g.kind === 'swarmrow') return `swarmrow:${g.id}`;
+  if (g.folded) return `folded:${lc(g.tx)}:${g.lines.length}`;
   if (g.kind === 'launch') return `launch:${lc(g.app)}`;
   return `tx:${lc(g.tx)}:${g.events?.[0]?.logIndex ?? ''}`;
 }
@@ -424,6 +457,7 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   const view = ctx.view || null;
   const name = appName(apps, it.app);
   const site = safeUrl(apps?.[it.app]?.siteUrl);
+  if (it.kind === 'swarmrow') return swarmRowItem(doc, it, names, now);
   if (it.kind === 'launch') {
     const title = launchTitle(apps, it.app, it.launchNumber);
     const src = previewOf(it.app, apps?.[it.app], media);
@@ -445,6 +479,7 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
         h(doc, 'span', { 'data-time': num(it.time) }, timeText(it.time, now))));
   }
   if (it.merged) return mergedItem(doc, it, apps, media, names, now, ctx, name, site);
+  if (it.folded) return foldedItem(doc, it, apps, media, names, now, ctx, name, site);
   const wish = /wish/i.test(String(it.events?.map((e) => e.event).join(' '))) || /made a wish/.test(partsText(it.parts, null));
   const w = wish ? splitWish(it.parts) : null;
   return h(doc, 'li', { class: `item who-${it.who || 'person'}${w ? ' wish' : ''}`, 'data-key': groupKey(it), 'data-tx': lc(it.tx) },
@@ -499,6 +534,59 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
     mintPics(doc, it, apps, media, ctx) || resultFigure(doc, it, name),
     quietLinks(doc, site, name, it.tx, it.who === 'swarm' ? it.request : null, btn),
     rows);
+}
+
+/** A folded item: the picture once, full width, then each original sentence as a small line
+ * with its time and transaction link (the swarm's line first). */
+function foldedItem(doc, it, apps, media, names, now, ctx, name, site) {
+  const pic = mintPics(doc, { ...it, mints: (it.mints || []).slice(0, 1) }, apps, media, ctx)
+    || resultFigure(doc, it.lines.find((l) => l.who === 'swarm') || it, name);
+  const view = ctx.view || null;
+  const lines = h(doc, 'ol', { class: 'fold-lines' }, ...it.lines.map((l) => {
+    const p = sentence(doc, l.parts, names, 'fold-line', view, apps);
+    p.appendChild(doc.createTextNode(' · '));
+    p.appendChild(h(doc, 'span', { 'data-time': num(l.time), class: 'when' }, timeText(l.time, now)));
+    const t = txUrl(l.tx);
+    if (t) { p.appendChild(doc.createTextNode(' · ')); p.appendChild(link(doc, t, 'transaction', 'q', true)); }
+    return h(doc, 'li', { class: `fold-li who-${l.who || 'person'}` }, p);
+  }));
+  return h(doc, 'li', { class: `item folded who-${it.lines[0]?.who || 'person'}`, 'data-key': groupKey(it), 'data-tx': lc(it.tx) },
+    pic ? h(doc, 'div', { class: 'fold-pic' }, pic) : null,
+    lines,
+    quietLinks(doc, site, name, null));
+}
+
+/** A site or other swarm work row (data/swarm-feed.json): the swarm look, one sentence, one picture. */
+const plural = (n, one, many = `${one}s`) => (n === 1 ? `a ${one}` : `${n} ${many}`);
+export function swarmRowText(r) {
+  const day = r.n > 1 ? ' today' : '';
+  if (r.k === 'new') return { lead: r.maker || null, text: `${r.maker ? ' ' : 'someone '}published a new site: ${r.name}` };
+  if (r.k === 'upd') return { lead: null, text: `${r.name} was updated${r.n > 1 ? ` ${r.n} times` : ''} today` };
+  if (r.k === 'pic') return { lead: null, text: `the swarm made ${plural(r.n, 'picture')} for `, who: r.orderer, tail: day };
+  return { lead: null, text: `the swarm wrote ${plural(r.n, 'report')} for `, who: r.orderer, tail: r.n > 1 ? day : `: ${String(r.title || '').slice(0, 80)}` };
+}
+export function swarmRowItem(doc, r, names, now) {
+  const t = swarmRowText(r);
+  const p = h(doc, 'p', { class: 'sentence' });
+  const mk = swarmMark(doc, 'mark');
+  if (t.lead) p.appendChild(walletName(doc, t.lead, names));
+  else if (mk && !/^the swarm/.test(t.text)) p.appendChild(mk);
+  if (/^the swarm/.test(t.text)) {
+    p.appendChild(mk ? h(doc, 'span', { class: 'nm swarm-nm' }, mk, h(doc, 'span', null, 'the swarm')) : doc.createTextNode('the swarm'));
+    p.appendChild(doc.createTextNode(t.text.slice('the swarm'.length)));
+  } else p.appendChild(doc.createTextNode(t.lead ? t.text : ` ${t.text}`.replace(/^ /, '')));
+  if (t.who) p.appendChild(walletName(doc, t.who, names));
+  if (t.tail) p.appendChild(doc.createTextNode(t.tail));
+  const site = r.host ? `#/site/${r.host}` : null;
+  const pic = r.thumb ? h(doc, 'figure', { class: 'pic shot-pic' }, img(doc, r.thumb, r.host ? `screenshot of ${r.name}` : 'picture the swarm made')) : null;
+  return h(doc, 'li', { class: `item ${r.host ? 'site-row' : 'work-row'}`, 'data-key': `swarmrow:${r.id}` },
+    h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p,
+      h(doc, 'p', { class: 'sub' }, h(doc, 'span', { 'data-time': num(r.t) }, timeText(r.t, now))))),
+    pic ? (site ? h(doc, 'a', { href: site, class: 'shot-link', 'aria-label': `${r.name}, site page` }, pic) : pic) : null,
+    h(doc, 'p', { class: 'quiet' },
+      site ? link(doc, site, 'site page', 'q') : null,
+      r.url ? link(doc, r.url, 'open site', 'q', true) : null,
+      r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'explorer job', 'q', true) : null));
 }
 
 export const PICS_SHOWN = 4;

@@ -130,7 +130,12 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     // ordersTo: the Intake snapshot's cutoff (orders after it are read live); jobWallets: the wallets
     // with explorer jobs (data/jobs/{addr}.json, read with the wallet's page)
     const jobWallets = Object.keys(jobsBy).filter((w) => ADDR.test(w) && Array.isArray(jobsBy[w]) && jobsBy[w].length).sort();
+    // sites (scripts/sites.mjs, site/sites.json): an app's linked site and its screenshot, then the
+    // sites list and the feed's site and swarm work rows, grouped in two files
+    const sitesIn = await rd('sites.json').catch(() => null);
+    const sw = sitesIn ? swarmData(sitesIn, slim, appMedia) : null;
     const cat = { apps: slim, media: appMedia, ordersTo: ordersSnap.toBlock, jobWallets };
+    if (sw) { await put('sites.json', sw.list); await put('swarm-feed.json', sw.feed); }
     for (const w of jobWallets) await put(`jobs/${w}.json`, { ...meta, wallet: w, jobs: jobsBy[w] });
     await put('catalogue.json', cat);
 
@@ -254,4 +259,56 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const i = process.argv.indexOf('--out');
   const r = await split(i > 0 ? { out: path.resolve(process.argv[i + 1]) } : {});
   console.log(JSON.stringify(r, null, 1));
+}
+
+/**
+ * Sites and other swarm work, worked out at build time (site/sites.json):
+ *   data/sites.json       every site not linked to an app: name, url, maker, first and last publish, versions, small screenshot
+ *   data/swarm-feed.json  the feed rows: a first publish, updates batched per site per day, swarm pictures and reports
+ *                         batched per orderer, kind and day (newest 200 rows)
+ * Apps linked to a site get its url (when they had none) and its small screenshot (when they had none) in the catalogue.
+ */
+export function swarmData(src, apps, media) {
+  const thumbs = src.thumbs || {};
+  const leads = new Map();
+  for (const [a, x] of Object.entries(apps)) if (x?.launchNumber != null && !leads.has(String(x.launchNumber))) leads.set(String(x.launchNumber), a);
+  const appHosts = new Set();
+  for (const [n, l] of Object.entries(src.appSites || {})) {
+    appHosts.add(l.host);
+    const a = leads.get(String(n)); if (!a) continue;
+    if (!apps[a].siteUrl && /^https:\/\//.test(l.url)) apps[a].siteUrl = l.url;
+    const th = l.shot ? thumbs[l.shot] : null;
+    if (!media[`preview:${a}`] && th) media[`preview:${a}`] = { src: th };
+  }
+  for (const x of Object.values(apps)) { try { appHosts.add(new URL(x.siteUrl).host.toLowerCase()); } catch { /* no site */ } }
+  const day = (t) => Math.floor((t || 0) / 86400);
+  const sites = (src.sites || []).filter((s) => !appHosts.has(s.host)).map((s) => {
+    const vs = [...(s.versions || [])].filter((v) => v.at != null).sort((a, b) => a.at - b.at);
+    return { host: s.host, url: s.url, name: s.name, maker: s.maker, first: vs[0]?.at ?? s.at, last: s.at,
+      n: Math.max(vs.length, (s.updates || 0) + 1), walked: vs.length > 1 || !s.updates, versions: vs.map((v) => [v.job, v.at]),
+      thumb: s.shot ? thumbs[s.shot] || null : null, shot: s.shot || null };
+  }).sort((a, b) => (b.last ?? 0) - (a.last ?? 0));
+  const rows = [];
+  for (const s of sites) {
+    const base = { host: s.host, name: s.name, url: s.url };
+    if (s.walked) {
+      const [first, ...rest] = s.versions;
+      if (first) rows.push({ ...base, id: `new:${s.host}`, k: 'new', t: first[1], maker: s.maker, thumb: s.thumb, job: first[0], n: 1 });
+      const byDay = new Map();
+      for (const v of rest) { const d = day(v[1]); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(v); }
+      for (const [d, vs] of byDay) rows.push({ ...base, id: `upd:${s.host}:${d}`, k: 'upd', t: vs[vs.length - 1][1], n: vs.length, thumb: s.thumb, job: vs[vs.length - 1][0] });
+    } else rows.push({ ...base, id: `upd:${s.host}:${day(s.last)}`, k: 'upd', t: s.last, n: 1, thumb: s.thumb });
+  }
+  const work = new Map();
+  for (const w of src.work || []) {
+    const k = `${w.orderer}|${w.kind}|${day(w.at)}`;
+    if (!work.has(k)) work.set(k, { id: `work:${k}`, k: w.kind === 'picture' ? 'pic' : 'report', t: w.at, n: 0, orderer: w.orderer, title: w.title, job: w.job, thumb: w.pic ? thumbs[w.pic] || null : null });
+    work.get(k).n++;
+  }
+  rows.push(...work.values());
+  rows.sort((a, b) => (b.t ?? 0) - (a.t ?? 0));
+  return {
+    list: { readAt: src.readAt, buildBlock: src.buildBlock, counts: src.counts, kinds: src.kinds, sites },
+    feed: { readAt: src.readAt, buildBlock: src.buildBlock, appHosts: [...appHosts], known: sites.map((s) => [s.host, s.name]), rows: rows.slice(0, 200) },
+  };
 }
