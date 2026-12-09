@@ -408,7 +408,8 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
     h(doc, 'h2', { class: 'box-title', id: 'what-h' }, 'what people do here'),
     h(doc, 'ul', { class: 'top-list' }, ...forms.map((f) => h(doc, 'li', { class: 'top-row' },
       h(doc, 'span', { class: 'form' }, f.text), h(doc, 'span', { class: 'count label' }, `${f.n} this week`))))));
-  if (d.people) side.appendChild(topUsersBox(doc, c, addr, d.feed));
+  // top users get the full width (one line per person at 1280), under the feed and the side column
+  const top = d.people ? topUsersBox(doc, c, addr, d.feed) : null;
   const pics = []; const seen = new Set();
   for (const e of d.feed) {
     if (pics.length >= 9) break;
@@ -441,7 +442,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
       launched != null || ln != null ? h(doc, 'dt', null, 'launched') : null,
       launched != null || ln != null ? h(doc, 'dd', null, [launched != null ? new Date(launched * 1000).toISOString().slice(0, 10) : null, ln != null ? `launch #${ln}` : null].filter(Boolean).join(' · ')) : null,
       null)));
-  place(root, page(doc, c, 'app-view', name, head, h(doc, 'div', { class: 'cols' }, main, side)));
+  place(root, page(doc, c, 'app-view', name, head, h(doc, 'div', { class: 'cols' }, main, side, top)));
   return { found: true, items: d.feed.length, events: d.events, launches: d.launches };
 }
 
@@ -698,7 +699,7 @@ export function orderItem(doc, o, c) {
   const t = txUrl(o.tx);
   const ask = typeof o.text === 'string' && o.text ? o.text.slice(0, 140) : null;
   // no readable ask: the title and job link from the wallet's ordered page on the explorer
-  const ex = ask ? null : explorerJob(o);
+  const ex = ask ? null : explorerJob(o, c?.orders);
   return h(doc, 'li', { class: 'job', 'data-key': `order:${lc(o.tx)}:${num(o.i) ?? 0}` },
     h(doc, 'span', { class: 'tag' }, o.kind || 'job'),
     h(doc, 'span', { class: 'label', 'data-time': num(o.time), title: `block ${o.block}` }, timeText(o.time, c.now)),
@@ -706,18 +707,27 @@ export function orderItem(doc, o, c) {
     t ? link(doc, t, 'transaction', 'q', true) : null);
 }
 export const EXPLORER = 'https://explorer.imd.fun';
-/** The explorer's job for an order: same wallet, the job created closest to the order (within 2 hours). */
-export function explorerJob(o) {
-  const jobs = MAKERS?.wallets?.[lc(o?.payer)];
+/**
+ * The explorer's job for an order. The explorer's job pages carry no payment or quote reference, so
+ * the only link is time: a job is used only when it is the one job of that wallet within 2 hours of
+ * the order AND the order is the one order of that wallet within 2 hours of the job. Anything
+ * ambiguous (two payments near one job, two jobs near one payment) keeps the generic order line.
+ */
+export const JOB_WINDOW_S = 7200;
+export function explorerJob(o, orders = null) {
+  const who = lc(o?.payer);
+  const jobs = MAKERS?.wallets?.[who];
   const t = num(o?.time);
   if (!Array.isArray(jobs) || t == null) return null;
-  let best = null;
-  for (const j of jobs) {
-    if (num(j.at) == null || !/^[0-9a-f-]{36}$/.test(String(j.id)) || !j.title) continue;
-    const d = Math.abs(j.at - t);
-    if (d <= 7200 && (!best || d < best.d)) best = { ...j, d };
-  }
-  return best;
+  const near = jobs.filter((j) => num(j.at) != null && /^[0-9a-f-]{36}$/.test(String(j.id)) && j.title && Math.abs(j.at - t) <= JOB_WINDOW_S);
+  if (near.length !== 1) return null;
+  const job = near[0];
+  // distinct payments (by transaction and log index) of the same wallet near the same job
+  const mine = (Array.isArray(orders) ? orders : [o]).filter((x) => lc(x?.payer) === who && num(x?.time) != null && Math.abs(num(x.time) - job.at) <= JOB_WINDOW_S);
+  const keys = new Set(mine.map((x) => `${lc(x.tx)}:${num(x.i) ?? 0}`));
+  keys.add(`${lc(o.tx)}:${num(o.i) ?? 0}`);
+  if (keys.size !== 1) return null;
+  return { ...job, d: Math.abs(job.at - t) };
 }
 
 function groupLabel(g) {

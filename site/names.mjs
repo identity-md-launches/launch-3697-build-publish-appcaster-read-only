@@ -51,6 +51,8 @@ export function mainScore(app, slug) {
   else if (HELPER.test(name)) s -= 6;
   const n = squash(name); const sl = squash(slug);
   if (n && sl && !JUNK_SLUG.test(slug || '') && (sl.includes(n) || n.includes(sl))) s += 5;
+  // the contract named exactly like the launch (WishGarden for "wishgarden") beats WishGardenBurnSink
+  if (n && sl && n === sl && !JUNK_SLUG.test(slug || '') && !KIT.test(name) && !HELPER.test(name)) s += 3;
   return s;
 }
 

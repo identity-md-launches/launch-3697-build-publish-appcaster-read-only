@@ -102,6 +102,59 @@ Validation (this job, this machine):
   aria-expanded; thumbnails keep aria-labels; tab rows fit at 390; one type scale (11/12/14/16/20/24); chip contrast
   fixed (`site/style.css` chip-sm); rendered checks done in Chromium as above.
 
+## Revision 6: findings from the review of the repair and tidy pass
+
+Each finding was reproduced on the built `dist/` (Chromium via Playwright, 1280×900 and 390×844) or in node first,
+then fixed. Answers per finding are in `.imd-responses.json`.
+
+- **App-page top users at 1280 (BROKEN 1).** Reproduced: the list sat in the 320px side column, so its size container
+  chose the phone layout. Top users is now its own full-width `.box.top-users` in `.cols` (`site/views.mjs` `renderApp`,
+  `site/style.css` `.cols > .top-users`). At ≥1100px it is a band above the feed and side column (`grid-row: 1`). Below
+  that it follows the side column, as before. Measured after the fix on Swarmvent Calendar, week tab: at 1280 the list
+  is 910px wide and each row is 40px, with name, chips and "26 events · 12 mints" on one line. At 390 the list is 332px
+  and rows are 86px, in three bands: name, counts, chips. All four tabs fit in one 44px row at both widths.
+- **Two orders, one guessed job (BROKEN 9).** Reproduced: both Oct 26 orders of 0xbe80…58f5 linked job ad7adaa3. The
+  explorer's job page has no payment or quote reference: its only transaction is the "work accepted" receipt
+  (0xf74f…0fdd), and the Intake `Paid` quote hashes (0x42bbe8f6…, 0x97a35e3a…) do not appear on it. So time is still the
+  only link, and it is now strictly one-to-one (`explorerJob(o, orders)`). A job is used only when it is the one job of
+  that wallet within 2 hours of the order *and* the order is the one payment of that wallet within 2 hours of the job.
+  Anything ambiguous keeps the generic "job · time · transaction" line. Of 1,293 stored orders, 354 had a time match
+  before and 169 keep a title now; no job is used for two orders. Both reported orders now show the generic line.
+- **Wish Garden split (BROKEN 10).** Reproduced: in launch 3276 the helper `WishGardenBurnSink` tied with `WishGarden`
+  and won on address order. `mainScore` (`site/names.mjs`) now adds 3 for the contract whose name equals the launch slug,
+  unless that contract is a kit or helper. Across all launches this changes only launch 3276's main contract (checked in
+  node against the previous version). Launch 3276 then folds into the one Wish Garden app (launches 3276, 3279, 3281 and
+  3312, eight contracts in its facts). A folded app also keeps the site of any of its contracts (`foldSites`,
+  `site/home.mjs`), so Wish Garden shows `the-wish-garden.imd.site`. In the browser, `#/apps` has one Wish Garden row with
+  "site", the search "wish garden" returns one result, and both 0xaabd…4ca2 and the Burn Sink route open "Wish Garden".
+- **Footer on app pages (LOOK 18).** Reproduced: app pages left out "open {app}", and at 390 "transaction" was squeezed
+  to 51px and broke mid-word. Every item footer now offers "open {app}" when the app has a site, on app pages too
+  (`site/feed.mjs` `groupItem`, `mergedItem`). Footer labels wrap at spaces only (`min-width: auto; overflow-wrap:
+  normal`). Measured at 390 on a merged Swarmvent Calendar item, all on one row: "open Swarmvent Calendar" 97px over two
+  lines, "transaction" 77px, "show the 4 separate transactions" 134px over two lines. The reported transaction
+  0xfab9…092d was not on the first pages of the live feed during this run, so that exact item was not re-measured.
+- **Wish sentence on the app page (LOOK 17, advisory).** Reproduced: the app-page formatter removed "on changeme". A
+  wish keeps its app in the sentence. Measured on `#/app/0x2335…4294`: "pegzeus.eth made a wish on changeme" and
+  "taylor.fyi made a wish on changeme", each with one `.wish-card` holding the wish.
+- **Stretched favicon fallbacks (LOOK 23, advisory).** Reproduced in CSS: `.shot img` and `.shot-sm img` sized real
+  favicon images like screenshots. Fallback images are now fixed at 56px in strip cards and the app head, and 32px
+  (28px under 720px) inside the 96×60 and 72×45 Apps thumbnails. Measured: in the strip, OG's block is 136px at 1280 and
+  102px at 390, the same as Paper Route's. On `#/apps` the icon is 32×32 in 96×60 at 1280 and 28×28 in 72×45 at 390.
+
+Validation for this revision (this machine):
+- `npm run typecheck` exit 0; `npm run build` exit 0 (rebuilt after the last source change).
+- `npm test`: 128 tests, 112 pass, 16 fail. The 16 failures are the same tests that fail on the previous commit (checked
+  by running the suite on `git archive HEAD`), so this revision adds none. New `tests/ninth-pass.test.mjs`: 6 of 6 pass.
+- Chromium via Playwright (scratch script, not committed) on `dist/` at 1280×900 and 390×844: app page top users, the
+  built tab of 0xbe80…58f5, `#/apps` and search for Wish Garden, both Wish Garden routes, footers on `#/` and the app
+  page, wishes on changeme, and strip and Apps fallbacks. No horizontal overflow at either width. The export was served by
+  request interception, because a local server is unreachable in this sandbox. JSON-RPC to `https://rpc.mevblocker.io`
+  was forwarded to this machine's RPC provider, because the sandbox proxy answers it without CORS headers. The only
+  console errors left were CORS refusals from a third-party token-metadata host (`gods.getnightshift.tech`).
+- Design probe (`taste.mjs`) at 320/390/1440: 15 of 16 checks pass. "casing" flags the 11px uppercase side-box titles
+  "most active this week" and "new apps", which point 19 asks for, so they stay. The 390 first screen shows the header,
+  the app strip with two cards, and the start of the feed.
+
 ## UX pass (previous job)
 
 Same address, same data, same routes (`#/`, `#/app/<a>`, `#/profile/<a>`, `#/people`; new: `#/apps`).

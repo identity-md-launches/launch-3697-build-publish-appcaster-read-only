@@ -287,6 +287,18 @@ export function overlayMakers(apps, makers = MAKERS) {
   return out;
 }
 
+/** A folded app (several launches of one name) carries the first site among its contracts on its lead. */
+export function foldSites(apps) {
+  const out = { ...(apps || {}) };
+  for (const g of appGroups(apps)) {
+    const lead = out[g.lead];
+    if (!lead || safeUrl(lead.siteUrl)) continue;
+    const s = g.contracts.map((c) => safeUrl(apps[c]?.siteUrl)).find(Boolean);
+    if (s) out[g.lead] = { ...lead, siteUrl: s };
+  }
+  return out;
+}
+
 const pickApp = (apps, contracts, fn) => { for (const c of contracts) { const v = fn(apps[c] || {}); if (v != null && v !== '') return v; } return null; };
 
 // One "new app" item per launch (not per contract) plus visible events, newest first.
@@ -988,7 +1000,7 @@ export async function start(root, win = globalThis) {
   };
   const rebuild = () => {
     const base = appsAtCutoff(catalogue, state.snapTo, asOf);
-    state.apps = overlayMakers(overlayWritten({ ...newerApps, ...base }, state.written));
+    state.apps = foldSites(overlayMakers(overlayWritten({ ...newerApps, ...base }, state.written)));
     // a helper contract never acts: its transaction's sender does; every contract of a launch is one app
     state.events = foldAppEvents(state.apps, withSenders(mergeEvents(baseEvents, newerEvents), state.apps));
     // "x ago" and the 7-day window are measured from now (the visitor's clock),

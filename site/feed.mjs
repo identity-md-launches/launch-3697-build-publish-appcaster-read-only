@@ -440,12 +440,13 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   return h(doc, 'li', { class: `item who-${it.who || 'person'}${w ? ' wish' : ''}`, 'data-key': groupKey(it), 'data-tx': lc(it.tx) },
     h(doc, 'div', { class: 'row' },
       h(doc, 'div', { class: 'body' },
-        sentence(doc, w ? w.parts : it.parts, names, 'sentence', view, apps),
+        // a wish keeps "on {app}" even on the app's own page: "pegzeus.eth made a wish on changeme"
+        sentence(doc, w ? w.parts : it.parts, names, 'sentence', w && view ? { ...view, app: null } : view, apps),
         subLine(doc, it, name, now, it.others ? `also minted for ${it.others} more ${it.others === 1 ? 'wallet' : 'wallets'}` : null, view, apps))),
     w ? clampText(doc, 'p', 'wish-card', w.text) : null,
     // a wish's receipt card repeats the wish: only a real picture of it is shown
     mintPics(doc, it, apps, media, w ? { ...ctx, picturesOnly: true } : ctx) || resultFigure(doc, it, name),
-    quietLinks(doc, view && lc(view.app) === lc(it.app) ? null : site, name, it.tx, it.who === 'swarm' ? it.request : null));
+    quietLinks(doc, site, name, it.tx, it.who === 'swarm' ? it.request : null));
 }
 
 /**
@@ -484,7 +485,7 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
         sentence(doc, it.parts, names, 'sentence', ctx.view || null, apps),
         subLine(doc, it, name, now, `${it.actors.length} wallets`, ctx.view || null, apps))),
     mintPics(doc, it, apps, media, ctx) || resultFigure(doc, it, name),
-    quietLinks(doc, site && !(ctx.view && lc(ctx.view.app) === lc(it.app)) ? site : null, name, it.tx, it.who === 'swarm' ? it.request : null, btn),
+    quietLinks(doc, site, name, it.tx, it.who === 'swarm' ? it.request : null, btn),
     rows);
 }
 

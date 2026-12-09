@@ -84,7 +84,7 @@ feed sentences. 20: text-only token cards (the brief's "20 px or larger") and pa
 - **Order status line** (`views.mjs ordersNote`): until the Intake read reaches the chain head, a `.status`
   line ("orders read up to block N · reading newer blocks…" / "· could not read newer blocks" / "· newer
   blocks not read yet") with a `.btn.retry` button ("try again" / "continue reading"), on "ordered" and builders.
-- **Top users box** (app page): `.box` (white, 1 px `--rule`), `.box-title` 14 px mono 600, and `.top-tabs`
+- **Top users box** (app page; full width since revision 6, see below): `.box` (white, 1 px `--rule`), `.box-title` 14 px mono 600, and `.top-tabs`
   (button tabs styled like `.tab`, 44 px tall). `.top-row` is a grid of rank 24 px, avatar 32 px, name (14 px mono
   600), count (12 px label).
 - **People switch**: a `.tabs.who-tabs` row "users | builders" above the period tabs. Builders rows reuse
@@ -150,8 +150,17 @@ scrolls sideways except the app strip (checked at 390 and 1280; the probe also c
 - **People rows** (`.person`): grid `24px max-content 1fr auto` (rank, name, chips, count) at ≥720px; at <720px
   `20px 1fr` with areas name / count / chips. App chips `.chip-app`: 16px icon, name, count, #dcdcdc line.
   Side-box variant `.people-sm`: rank, name, count.
-- **No screenshot**: `.shot-icon` grey block (#ececec, #1f1f1f in the dark strip), 16:10, app icon 56px (`.mark-xl`).
+- **No screenshot**: `.shot-icon` grey block (#ececec, #1f1f1f in the dark strip), 16:10, app icon 56px (`.mark-xl`),
+  centred and never stretched (`a.shot.shot-icon > img`, `.shot-lg.shot-icon > img`: 56×56, `object-fit: contain`).
+  Apps-page thumbnails `.shot-sm.shot-icon` (96×60, 72×45 under 720px) hold the icon at 32px (28px under 720px).
   App page `.shot-lg`: no padding, the box follows the image's height.
+- **App-page top users** (`.box.top-users` in `.cols`, revision 6): full width (`grid-column: 1 / -1`). At ≥1100px it is
+  a band above the feed and side column (`grid-row: 1`); below that it follows the side column. Its `.people.people-sm`
+  list is the same size container as People: one line per person when the list is wider than 560px (1280: 910px),
+  three bands (name; counts; chips) when narrower (390: 332px).
+- **Item footer** (`.item .quiet`): one row (`flex-wrap: nowrap`), 16px gap. Labels keep their words whole
+  (`min-width: auto`, `overflow-wrap: normal`), so "transaction" holds 77px and the longer labels wrap at spaces in
+  their own slot. "open {app}" shows whenever the app has a site, on its own page too.
 - **Header**: ≥720px unchanged. <720px: one row, logo + "appcaster", nav apps / people / launch ↗ at 12px mono,
   then a 44px search icon button; the search form opens full width under the bar (`.top.search-open`). ≤360px the
   word "appcaster" hides. imd's favicon (16px) sits before "launch".
