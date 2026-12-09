@@ -6,7 +6,8 @@
       "BrickPlaced": "{player} placed brick #{brickId} in round {roundId} of {app}",
       "BrickETHClaimed": "{player} claimed from brick #{brickId} in {app}",
       "RoundFinalized": "{pharaoh} became pharaoh of round {roundId} in {app}",
-      "RoundStarted": "{app} started round {roundId}"
+      "RoundStarted": "{app} started round {roundId}",
+      "ETHClaimed": "{player} claimed from {app}"
     }
   },
   "0x22fded8abce0d93979ebb2a04cfc37c110abe0cc": {
@@ -28,7 +29,15 @@
       "Claimed": "{account} collected winnings from hour {k} on {app}",
       "Fed": "{from} fed the hamster on {app}",
       "Settled": "{settler} settled hour {k} on {app}",
-      "WindowCreated": "{app} opened hour {k}"
+      "WindowCreated": "{app} opened hour {k}",
+      "Withdrawn": "{account} withdrew from {app}",
+      "TimedOut": "hour {k} of {app} timed out",
+      "LossHistory": "{app} recorded hour {k}",
+      "JackpotFinalized": "{app} closed the jackpot of hour {k}",
+      "FeesAllocated": "{app} shared out the fees of hour {k}",
+      "MarketVoided": "{app} voided hour {k}",
+      "OracleRequestFailed": "the swarm could not answer hour {k} of {app}",
+      "OracleRequested": "{app} asked the swarm about hour {k}"
     }
   },
   "0xf0457dd0cf526686190e4f057ba19db14d34a0cc": {
@@ -38,7 +47,12 @@
       "NotePosted": "{author} wrote a note: {text}",
       "Sealed": "{author} sealed a note on {app}",
       "Settled": "{keeper} settled a note on {app}",
-      "SwapFee": "{trader} traded on {app}"
+      "SwapFee": "{trader} traded on {app}",
+      "Swept": "{app} swept epoch {epoch}",
+      "Accrued": "{app} added to the pot of day {day}",
+      "ThesisReleased": "{app} released thesis {id}",
+      "Observed": "{app} checked thesis {id}",
+      "JudgedPaid": "{app} paid out day {day}"
     }
   },
   "0xd9822f2878edb457ec6d04ff3b2c8311136ea9ff": {
@@ -104,7 +118,8 @@
       "DoorMediaSet": "door {day} of {app} got its picture",
       "DoorFailed": "{app}: the swarm could not paint door {day} yet",
       "WordSkipped": "{app}: a word was left out of door {day}",
-      "Reclaimed": "{wallet} took back their part of door {day}"
+      "Reclaimed": "{wallet} took back their part of door {day}",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
     }
   },
   "0x241cc9f4525d6184b29e0bbc9f8af015dcaa4ea2": {
@@ -118,7 +133,8 @@
   "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5": {
     "templates": {
       "CopiesMinted": "{recipient} got a copy of issue #{issueId} of {app}",
-      "IssuePublished": "{app} published issue #{issueId}"
+      "IssuePublished": "{app} published issue #{issueId}",
+      "URI": "{app} set the picture of #{id}"
     }
   },
   "0x512c9c2f5705fa0f049df5f47192f38edc1afa54": {
@@ -127,6 +143,200 @@
       "RulesSet": "{user} set their arbitrage rules",
       "RulesRevoked": "{user} switched off their arbitrage rules",
       "RouteTokenSet": "{user} changed which tokens their arbitrage may route through"
+    }
+  },
+  "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61": {
+    "templates": {
+      "Delivered": "{deliverer} delivered issue {issueId} of {app} to {subscriber}",
+      "Subscribed": "{subscriber} subscribed to {app}",
+      "Skipped": "{app} skipped issue {issueId} for {subscriber}"
+    }
+  },
+  "0x1dceb78b36b5f18ac4a130f1ffc76eba0e73d183": {
+    "templates": {
+      "RewardsPaid": "{account} collected rewards from {app}",
+      "Unstaked": "{account} unstaked from {app}",
+      "UnstakeRequested": "{account} asked to unstake from {app}",
+      "Staked": "{account} staked in {app}",
+      "GrantCreated": "{account} got a grant from {app}",
+      "Mined": "{beneficiary} mined hour {k} in {app}",
+      "WindowPrepared": "{app} prepared hour {k}",
+      "GameRewardsPulled": "{app} pulled in game rewards",
+      "StreamFunded": "{from} funded the reward stream of {app}",
+      "Forwarded": "{app} forwarded oracle fees"
+    }
+  },
+  "0x42ebcf86e3ab0445ba0362f911a7e8fad6ace0cc": {
+    "templates": {
+      "FeeTaken": "{seller} sold through the {app} pool"
+    }
+  },
+  "0x82f636a92364d13754d7b3e72d460f0be20a28cc": {
+    "templates": {
+      "FeesAccrued": "a swap went through the {app} pool",
+      "CreditFlushed": "{app} flushed its credit"
+    }
+  },
+  "0x71a94bba25c46d3a8cb834549d5cb738637f046c": {
+    "templates": {
+      "PublicMint": "{wallet} minted {quantity} on {app}"
+    }
+  },
+  "0x33a514c5e2028f1affd70b82f170e8193df030a5": {
+    "templates": {
+      "RewardsClaimed": "{beneficiary} claimed rewards from {app}",
+      "BurnQueued": "{app} queued burn job {jobId}",
+      "CandlesPurchased": "{purchaser} bought {quantity} candles in {app}",
+      "CandleCreated": "{purchaser} lit candle #{candleId} in {app}: {wish}",
+      "RewardAllocated": "{app} set aside rewards for candle #{candleId}",
+      "BurnAllocated": "{app} set aside a burn for candle #{candleId}",
+      "BurnConfirmed": "{app} confirmed burn job {jobId}",
+      "BurnDispatched": "{app} sent burn job {jobId}",
+      "PurchasesPaused": "{app} switched candle sales",
+      "Activated": "{app} opened",
+      "BaseReadinessConfirmed": "{app} confirmed its bridge",
+      "BridgeConfigured": "{app} set up its bridge",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    }
+  },
+  "0x4c8af1059d94de81945dd7059d557a35aa4360cc": {
+    "templates": {
+      "FeeAccrued": "a swap went through the {app} pool",
+      "TreasuryPaid": "{app} paid its treasury"
+    }
+  },
+  "0x88c3b0b64e6869c424daf25ad8ed635180832493": {
+    "templates": {
+      "Paid": "{account} was paid by {app}",
+      "TaskStatusChanged": "task {taskId} in {app} changed status",
+      "Credited": "{account} was credited by {app}"
+    }
+  },
+  "0xe4d4e62060043eac2930f0807a7d22153e245b57": {
+    "templates": {
+      "SubmissionFinal": "submission {subId} for task {taskId} in {app} was settled",
+      "Activated": "{app} opened submission {subId}",
+      "EvidenceAttached": "{app} attached evidence to submission {subId}",
+      "Submitted": "{doer} submitted work for task {taskId} in {app}"
+    }
+  },
+  "0x832bb6bab313cd9b4d98e73d1acb2ca5b8db5847": {
+    "templates": {
+      "SubmissionSettled": "{app} settled submission {subId}"
+    }
+  },
+  "0x62527f742de81a59e2bcd4d2633f796426553200": {
+    "templates": {
+      "SaleEnded": "{app} ended its sale",
+      "SaleOpenSet": "{app} switched its sale",
+      "EditionAssigned": "{buyer} got edition {edition} of {app}",
+      "ViewingKeyRegistered": "{account} registered a viewing key on {app}",
+      "Purchased": "{buyer} bought from {app}"
+    }
+  },
+  "0x73b1e5825280df29ea7124e927f3ebd9710b5a99": {
+    "templates": {
+      "ArtistPaid": "{app} paid an artist",
+      "Sale": "{buyer} bought from {app}"
+    }
+  },
+  "0x39e55288f5b84dd867a784c95f110818ea8f3b31": {
+    "templates": {
+      "BaseReadinessConfirmed": "{app} confirmed its bridge",
+      "BridgeConfigured": "{app} set up its bridge",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    }
+  },
+  "0xafb4025952b36207ceae8c564f91bd04f9dcd24e": {
+    "templates": {
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    }
+  },
+  "0xaabd6a747359f5478803efa7b51e929e62ec4ca2": {
+    "templates": {
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    }
+  },
+  "0xc9d591e91869d49dabf0021681e043e9b52f3ac4": {
+    "templates": {
+      "Anchored": "{app} anchored day {day}",
+      "AskFailed": "a question of {app} went unanswered",
+      "Judged": "{app} judged a question",
+      "Asked": "{app} asked the swarm a question",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    }
+  },
+  "0xbe2b7a10915239f1dbe3fb6b95e416818f8142ca": {
+    "templates": {
+      "Petitioned": "{by} petitioned god #{tokenId} in {app}",
+      "AllowlistRootUpdated": "{app} updated its allowlist",
+      "PayeesUpdated": "{app} updated its payees",
+      "Commissioned": "{by} commissioned god #{tokenId} in {app}",
+      "MarkRevealed": "{app} revealed the mark of god #{tokenId}",
+      "SoulForged": "{owner} forged soul #{tokenId} in {app}",
+      "ForgedWithToken": "{owner} forged #{tokenId} in {app}",
+      "PhaseUpdated": "{app} moved to phase {phase}",
+      "StewardUpdated": "{newSteward} became steward of {app}",
+      "BaseURIUpdated": "{app} updated its metadata",
+      "ForgeTokenUpdated": "{app} updated its forge token",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    }
+  },
+  "0x6732809748c90148ce0f47808bcda3bd0afcd7f7": {
+    "templates": {
+      "Claimed": "{who} claimed task {taskId} in {app}",
+      "Settled": "{app} settled task {taskId}",
+      "EntryBurned": "{app} burned the entry of task {taskId}"
+    }
+  },
+  "0x4f811b89ef9a19800101705262681f715ac668cc": {
+    "templates": {
+      "MigrationCredited": "{account} was credited in the {app} migration",
+      "Observation": "{app} took a reading",
+      "BuyCredited": "{account} bought through the {app} pool",
+      "HookFeeCollected": "a swap went through the {app} pool",
+      "SellDebited": "{account} sold through the {app} pool",
+      "GateOpened": "{app} opened gate {gate}",
+      "Contributed": "{account} contributed to gate {gate} in {app}",
+      "BurnDebited": "{account} burned through {app}"
+    }
+  },
+  "0xe7b8f27047ebc33485f1a6cc3017f8658a2120cc": {
+    "templates": {
+      "Distributed": "{app} shared out its fees",
+      "FeeTaken": "a swap went through the {app} pool"
+    }
+  },
+  "0x37f5e695c1860ff8aec4bf52842020d31699e2eb": {
+    "templates": {
+      "Decided": "{app} decided question {id}",
+      "Asked": "{asker} asked {app} question {id}",
+      "OracleSignerSet": "{app} set its oracle signer"
+    }
+  },
+  "0xbd769d71d535030e47b0a024b8edae4a923d7819": {
+    "templates": {
+      "Contributed": "{account} contributed to gate {gate} in {app}"
+    }
+  },
+  "0x0da2679000ea5380d1361cc3cca7d4e8c881f766": {
+    "templates": {
+      "CardMinted": "{claimant} minted card #{tokenId} in {app}",
+      "NoVerdict": "{app} gave no verdict",
+      "SharedFactStored": "{app} stored a shared fact",
+      "Verified": "{app} verified a trait of {claimant}",
+      "TraitRequested": "{claimant} asked {app} to verify a trait"
+    }
+  },
+  "0xfc8cb0dc242acc7fd74e06b3c0b598be63affb5f": {
+    "templates": {
+      "Locked": "{who} locked in {app}"
+    }
+  },
+  "0x932eba7e96b9e54efe6f8cdf98cb092164a57fcc": {
+    "templates": {
+      "TreasuryFee": "a swap went through the {app} pool",
+      "Sale": "{initiator} sold through {app}"
     }
   }
 }

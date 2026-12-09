@@ -35,7 +35,85 @@ price.
   - The CSP in `index.html` allows scripts, styles and fonts only from the site itself, and
     images and `fetch` over `https:`. The live read uses `https://rpc.mevblocker.io` and `https://api.imd.fun`.
 
-## The third pass (this job)
+## UX pass (this job)
+
+Same address, same data, same routes (`#/`, `#/app/<a>`, `#/profile/<a>`, `#/people`; new: `#/apps`).
+**Hosted address:** the site is served at `https://appcaster-what-people-make-and-m.imd.site/` (HTTP 200 when
+checked during this job; `https://appcaster.imd.site/` answered 404). `og:url` and `og:image` now point there (fix 22).
+
+Install, preview, rebuild: `npm ci` · `npm run build` (writes `dist/`) · `npm run preview` (serves `dist/`) ·
+`npm run typecheck` · `npm test`. Data steps added by this job: `node scripts/favicons.mjs` (each app site's
+`<link rel="icon">`, copied into `site/icons/`, map in `site/icons.json`), `RPC_URL=… node scripts/swarm.mjs`
+(Intake `Completed` logs in feed transactions → `site/swarm.json`), then `node scripts/first-screen.mjs`.
+
+Done, in the brief's order:
+- **Fixes.** 20: a wallet check that failed (rate limit) now gets its own retry when its own deadline passes
+  (`retryAfterDeadline`, `site/wallets.mjs`), instead of waiting on another address's single timer. 21: a feed
+  refresh swaps only the page's own status line (`.page-status`, `replaceStatus` in `site/home.mjs`); the Intake
+  status line and its retry button stay until the Intake read succeeds. 22: share card URL (above).
+- **Look.** Black header: logo (the favicon's mark, 20px, "appcaster" in bold IBM Plex Mono), nav feed / apps /
+  people / launch ↗ (1px light blue line, opens https://imd.fun in a new tab), search on the far right (300px,
+  #161616, 1px #333). Dark app strip (#0B0B0B, #2A2A2A card lines, centred) with "all N apps →". One 600px feed
+  column; pictures fill it in their own shape (`object-fit: contain`, `height: auto`). 20px marks before every
+  wallet (block avatar) and app name (its site's favicon, else a letter tile) in sentences, on one line (`.nm`,
+  `white-space: nowrap`). Who did it, per transaction: **swarm** when the Intake contract emitted `Completed` in
+  that transaction (mark: black square with three light blue squares, black "swarm" tag, 4px light blue left
+  edge, the minted picture, link "the job" to the `Requested` transaction on Etherscan); **person** when a wallet
+  acted; **app** otherwise (app icon, black "app" tag). Sentences leave out what the page says (`omitParts`,
+  `site/feed.mjs`): the profile's own wallet and the app page's / profile group's own app; the line under a
+  sentence names the app only when the sentence does not. Words: "wallets" for counts, "top users" / "builders"
+  for ranked lists. Descriptions no longer start with the app's name (`cleanDesc`). 116 written sentences were
+  added (`site/written.json`) for every event type of apps active in the last 30 days, without amounts.
+  Empty parts are left out (no screenshot box without a picture, no description line without one, no open button
+  without a site, no "by app" tab without events); an unused app's feed says "no activity yet". A mint cached as
+  text only now reads its tokenURI live when it comes into view and shows the picture (text card only without one).
+  Skeleton while the feed loads; hover states on links, chips, rows.
+- **New parts.** `#/apps`: one row per app (small screenshot, icon, name, one line, "site" / "sentences" chips lit
+  when present, activity this week), sort most active / newest / a to z, filter all / with a site / with sentences.
+  Home: chips everything / with pictures / new apps; at ≥1100px a 320px right column ("most active this week",
+  top users / builders switch, top 5, link to people; "new apps", newest 4, link to apps); below 1100px it sits
+  under the feed. App page: screenshot left, icon + name, description, counts, open site (solid black), contract,
+  source; then a 600px feed with filters everything / people / swarm / with pictures and a 320px side ("what people
+  do here" with counts this week, "top users", "pictures made here" (square thumbnails, a click opens the minting
+  transaction), "facts": contract, chain, launched, maker only when public). Profile "by app": each group header
+  is an app row (small screenshot, icon, name, one line, event count, open/close arrow). Profile "ordered" is now
+  "built" (`?view=built`; old `?view=ordered` links still open it): "apps made" as cards with screenshots and
+  "jobs ordered" as a list (kind tag, time, the start of the ask); the repeated "{name} ordered a job from the
+  swarm" is gone.
+
+Left out or partial (named here as the brief asks):
+- Swarm detection covers transactions up to the snapshot (`site/swarm.json`, block 26,586,955). Events read live
+  after that block are shown as person or app rows; the browser does not read Intake `Completed` logs live yet.
+- "the job on the explorer" links to the job's `Requested` transaction on Etherscan; no imd job explorer URL is
+  known to this build, so none is guessed.
+- Written sentences were added for apps active in the last 30 days only; older apps keep raw lines. Flash Loan
+  Arbitrage admin events were left unwritten (an earlier review asked that a rules-setting transaction not read
+  as an order cancelled).
+- The "app" kind is decided from the events in the transaction (no wallet acted, no swarm delivery); the snapshot
+  holds no transaction sender, so a wallet calling a function whose events name no wallet shows as "app".
+
+Validation (this job, on this machine):
+- `npm run typecheck` → exit 0. `npm run build` → exit 0 (Vite 6; icons emitted as hashed assets, all URLs relative).
+- `npm test` → 104 tests, 96 pass, 8 fail. 4 failed before this job too (same run on the untouched HEAD: 100 pass,
+  4 fail: "a failed middle window…", "build end to end…", "end to end: previews…", "missing ABI…"). 4 assert wording
+  this brief changes: "${n} people" (now wallets), view `ordered` (now `built`), an `OwnershipTransferred` raw line
+  (now a written sentence), "IMD Daily #47" as one text node (the app name is now a linked mark).
+- Playwright + Chromium on `dist/` at 1280×900 and 390×844 (`#/`, `#/apps`, two app pages, profile latest / by app /
+  built, `#/people`): no page errors, no console errors, no horizontal overflow at either width; home filter chip,
+  "all N apps →" and the a-to-z sort were clicked and worked; the 390 screenshot shows header, strip and the first
+  feed item on the first screen.
+- Design probe `taste.mjs` (320/390/1440): after fixing a script error it reported (sub line appended a string),
+  layout, targets, contrast, casing, tracking, eyebrows, type-sizes, type-faces, glyphs, slogans, repetition,
+  copy-budget, chrome, motion and share passed.
+
+Better Interface review (six domains, without-a-browser checks plus the Playwright run above): accessibility —
+marks are `aria-hidden`, chips are buttons with `aria-pressed`, group headers keep `aria-expanded`, nav marks
+`aria-current`; layout — one 600px column, 320px side at ≥1100px, no overflow at 390; writing — sentences omit what
+the page says, counts say wallets; typography — IBM Plex Mono for names/labels/buttons/tags, system sans for
+sentences, sizes 11/12/14/16/20/24; colors — black/white with #BFE3FF accent only; UI — empty parts left out,
+skeleton, hover states. Not measured: contrast ratios beyond the probe's check, screen-reader output.
+
+## The third pass
 
 Feed, sentences, pictures, search and the people tabs work as before. The site stays at the same address. What changed:
 

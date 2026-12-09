@@ -13,8 +13,8 @@
 <meta property="og:site_name" content="appcaster">
 <meta property="og:title" content="appcaster">
 <meta property="og:description" content="What people make and mint in Ethereum imd apps, newest first.">
-<meta property="og:url" content="https://appcaster.imd.site/">
-<meta property="og:image" content="https://appcaster.imd.site/og.png">
+<meta property="og:url" content="https://appcaster-what-people-make-and-m.imd.site/">
+<meta property="og:image" content="https://appcaster-what-people-make-and-m.imd.site/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -27,7 +27,13 @@
 <a class="skip" href="#home" id="skip">skip to content</a>
 <header class="top">
   <div class="wrap top-in">
-    <a class="brand" href="#/">appcaster</a>
+    <a class="brand" href="#/" aria-label="appcaster home"><svg class="brand-mark" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><rect x="1" y="1" width="18" height="18" fill="none" stroke="#fff" stroke-width="2"/><rect x="6" y="6" width="8" height="8" fill="#BFE3FF"/></svg><span>appcaster</span></a>
+    <nav class="nav" aria-label="pages">
+      <a href="#/" data-nav="feed">feed</a>
+      <a href="#/apps" data-nav="apps">apps</a>
+      <a href="#/people" data-nav="people">people</a>
+      <a href="https://imd.fun" class="launch" target="_blank" rel="noopener noreferrer">launch ↗</a>
+    </nav>
     <form id="search" class="search" role="search" autocomplete="off">
       <label for="q" class="sr-only">search apps, or open a wallet by address or ens name</label>
       <input id="q" name="q" type="search" placeholder="search apps, addresses or ENS" enterkeyhint="search"
@@ -35,15 +41,11 @@
       <ul id="search-results" class="results" aria-label="matching apps" hidden></ul>
       <p id="search-note" class="search-note" role="status" hidden></p>
     </form>
-    <nav class="nav" aria-label="pages">
-      <a href="#/">feed</a>
-      <a href="#/people">people</a>
-    </nav>
   </div>
 </header>
 <main id="home" class="wrap home" tabindex="-1">
-  <section class="strip"><h2 class="strip-title">apps to play with · most active this week</h2><p class="empty">loading…</p></section>
-  <section class="feed"><noscript><p class="empty">appcaster needs JavaScript to read the snapshot.</p></noscript></section>
+  <section class="strip"><div class="strip-in"><h2 class="strip-title">apps to play with · most active this week</h2><ul class="cards skel-cards" aria-hidden="true"><li class="card skel"></li><li class="card skel"></li><li class="card skel"></li><li class="card skel"></li></ul></div></section>
+  <section class="feed"><h1 class="feed-title">what people make and mint in imd apps</h1><ol class="items skel-items" aria-label="loading the feed"><li class="item skel"></li><li class="item skel"></li><li class="item skel"></li></ol><noscript><p class="empty">appcaster needs JavaScript to read the snapshot.</p></noscript></section>
 </main>
 <footer class="wrap foot">
   <p id="status-line" role="status">loading snapshot…</p>

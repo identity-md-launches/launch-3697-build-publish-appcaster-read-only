@@ -74,7 +74,7 @@ function pump() {
     running++;
     classifyAddress(a, options)
       .then((v) => { verdicts.set(a, v); failedAt.delete(a); fresh = true; })
-      .catch(() => { failedAt.set(a, Date.now()); retrySoon(); /* unknown: asked again after RETRY_MS */ })
+      .catch(() => { failedAt.set(a, Date.now()); retryAfterDeadline(a); /* unknown: asked again after RETRY_MS */ })
       .finally(() => {
         queued.delete(a); running--;
         if (!queue.length && !running && fresh) { fresh = false; try { listener?.(); } catch { /* redraw is best effort */ } }
@@ -83,13 +83,20 @@ function pump() {
   }
 }
 
-// After a failed check, redraw once RETRY_MS has passed: the page asks again for addresses it
-// still needs (requestVerdicts), so a rate-limited Safe comes back without a reload.
-let retryTimer = null;
-function retrySoon() {
-  if (retryTimer || typeof globalThis.setTimeout !== 'function') return;
-  retryTimer = globalThis.setTimeout(() => { retryTimer = null; try { listener?.(); } catch { /* best effort */ } }, RETRY_MS + 250);
-  retryTimer?.unref?.();
+// After a failed check, each address gets its own retry once its own deadline (RETRY_MS after
+// its failure) has passed: it is queued again directly, so it never waits on another
+// address's timer or on a redraw, and the page's "checking" note ends with a verdict.
+const retryTimers = new Map();
+function retryAfterDeadline(a) {
+  if (retryTimers.has(a) || typeof globalThis.setTimeout !== 'function') return;
+  const t = globalThis.setTimeout(() => {
+    retryTimers.delete(a);
+    if (verdicts.has(a) || queued.has(a)) return;
+    failedAt.delete(a); // its deadline passed: ask again now
+    queued.add(a); queue.push(a); pump();
+  }, RETRY_MS + 50);
+  t?.unref?.();
+  retryTimers.set(a, t);
 }
 
 /** How many of these addresses have no verdict yet (being checked, or waiting to be asked again). */
@@ -111,4 +118,4 @@ export function requestVerdicts(addrs) {
 }
 
 /** For tests: forget every verdict. */
-export function resetVerdicts() { if (retryTimer) { globalThis.clearTimeout?.(retryTimer); retryTimer = null; } verdicts.clear(); queued.clear(); failedAt.clear(); queue = []; fresh = false; }
+export function resetVerdicts() { for (const t of retryTimers.values()) globalThis.clearTimeout?.(t); retryTimers.clear(); verdicts.clear(); queued.clear(); failedAt.clear(); queue = []; fresh = false; }

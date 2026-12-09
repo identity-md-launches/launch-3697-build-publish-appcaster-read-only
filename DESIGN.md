@@ -106,3 +106,23 @@ scrolls sideways except the app strip (checked at 390 and 1280; the probe also c
 - < 380 px: pictures and quiet links drop the avatar indent.
 - Nothing scrolls sideways except the card strip (checked at 320, 390 and 1280 px on every route).
 - Motion: only colour transitions and smooth strip scrolling, both off under `prefers-reduced-motion`.
+
+## UX pass: tokens, type, components (from `site/style.css`, last section)
+
+- **Colours:** ink #000, paper #fff, page #f6f6f6, item line #e2e2e2, accent light blue #BFE3FF (logo square,
+  launch ↗ line, swarm edge and tag text, lit chips, current nav underline), header black with search #161616 / #333,
+  strip #0B0B0B with card lines #2A2A2A.
+- **Type:** IBM Plex Mono (400/600, bundled) for names, labels, buttons, tags, nav, titles; system sans for
+  sentences, descriptions and asks. Sizes 11 (uppercase labels) / 12 / 14 / 16 / 20 / 24 px.
+- **Spacing:** 4 / 8 / 12 / 16 / 24 px. No rounded corners.
+- **Components:** header (logo mark 20px + wordmark, nav with `aria-current`, launch ↗ outlined, search 300px);
+  `.nm` mark + name pairs (20px `.mark`: wallet block avatar, app favicon `img.icon`, letter tile `.icon.letter`
+  drawn with `attr(data-l)`, swarm mark SVG); feed `.item` cards with a 32px `.row-mark`, `.tag` ("swarm", "app"),
+  `.who-swarm` 4px left edge; `.chips`/`.chip` filters (buttons with `aria-pressed`, or links on `#/apps`);
+  `.box` side boxes with `.top-list` rows, `.thumbs` 3-column square grid, `.facts` definition list; `.app-row`
+  (96×60 screenshot, icon + name, one line, `.chip-sm` site / sentences, weekly count) used on `#/apps` and as the
+  profile's group toggle; `.jobs` list (kind tag, time, ask, tx); skeleton `.skel` with a shimmer only when motion
+  is allowed.
+- **Responsive:** home and app page are one centred 600px column; at ≥1100px a 320px side column is added (sticky
+  on home); below 1100px it follows the feed. Below 720px the search moves to its own row under the logo and nav,
+  app heads stack, app rows hide their weekly count; below 380px the wordmark hides and the mark stays.

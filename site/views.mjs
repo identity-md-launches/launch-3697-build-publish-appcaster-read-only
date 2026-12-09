@@ -16,7 +16,10 @@ import {
   h, link, img, nameTile, previewOf, feedItem, statusBar, buildFeed, visibleEvents,
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
   replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
+  appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
 } from './home.mjs';
+import { walletName, appNameMark } from './feed.mjs';
+import { launchTitle } from './names.mjs';
 import { groupFeed, mergePeople, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
 import { avatar } from './names.mjs';
 import { CONTRACT_BLOCK } from './contracts.mjs';
@@ -55,9 +58,10 @@ export function parseRoute(hash) {
   if (m) {
     const r = { page: 'profile', addr: m[1].toLowerCase(), pageNo };
     if (ADDR_LC.test(lc(q.app))) r.app = lc(q.app);
-    r.view = q.view === 'apps' || q.view === 'ordered' ? q.view : 'latest';
+    r.view = q.view === 'apps' ? 'apps' : q.view === 'built' || q.view === 'ordered' ? 'built' : 'latest';
     return r;
   }
+  if (s === '/apps') return { page: 'apps', sort: ['active', 'new', 'az'].includes(q.sort) ? q.sort : 'active', filter: ['all', 'site', 'sentences'].includes(q.filter) ? q.filter : 'all' };
   if (s === '/people') return { page: 'people', pageNo, period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week', who: q.who === 'builders' ? 'builders' : 'users' };
   if (/^\/(app|profile)\//.test(s)) return { page: 'bad', what: s.startsWith('/app/') ? 'app' : 'wallet' };
   return null;
@@ -176,13 +180,16 @@ function redrawSoon() { try { globalThis.appcaster?.redraw?.(); } catch { /* nex
 // Grouped feed rows (one per transaction), the first `shown`, plus "show 50 more".
 // A legacy "?page=N" link (50 ungrouped rows a page) starts at the group holding that old
 // page's first row, with a link back to the newest; "show 50 more" continues from there.
-function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge = false) {
+function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge = false, view = null, filter = null) {
   // merge: several people doing the same thing show once (home and app pages; never a profile)
-  const groups = merge ? mergePeople(groupFeed(items, c.apps), c.apps, c.media) : groupFeed(items, c.apps);
+  let groups = merge ? mergePeople(groupFeed(items, c.apps), c.apps, c.media) : groupFeed(items, c.apps);
+  if (filter === 'people') groups = groups.filter((g) => g.who === 'person');
+  else if (filter === 'swarm') groups = groups.filter((g) => g.who === 'swarm');
+  else if (filter === 'pictures') groups = groups.filter((g) => (g.mints || []).length > 0);
   if (!groups.length) return [h(doc, 'p', { class: 'empty' }, emptyText)];
   const start = legacyStart(items, groups, pageNo);
   const n = shownFor(key);
-  const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), groups.slice(start, start + n), c.apps, c.media, c.names, c.now);
+  const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), groups.slice(start, start + n), c.apps, c.media, c.names, c.now, { view });
   if (merge) {
     // A lazy picture can make two neighbours equal: home.mjs asks regroup() after each one
     // resolves and redraws when the grouping changed (place() keeps the unaffected rows).
@@ -265,6 +272,30 @@ export function appData(state, addr) {
   };
 }
 
+const appFilter = new Map(); // app -> chosen feed filter, kept across redraws
+export const APP_FILTERS = [
+  { key: 'all', label: 'everything' }, { key: 'people', label: 'people' },
+  { key: 'swarm', label: 'swarm' }, { key: 'pictures', label: 'with pictures' },
+];
+const WEEK_S = 7 * 24 * 3600;
+const HIDDEN_EV = ['Approval', 'ApprovalForAll', 'Transfer', 'BatchMetadataUpdate', 'MetadataUpdate'];
+
+/** Each written sentence form of an app (its event templates) with its count this week. */
+export function sentenceForms(c, addr, feed) {
+  const tpl = c.apps[addr]?.templates || {};
+  const counts = new Map();
+  for (const e of feed) {
+    if (e.kind !== 'event' || (num(e.time) ?? 0) < c.now - WEEK_S) continue;
+    const key = isMint(e) ? '#mint' : e.event;
+    if (!isMint(e) && !tpl[e.event]) continue;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const form = (t) => String(t).replace(/\s*\b(?:on|in|of|at|from|to|for|with|through|into)?\s*(?:the\s+)?\{app\}/g, '')
+    .replace(/\{[A-Za-z0-9_]+\}/g, '…').replace(/\s+/g, ' ').trim();
+  return [...counts.entries()].map(([ev, n]) => ({ ev, n, text: ev === '#mint' ? '… minted #…' : form(tpl[ev]) }))
+    .sort((x, y) => y.n - x.n).slice(0, 8);
+}
+
 export function renderApp(root, state, addr, pageNo = 1) {
   const doc = root.ownerDocument;
   const c = ctx(state);
@@ -287,29 +318,121 @@ export function renderApp(root, state, addr, pageNo = 1) {
   const src = previewOf(addr, app, c.media);
   const site = safeUrl(app.siteUrl);
   const source = safeUrl(app.sourceRepoUrl);
-  const line = typeof app.description === 'string' && app.description.trim() ? app.description.trim() : null;
+  const line = cleanDesc(app.description, name, app.name, app.launchSlug);
+  const week = d.feed.filter((e) => e.kind === 'event' && (num(e.time) ?? 0) >= c.now - WEEK_S).length;
   const facts = [
-    num(app.launchNumber) != null ? `launch #${num(app.launchNumber)}` : 'launched',
     plural(d.events, 'event'),
+    week ? `${week} this week` : null,
     d.mints ? plural(d.mints, 'mint') : null,
-    plural(d.people, 'person', 'people'),
+    plural(d.people, 'wallet'),
   ].filter(Boolean).join(' · ');
-  const head = h(doc, 'div', { class: 'head app-head' },
-    h(doc, 'figure', { class: 'shot-lg' }, src ? img(doc, src, `screenshot of ${name}`) : nameTile(doc, name)),
+  const head = h(doc, 'div', { class: `head app-head${src ? '' : ' no-shot'}` },
+    src ? h(doc, 'figure', { class: 'shot-lg' }, img(doc, src, `screenshot of ${name}`)) : null,
     h(doc, 'div', { class: 'head-body' },
-      h(doc, 'h1', { class: 'title' }, name),
-      line ? h(doc, 'p', { class: 'line' }, line) : h(doc, 'p', { class: 'line muted' }, 'no description yet'),
+      h(doc, 'h1', { class: 'title nm' }, appIcon(doc, c.apps, addr, 'mark mark-lg'), h(doc, 'span', null, name)),
+      line ? h(doc, 'p', { class: 'line' }, line) : null,
       h(doc, 'p', { class: 'label counts' }, facts),
-      d.maker ? h(doc, 'p', { class: 'label maker' }, 'made by ', walletLink(doc, d.maker, c.names, 'name')) : null,
       h(doc, 'div', { class: 'links' },
-        site ? link(doc, site, `open ${name}`, 'btn primary', true) : null,
+        site ? link(doc, site, 'open site', 'btn primary', true) : null,
         link(doc, etherscanAddr(addr), 'contract', 'btn', true),
         source ? link(doc, source, 'source', 'btn', true) : null)));
-  place(root, page(doc, c, 'app-view', name, head,
-    topUsersBox(doc, c, addr, d.feed),
-    h(doc, 'h2', { class: 'section-title' }, 'feed'),
-    itemsList(doc, d.feed, c, 'nothing here yet', `app:${addr}:${pageNo}`, pageNo, `#/app/${addr}`, true)));
+  const filter = appFilter.get(addr) || 'all';
+  const chips = d.events ? filterChips(doc, APP_FILTERS, filter, (k) => { appFilter.set(addr, k); redrawSoon(); }, 'feed filter') : null;
+  const main = h(doc, 'div', { class: 'col-main' },
+    h(doc, 'h2', { class: 'section-title' }, 'feed'), chips,
+    ...itemsList(doc, d.feed, c, d.events ? 'nothing like that here yet' : 'no activity yet', `app:${addr}:${pageNo}:${filter}`, pageNo, `#/app/${addr}`, true, { app: addr }, filter).filter(Boolean));
+  const side = h(doc, 'aside', { class: 'col-side', 'aria-label': `more about ${name}` });
+  const forms = sentenceForms(c, addr, d.feed);
+  if (forms.length) side.appendChild(h(doc, 'section', { class: 'box', 'aria-labelledby': 'what-h' },
+    h(doc, 'h2', { class: 'box-title', id: 'what-h' }, 'what people do here'),
+    h(doc, 'ul', { class: 'top-list' }, ...forms.map((f) => h(doc, 'li', { class: 'top-row' },
+      h(doc, 'span', { class: 'form' }, f.text), h(doc, 'span', { class: 'count label' }, `${f.n} this week`))))));
+  if (d.people) side.appendChild(topUsersBox(doc, c, addr, d.feed));
+  const pics = []; const seen = new Set();
+  for (const e of d.feed) {
+    if (pics.length >= 9) break;
+    if (e.kind !== 'event' || !isMint(e)) continue;
+    const m = c.media[`mint:${addr}:${mintId(e)}`];
+    const u = m && typeof m.src === 'string' ? safeUrl(m.src, { relative: true }) : null;
+    if (!u || seen.has(u)) continue;
+    seen.add(u);
+    // a click opens that item: the transaction that made it
+    pics.push(h(doc, 'li', null, h(doc, 'a', { href: txUrl(e.tx) || `#/app/${addr}`, target: '_blank', rel: 'noopener noreferrer', class: 'thumb', 'aria-label': `${name} #${mintId(e)}` }, img(doc, u, ''))));
+  }
+  if (pics.length) side.appendChild(h(doc, 'section', { class: 'box', 'aria-labelledby': 'pics-h' },
+    h(doc, 'h2', { class: 'box-title', id: 'pics-h' }, 'pictures made here'), h(doc, 'ul', { class: 'thumbs' }, ...pics)));
+  const launched = num(app.launchTime); const ln = num(app.launchNumber);
+  side.appendChild(h(doc, 'section', { class: 'box', 'aria-labelledby': 'facts-h' },
+    h(doc, 'h2', { class: 'box-title', id: 'facts-h' }, 'facts'),
+    h(doc, 'dl', { class: 'facts' },
+      h(doc, 'dt', null, 'contract'), h(doc, 'dd', null, link(doc, etherscanAddr(addr), shortAddr(addr), 'q', true)),
+      h(doc, 'dt', null, 'chain'), h(doc, 'dd', null, 'Ethereum'),
+      launched != null || ln != null ? h(doc, 'dt', null, 'launched') : null,
+      launched != null || ln != null ? h(doc, 'dd', null, [launched != null ? new Date(launched * 1000).toISOString().slice(0, 10) : null, ln != null ? `launch #${ln}` : null].filter(Boolean).join(' · ')) : null,
+      d.maker ? h(doc, 'dt', null, 'maker') : null,
+      d.maker ? h(doc, 'dd', null, walletName(doc, d.maker, c.names, 'q')) : null)));
+  place(root, page(doc, c, 'app-view', name, head, h(doc, 'div', { class: 'cols' }, main, side)));
   return { found: true, items: d.feed.length, events: d.events, launches: d.launches };
+}
+
+// ---------- apps (#/apps) ----------
+/** One row per launch, with this week's activity, whether it has a site and written sentences. */
+export function appRows(c) {
+  const ranked = rankApps(c.apps, c.events, c.now);
+  const byLead = new Map(ranked.map((r) => [r.addr, r]));
+  const rows = [];
+  for (const g of launchGroups(c.apps)) {
+    const r = byLead.get(g.lead);
+    const app = r ? r.app : c.apps[g.lead];
+    const recent = r ? r.recent : c.events.reduce((n, e) => n + (g.contracts.includes(lc(e?.app)) && (num(e.time) ?? 0) >= c.now - WEEK_S && !HIDDEN_EV.includes(e.event) ? 1 : 0), 0);
+    const sentences = g.contracts.some((x) => Object.keys(c.apps[x]?.templates || {}).length > 0);
+    rows.push({ addr: g.lead, app, recent, contracts: g.contracts, site: safeUrl(app?.siteUrl), sentences,
+      name: launchTitle(c.apps, g.lead, g.launchNumber), n: num(app?.launchNumber) ?? -1 });
+  }
+  return rows;
+}
+export function renderApps(root, state, sort = 'active', filter = 'all') {
+  const doc = root.ownerDocument;
+  const c = ctx(state);
+  setTitle(doc, 'apps');
+  let rows = appRows(c);
+  const total = rows.length;
+  if (filter === 'site') rows = rows.filter((r) => r.site);
+  if (filter === 'sentences') rows = rows.filter((r) => r.sentences);
+  const by = { active: (x, y) => (y.recent - x.recent) || (y.n - x.n), new: (x, y) => (y.n - x.n),
+    az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
+  rows.sort(by[sort] || by.active);
+  const href = (so, fi) => { const q = [so !== 'active' ? `sort=${so}` : null, fi !== 'all' ? `filter=${fi}` : null].filter(Boolean); return q.length ? `#/apps?${q.join('&')}` : '#/apps'; };
+  const tabs = (label, list, on, mk) => h(doc, 'nav', { class: 'chips', 'aria-label': label },
+    h(doc, 'span', { class: 'chips-label' }, label),
+    ...list.map(([k, t]) => h(doc, 'a', { href: mk(k), class: `chip${k === on ? ' on' : ''}`, 'aria-current': k === on ? 'true' : null }, t)));
+  const key = `apps:${sort}:${filter}`;
+  const n = shownFor(key);
+  const list = h(doc, 'ol', { class: 'app-rows' }, ...rows.slice(0, n).map((r) => appRow(doc, c, r)));
+  place(root, page(doc, c, 'apps-view', 'apps',
+    h(doc, 'div', { class: 'head' }, h(doc, 'div', { class: 'head-body' },
+      h(doc, 'h1', { class: 'title' }, 'apps'),
+      h(doc, 'p', { class: 'label counts' }, `${plural(total, 'app')} on Ethereum · ${plural(rows.filter((r) => r.recent).length, 'app')} active this week`))),
+    h(doc, 'div', { class: 'chip-rows' },
+      tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter)),
+      tabs('show', [['all', 'all'], ['site', 'with a site'], ['sentences', 'with sentences']], filter, (k) => href(sort, k))),
+    rows.length ? list : h(doc, 'p', { class: 'empty' }, 'no apps like that'),
+    moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })));
+  return { apps: rows.length, total, sort, filter };
+}
+/** An app as one row: small screenshot (when it has one), icon, name, one line, chips, activity. */
+export function appRow(doc, c, r) {
+  const src = [r.addr, ...(r.contracts || [])].map((x) => previewOf(x, c.apps[x], c.media)).find(Boolean) || null;
+  const line = cleanDesc(r.app?.description, r.name, r.app?.name, r.app?.launchSlug);
+  return h(doc, 'li', { class: 'app-row' },
+    src ? h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, '')) : h(doc, 'span', { class: 'shot-sm none', 'aria-hidden': 'true' }),
+    h(doc, 'div', { class: 'app-row-body' },
+      h(doc, 'a', { href: `#/app/${r.addr}`, class: 'name nm' }, appIcon(doc, c.apps, r.addr), h(doc, 'span', null, r.name)),
+      line ? h(doc, 'p', { class: 'line' }, line) : null,
+      h(doc, 'p', { class: 'chips-sm' },
+        h(doc, 'span', { class: `chip-sm${r.site ? ' lit' : ''}` }, 'site'),
+        h(doc, 'span', { class: `chip-sm${r.sentences ? ' lit' : ''}` }, 'sentences'))),
+    h(doc, 'span', { class: 'count label' }, r.recent ? `${r.recent} this week` : 'quiet this week'));
 }
 
 // A ranking with `checking`: the number of first-seen addresses it left out while their
@@ -358,8 +481,7 @@ function topUsersBox(doc, c, addr, feed) {
     const ranked = topUsers(c, feed, p.key);
     const panel = h(doc, 'div', { class: 'top-panel', role: 'tabpanel', id: id(`p-${p.key}`), 'aria-labelledby': id(`t-${p.key}`), hidden: on ? null : '' },
       ranked.length ? h(doc, 'ol', { class: 'top-list' }, ...ranked.map((r, i) => h(doc, 'li', { class: 'top-row' },
-        h(doc, 'span', { class: 'rank label' }, String(i + 1)), avatar(doc, r.addr),
-        walletLink(doc, r.addr, c.names, 'name'),
+        h(doc, 'span', { class: 'rank label' }, String(i + 1)), walletName(doc, r.addr, c.names, 'name'),
         h(doc, 'span', { class: 'count label' }, plural(r.count, 'event')))))
         : h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no wallets in the ${p.label}`),
       ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null);
@@ -436,14 +558,14 @@ function orderedView(doc, c, addr, made, ordered) {
   const out = [];
   if (made.length) {
     const week = c.now - 7 * 24 * 3600;
-    out.push(h(doc, 'section', { class: 'strip made-strip', 'aria-labelledby': 'made-title' },
-      h(doc, 'div', { class: 'strip-head' }, h(doc, 'h2', { class: 'strip-title', id: 'made-title' }, 'apps this wallet made')),
-      h(doc, 'ul', { class: 'cards made-cards' }, ...made.map((a) => appCard(doc, {
+    out.push(h(doc, 'h2', { class: 'section-title' }, 'apps made'),
+      h(doc, 'ul', { class: 'made-cards' }, ...made.map((a) => appCard(doc, {
         addr: a, app: c.apps[a],
-        recent: c.events.filter((e) => lc(e?.app) === a && (num(e.time) ?? 0) >= week && !['Approval', 'ApprovalForAll', 'Transfer', 'BatchMetadataUpdate', 'MetadataUpdate'].includes(e.event)).length,
-      }, c.media)))));
+        recent: c.events.filter((e) => lc(e?.app) === a && (num(e.time) ?? 0) >= week && !HIDDEN_EV.includes(e.event)).length,
+      }, c.media))));
   }
-  out.push(h(doc, 'h2', { class: 'section-title' }, 'jobs ordered from the swarm',
+  if (made.length && ordered && !ordered.length && c.ordersStatus === 'live') return out;
+  out.push(h(doc, 'h2', { class: 'section-title' }, 'jobs ordered',
     ordered ? h(doc, 'span', { class: 'label' }, plural(ordered.length, 'job')) : null));
   if (!ordered) {
     out.push(h(doc, 'p', { class: 'empty' }, c.ordersStatus === 'error' ? 'could not read the orders right now' : 'reading orders…'));
@@ -461,7 +583,7 @@ function orderedView(doc, c, addr, made, ordered) {
   if (note) out.push(note);
   const key = `ordered:${lc(addr)}`;
   const n = shownFor(key);
-  out.push(h(doc, 'ol', { class: 'items orders' }, ...ordered.slice(0, n).map((o) => orderItem(doc, o, c))));
+  out.push(h(doc, 'ol', { class: 'jobs' }, ...ordered.slice(0, n).map((o) => orderItem(doc, o, c))));
   out.push(moreButton(doc, ordered.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }));
   return out;
 }
@@ -484,20 +606,15 @@ function retryOrders(doc, c) {
   return b;
 }
 
-/** "{person} ordered a job from the swarm", the time, a transaction link; the kind and the ask when readable. */
+/** One job: a kind tag, the time and the start of the ask (plain text), a transaction link. */
 export function orderItem(doc, o, c) {
-  const who = lc(o.payer);
-  const person = c.apps[who] ? link(doc, `#/app/${who}`, appName(c.apps, who), 'who') : walletLink(doc, who, c.names);
   const t = txUrl(o.tx);
-  return h(doc, 'li', { class: 'item order', 'data-key': `order:${lc(o.tx)}:${num(o.i) ?? 0}` },
-    h(doc, 'div', { class: 'row' }, avatar(doc, who),
-      h(doc, 'div', { class: 'body' },
-        h(doc, 'p', { class: 'sentence' }, person, ' ordered a job from the swarm'),
-        h(doc, 'p', { class: 'sub' },
-          o.kind ? `${o.kind} · ` : null,
-          h(doc, 'span', { 'data-time': num(o.time), title: `block ${o.block}` }, timeText(o.time, c.now))),
-        typeof o.text === 'string' && o.text ? h(doc, 'p', { class: 'ask' }, o.text) : null)),
-    t ? h(doc, 'p', { class: 'quiet' }, link(doc, t, 'transaction', 'q', true)) : null);
+  const ask = typeof o.text === 'string' && o.text ? o.text.slice(0, 140) : null;
+  return h(doc, 'li', { class: 'job', 'data-key': `order:${lc(o.tx)}:${num(o.i) ?? 0}` },
+    h(doc, 'span', { class: 'tag' }, o.kind || 'job'),
+    h(doc, 'span', { class: 'label', 'data-time': num(o.time), title: `block ${o.block}` }, timeText(o.time, c.now)),
+    ask ? h(doc, 'span', { class: 'ask' }, ask) : null,
+    t ? link(doc, t, 'tx', 'q', true) : null);
 }
 
 function groupLabel(g) {
@@ -519,7 +636,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     made.length ? `made ${plural(made.length, 'app')}` : null,
     plural(did.length, 'event'),
     mints ? plural(mints, 'mint') : null,
-    `in ${plural(groups.filter((g) => g.count).length, 'app')}`,
+    groups.filter((g) => g.count).length ? `in ${plural(groups.filter((g) => g.count).length, 'app')}` : null,
   ].filter(Boolean).join(' · ');
   const head = h(doc, 'div', { class: 'head profile-head' },
     avatar(doc, addr, 'avatar avatar-lg'),
@@ -543,7 +660,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
         g1 ? h(doc, 'span', { class: 'label' }, groupLabel(g1)) : null)];
     const feed = g1 ? g1.feed : [];
     const pg = pageOf(feed.length, pageNo);
-    parts.push(itemsList(doc, feed, c, `nothing in ${name} in this snapshot`, `profile:${addr}:${only}:${pageNo}`, pageNo, `${base}?app=${only}`));
+    parts.push(itemsList(doc, feed, c, `nothing in ${name} in this snapshot`, `profile:${addr}:${only}:${pageNo}`, pageNo, `${base}?app=${only}`, false, { wallet: addr, app: only }));
     place(root, page(doc, c, 'profile-view', label, ...parts));
     return { groups: groups.length, events: did.length, made: made.length, app: only, rows: feed.length, page: pg.pageNo, pages: pg.pages };
   }
@@ -552,16 +669,16 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const tab = (key, text, href) => h(doc, 'a', { href, class: `tab${view === key ? ' on' : ''}`, 'aria-current': view === key ? 'page' : null }, text);
   const ordered = ordersOf(c, addr);
   const toggle = h(doc, 'nav', { class: 'tabs', 'aria-label': 'profile view' },
-    tab('latest', 'latest', base), tab('apps', 'by app', `${base}?view=apps`),
-    ordered && ordered.length ? tab('ordered', 'ordered', `${base}?view=ordered`) : null);
-  if (view === 'ordered') {
+    tab('latest', 'latest', base), did.length ? tab('apps', 'by app', `${base}?view=apps`) : null,
+    (ordered && ordered.length) || made.length ? tab('built', 'built', `${base}?view=built`) : null);
+  if (view === 'built') {
     place(root, page(doc, c, 'profile-view', label, head, toggle, ...orderedView(doc, c, addr, made, ordered)));
-    return { groups: groups.length, events: did.length, made: made.length, view: 'ordered', orders: ordered ? ordered.length : null };
+    return { groups: groups.length, events: did.length, made: made.length, view: 'built', orders: ordered ? ordered.length : null };
   }
   if (view !== 'apps') {
     const feed = buildFeed(made.length ? Object.fromEntries(made.map((a) => [a, c.apps[a]])) : {}, did);
     place(root, page(doc, c, 'profile-view', label, head, toggle,
-      itemsList(doc, feed, c, 'nothing made or done in this snapshot', `profile:${addr}:latest`)));
+      itemsList(doc, feed, c, 'nothing made or done in this snapshot', `profile:${addr}:latest`, 1, null, false, { wallet: addr })));
     return { groups: groups.length, events: did.length, made: made.length, view: 'latest', rows: feed.length };
   }
 
@@ -583,7 +700,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     let built = false;
     const build = () => {
       if (built) return; built = true;
-      const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), grouped.slice(0, GROUP_ROWS), c.apps, c.media, c.names, c.now);
+      const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), grouped.slice(0, GROUP_ROWS), c.apps, c.media, c.names, c.now, { view: { wallet: addr, app: g.app } });
       const rest = grouped.length - GROUP_ROWS;
       body.appendChild(g.feed.length ? ol : h(doc, 'p', { class: 'empty' }, 'nothing yet'));
       body.appendChild(h(doc, 'p', { class: 'quiet group-links' },
@@ -591,8 +708,16 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
         link(doc, `#/app/${g.app}`, `${name} app page`, 'q')));
     };
     if (open) { build(); shown += Math.min(GROUP_ROWS, grouped.length); }
-    const btn = h(doc, 'button', { type: 'button', class: 'group-toggle', 'aria-expanded': String(open), 'aria-controls': bodyId },
-      h(doc, 'span', { class: 'name' }, name), h(doc, 'span', { class: 'label' }, groupLabel(g)));
+    const gapp = c.apps[g.app] || {};
+    const gsrc = previewOf(g.app, gapp, c.media);
+    const gline = cleanDesc(gapp.description, name, gapp.name, gapp.launchSlug);
+    const btn = h(doc, 'button', { type: 'button', class: 'group-toggle app-row', 'aria-expanded': String(open), 'aria-controls': bodyId },
+      gsrc ? h(doc, 'span', { class: 'shot-sm' }, img(doc, gsrc, '')) : h(doc, 'span', { class: 'shot-sm none', 'aria-hidden': 'true' }),
+      h(doc, 'span', { class: 'app-row-body' },
+        h(doc, 'span', { class: 'name nm' }, appIcon(doc, c.apps, g.app), h(doc, 'span', null, name)),
+        gline ? h(doc, 'span', { class: 'line' }, gline) : null),
+      h(doc, 'span', { class: 'count label' }, groupLabel(g)),
+      h(doc, 'span', { class: 'arrow', 'aria-hidden': 'true' }, '▾'));
     btn.addEventListener?.('click', () => {
       const now = btn.getAttribute('aria-expanded') !== 'true';
       if (now) { build(); body.removeAttribute('hidden'); } else body.setAttribute('hidden', '');
@@ -679,7 +804,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
   setTitle(doc, who === 'builders' ? 'builders' : 'people');
   const p = PERIODS.find((x) => x.key === period) || PERIODS[1];
   const kindSwitch = h(doc, 'nav', { class: 'tabs who-tabs', 'aria-label': 'who' },
-    ...[['users', 'users'], ['builders', 'builders']].map(([k, text]) => h(doc, 'a', { href: peopleHref(k, p.key),
+    ...[['users', 'top users'], ['builders', 'builders']].map(([k, text]) => h(doc, 'a', { href: peopleHref(k, p.key),
       class: `tab${k === who ? ' on' : ''}`, 'aria-current': k === who ? 'page' : null }, text)));
   const periodTabs = h(doc, 'nav', { class: 'tabs', 'aria-label': 'period' },
     ...PERIODS.map((x) => h(doc, 'a', { href: peopleHref(who, x.key),
@@ -705,8 +830,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
         const kinds = [...r.kinds.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1)).slice(0, 3);
         list.appendChild(h(doc, 'li', { class: 'person' },
           h(doc, 'span', { class: 'rank label' }, String(i + 1)),
-          avatar(doc, r.addr),
-          h(doc, 'div', { class: 'person-body' }, walletLink(doc, r.addr, c.names, 'name'),
+          h(doc, 'div', { class: 'person-body' }, walletName(doc, r.addr, c.names, 'name'),
             kinds.length ? h(doc, 'p', { class: 'apps-line' }, kinds.map(([k, v]) => `${k} ${v}`).join(' · ')) : null),
           h(doc, 'span', { class: 'count label' }, plural(r.count, 'job'))));
       });
@@ -732,14 +856,13 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
       const appsLine = h(doc, 'p', { class: 'apps-line' });
       top.forEach(([a, k], j) => {
         if (j) appsLine.appendChild(doc.createTextNode(' · '));
-        appsLine.appendChild(link(doc, `#/app/${a}`, appName(c.apps, a), 'name'));
+        appsLine.appendChild(appNameMark(doc, c.apps, a, appName(c.apps, a), 'name'));
         appsLine.appendChild(doc.createTextNode(` ${k}`));
       });
       if (r.apps.size > 3) appsLine.appendChild(doc.createTextNode(` · +${r.apps.size - 3} more`));
       list.appendChild(h(doc, 'li', { class: 'person' },
         h(doc, 'span', { class: 'rank label' }, String(i + 1)),
-        avatar(doc, r.addr),
-        h(doc, 'div', { class: 'person-body' }, walletLink(doc, r.addr, c.names, 'name'), appsLine),
+        h(doc, 'div', { class: 'person-body' }, walletName(doc, r.addr, c.names, 'name'), appsLine),
         h(doc, 'span', { class: 'count label' }, `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)));
     });
   }
@@ -758,6 +881,7 @@ export function route(hash, root, state) {
   if (r.page === 'app') renderApp(root, state, r.addr, r.pageNo);
   else if (r.page === 'profile') renderProfile(root, state, r.addr, r.pageNo, r.app || null, r.view);
   else if (r.page === 'people') renderPeople(root, state, r.period, r.who);
+  else if (r.page === 'apps') renderApps(root, state, r.sort, r.filter);
   else {
     const c = ctx(state);
     setTitle(doc, 'not found');
@@ -773,7 +897,7 @@ export function register(win = globalThis) {
   if (!win) return null;
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   ns.route = route;
-  ns.views = { renderApp, renderProfile, renderPeople, rankPeople, rankBuilders, topUsers, ordersOf, profileData, appData, parseRoute, attributedPerson, makerOf, pageOf };
+  ns.views = { renderApps, appRows, renderApp, renderProfile, renderPeople, rankPeople, rankBuilders, topUsers, ordersOf, profileData, appData, parseRoute, attributedPerson, makerOf, pageOf };
   if (typeof ns.redraw === 'function') { try { ns.redraw(); } catch { /* home redraws on its own */ } }
   return ns;
 }
