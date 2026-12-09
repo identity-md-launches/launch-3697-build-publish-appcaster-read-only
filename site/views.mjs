@@ -516,7 +516,7 @@ export function renderApps(root, state, sort = 'active', filter = 'all', period 
   if (filter === 'site') rows = rows.filter((r) => r.site);
   // sites (data/sites.json, read on this page only): a hosted site linked to no app
   const sd = sitesData();
-  const siteRows = filter === 'all' || filter === 'sites' ? (sd?.sites || []).map((x) => ({ ...x, isSite: true, recent: 0, n: x.last ?? 0 })) : [];
+  const siteRows = filter === 'all' || filter === 'sites' ? (sd?.sites || []).map((x) => ({ ...x, isSite: true, recent: 0 })) : [];
   if (filter === 'sites') rows = [];
   const by = { active: (x, y) => (y.recent - x.recent) || (y.n - x.n), new: (x, y) => (y.n - x.n),
     az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
@@ -578,9 +578,12 @@ const ARTIFACT = (hash) => (/^[0-9a-f]{64}$/.test(hash || '') ? `https://api.imd
 const dateText = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 10) : 'date unknown');
 /** A site as one list row: the small screenshot (or the full one, loaded only when the row scrolls into view). */
 export function siteRow(doc, c, r) {
-  const src = r.thumb || ARTIFACT(r.shot);
-  const pic = src ? img(doc, src, '') : null;
+  const full = !r.thumb && ARTIFACT(r.shot);
+  const src = r.thumb || full;
+  const pic = src ? img(doc, r.thumb || TRANSPARENT, '') : null;
   if (pic) { pic.setAttribute?.('loading', 'lazy'); pic.setAttribute?.('decoding', 'async'); }
+  // an older site has no small copy: its full screenshot is asked for only once the row is in view
+  if (pic && full) whenSeen(pic, () => pic.setAttribute('src', full));
   return h(doc, 'li', { class: 'app-row site-list-row' },
     pic ? h(doc, 'a', { href: `#/site/${r.host}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, pic)
       : h(doc, 'a', { href: `#/site/${r.host}`, class: 'shot-sm shot-icon', tabindex: '-1', 'aria-hidden': 'true' }, swarmMarkOrNull(doc)),
@@ -590,6 +593,14 @@ export function siteRow(doc, c, r) {
     h(doc, 'span', { class: 'count label' }, `${r.n} ${r.n === 1 ? 'version' : 'versions'}`));
 }
 function swarmMarkOrNull(doc) { return h(doc, 'span', { class: 'mark-lg' }); }
+const TRANSPARENT = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+let seenIO = null; const seenFns = new WeakMap();
+/** Runs fn once, when el first intersects the viewport (at once where IntersectionObserver is missing). */
+export function whenSeen(el, fn) {
+  if (typeof IntersectionObserver !== 'function') { fn(); return; }
+  seenIO ||= new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { seenIO.unobserve(e.target); const f = seenFns.get(e.target); seenFns.delete(e.target); f?.(); } });
+  seenFns.set(el, fn); seenIO.observe(el);
+}
 /** A site's page: screenshot, name, open site, made by, first published, number of versions, the versions. */
 export function renderSite(root, state, host) {
   const doc = root.ownerDocument;
@@ -601,10 +612,11 @@ export function renderSite(root, state, host) {
   if (!s) { place(root, page(doc, c, 'site-view', 'site', h(doc, 'p', { class: 'empty' }, 'no site with that address in the list'), h(doc, 'div', { class: 'links pad' }, link(doc, '#/apps?filter=sites', 'all sites', 'btn')))); return { site: null }; }
   const full = ARTIFACT(s.shot);
   const vs = [...s.versions].reverse();
+  const known = s.n <= s.versions.length;
   place(root, page(doc, c, 'site-view site-page', s.name,
     h(doc, 'div', { class: 'head' }, h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, s.name),
-      h(doc, 'p', { class: 'label counts' }, `site · ${s.n} ${s.n === 1 ? 'version' : 'versions'} · first published ${dateText(s.first)}`))),
+      h(doc, 'p', { class: 'label counts' }, `site · ${s.n} ${s.n === 1 ? 'version' : 'versions'} · ${known ? 'first published' : 'oldest version read'} ${dateText(s.first)}`))),
     full ? h(doc, 'figure', { class: 'pic' }, img(doc, full, `screenshot of ${s.name}`, 'shot-full')) : null,
     h(doc, 'p', { class: 'quiet pad' }, link(doc, s.url, 'open site', 'btn', true)),
     s.maker ? h(doc, 'p', { class: 'sentence pad' }, 'made by ', walletLink(doc, s.maker, c.names)) : null,
@@ -1088,15 +1100,21 @@ export function rankBuilders(state, period = 'all') {
     for (const o of fresh) {
       const who = lc(o?.payer);
       if (!ADDR_LC.test(who) || c.apps[who] || (c.orderContracts instanceof Set && c.orderContracts.has(who))) continue;
-      const r = rows.get(who) || { addr: who, made: [], jobs: 0, count: 0, last: -1 };
+      const r = rows.get(who) || { addr: who, made: [], sites: 0, jobs: 0, count: 0, last: -1 };
       r.jobs++; r.count = r.jobs; r.last = Math.max(r.last ?? -1, num(o.time) ?? -1);
       rows.set(who, r);
     }
-    return Object.assign([...rows.values()].sort((x, y) => (y.made.length - x.made.length) || (y.jobs - x.jobs) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)), { checking: 0 });
+    return Object.assign([...rows.values()].sort(byBuilder), { checking: 0 });
   }
   const map = new Map();
   const ok = rankableWallets(c);
-  const row = (who) => map.get(who) || (map.set(who, { addr: who, made: [], orders: 0, explorer: 0, kinds: new Map(), last: -1 }), map.get(who));
+  const row = (who) => map.get(who) || (map.set(who, { addr: who, made: [], sites: 0, orders: 0, explorer: 0, kinds: new Map(), last: -1 }), map.get(who));
+  // hosted sites linked to no app, counted by the date of their first publication for the wallet that ordered it
+  for (const [w, ts] of Object.entries(siteMakersOf(state))) {
+    if (!ok(lc(w))) continue;
+    const n = ts.filter((t) => inP(num(t))).length;
+    if (n) { const r = row(lc(w)); r.sites = n; r.last = Math.max(r.last, ...ts.map((t) => num(t) ?? -1)); }
+  }
   for (const g of appGroups(c.apps)) {
     const maker = g.contracts.map((k) => makerOf(c.apps[k])).find(Boolean);
     if (!maker || !ok(maker)) continue;
@@ -1120,12 +1138,16 @@ export function rankBuilders(state, period = 'all') {
   }
   ok.flush();
   const list = [...map.values()].map((r) => { const n = builtJobs(r.addr, c.orders).filter((j) => since == null || inP(num(j.time))).length; return { ...r, jobs: n, count: n }; })
-    .filter((r) => r.made.length || r.jobs);
-  return withChecking(list.sort((x, y) => (y.made.length - x.made.length) || (y.jobs - x.jobs) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)), ok);
+    .filter((r) => r.made.length || r.sites || r.jobs);
+  return withChecking(list.sort(byBuilder), ok);
 }
-/** "2 apps · 11 jobs" */
+/** Builders: apps made, then sites published, then jobs ordered. */
+export const byBuilder = (x, y) => (y.made.length - x.made.length) || ((y.sites || 0) - (x.sites || 0)) || (y.jobs - x.jobs) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1);
+/** { wallet: [first-publication times of its sites] }: worked out at build time (scripts/split.mjs). */
+function siteMakersOf(state) { return state?.siteMakers || state?.pre?.people?.siteMakers || {}; }
+/** "2 apps · 3 sites · 11 jobs" */
 export function builderCount(r) {
-  return [r.made?.length ? plural(r.made.length, 'app') : null, r.jobs ? plural(r.jobs, 'job') : null].filter(Boolean).join(' · ') || '0 jobs';
+  return [r.made?.length ? plural(r.made.length, 'app') : null, r.sites ? plural(r.sites, 'site') : null, r.jobs ? plural(r.jobs, 'job') : null].filter(Boolean).join(' · ') || '0 jobs';
 }
 
 /**
@@ -1165,7 +1187,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
     const head = h(doc, 'div', { class: 'head' },
       h(doc, 'div', { class: 'head-body' },
         h(doc, 'h1', { class: 'title' }, 'people'),
-        h(doc, 'p', { class: 'caption' }, `${plural(ranked.length, 'builder')}, ${p.label} · ranked by apps made (by launch date), then by jobs ordered from the swarm`)));
+        h(doc, 'p', { class: 'caption' }, `${plural(ranked.length, 'builder')}, ${p.label} · ranked by apps made (by launch date), then by sites published, then by jobs ordered from the swarm`)));
     const key = `builders:${p.key}`;
     const n = shownFor(key);
     let list;

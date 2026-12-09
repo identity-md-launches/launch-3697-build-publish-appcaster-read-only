@@ -34,6 +34,39 @@ price.
     for the rest of a ranking). The live read starts after the first items are drawn and keeps its cursor and
     finds in IndexedDB.
 
+## Revision 9: findings from the review of the feed pass (this job)
+
+Per-finding answers are in `.imd-responses.json`. In short:
+
+- **Fixed and checked in Chromium (390 and 320 px, built `dist/` served through Playwright routing):**
+  - Site rows no longer overflow: `scrollWidth` equals the viewport on `#/apps?filter=sites` and `?filter=apps`.
+  - Site rows show their version count ("8 versions"), not a timestamp.
+  - Builders count sites ("7 apps · 2 sites · 98 jobs") and rank by apps, then sites, then jobs. The site counts come from `people.json` `siteMakers`, built in `scripts/split.mjs`.
+- **Fixed in source:**
+  - A status sentence in the explorer's name column is replaced by the host label ("appcaster").
+  - A site page says "oldest version read" when its version list is incomplete.
+  - Feed update rows say "today" only for the current UTC day and "on December 5" otherwise. An update whose count is unknown says "was updated on {date}".
+  - Site and work rows are no longer cut at 200: the newest 200 stay in `data/swarm-feed.json` and the rest go to `data/swarm/{n}.json`, 300 rows a page.
+  - An old site row asks for its full screenshot only when the row intersects the viewport.
+- **Rewritten but not yet reflected in `dist/`:** `scripts/sites.mjs`.
+  - What changed:
+    - It reads each project's full version list (`project.versions` on `api.imd.fun/jobs/{id}`).
+    - It links apps by steps (a), (b) and (c). Step (c) walks a site's cid with `?format=dag-json` and scans every text file; a site that names contracts of exactly one launch is linked to it.
+    - It takes Playwright screenshots of app sites that have no preview.
+    - It classifies work by the explorer's "Published · {kind}" heading, so a video's poster is never counted as a picture.
+    - It retries on 429/503.
+  - Why it is not in the export: the crawl was stopped at this machine's 10-minute command limit before it wrote `site/sites.json`. The export still holds the previous crawl's data: 9 of 210 apps with a site, Paper Route, IMDuel and Hamster Vault unlinked, and the old work kinds.
+  - To finish it: run `APPCASTER_CACHE=/some/dir PLAYWRIGHT=/path/to/playwright node scripts/sites.mjs`, then `npm run build`.
+- **Descriptions:** Paper Route, Hamster Vault and Shift Token now have one-line descriptions in `site/apps.json`. In the browser check, the Paper Route app page did not show the line yet.
+- **Not done (ran out of turns):**
+  - tokenURI re-read and a picture cache keyed by image address (stale door cards).
+  - Folding open, word and paint events into one item.
+  - Merging the live sites call into the site catalogue.
+  - JSON-RPC batching and the IndexedDB transaction cache.
+  - Reduced previews for live artwork in the feed.
+  - The Paper Route issue number from the token's name.
+- **Checks:** `npm ci` exit 0; `npm run build` exit 0 (`file count` under 4,000); `npm run typecheck` exit 0; `npm test` 136 pass, 0 fail. The design probe (`taste.mjs`) was not re-run for this revision.
+
 ## Feed pass: folded pictures, sites and swarm work (this job)
 
 What was done, what was left out, and how it was checked. Nothing was published; the IMD plane hosts the committed `dist/` (1,989 files, build limit 4,000).

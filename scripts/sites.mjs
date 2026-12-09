@@ -34,12 +34,14 @@ const plain = (s) => unescape(String(s).replace(/<!-- -->/g, '').replace(/<[^>]*
 const host = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return null; } };
 const ID = /^[0-9a-f-]{36}$/;
 
-async function get(url, tries = 3) {
+async function get(url, tries = 8) {
   for (let i = 0; i < tries; i++) {
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(40000), headers: { 'user-agent': 'appcaster-build' } });
       if (r.ok) return url.includes('/artifacts/') ? Buffer.from(await r.arrayBuffer()) : await r.text();
       if (r.status === 404) return null;
+      // the api and the explorer answer 429/503 with a retry-after when read too fast
+      if (r.status === 429 || r.status === 503) { await new Promise((s) => setTimeout(s, 1000 * Math.min(60, Number(r.headers.get('retry-after')) || 2 * (i + 1)))); continue; }
     } catch { /* retry */ }
     await new Promise((s) => setTimeout(s, 1000 * (i + 1)));
   }
@@ -65,7 +67,10 @@ export function jobRecord(j) {
     orderer: /^0x[0-9a-fA-F]{40}$/.test(j.paidBy || '') ? j.paidBy.toLowerCase() : null,
     at: Number.isFinite(t) ? t : null, prev: ID.test(j.parentJobId || '') ? j.parentJobId : null,
     project: j.project?.id ?? null, head: ID.test(j.project?.head || '') ? j.project.head : null,
-    site: site ? { host: host(site.url), url: site.url.replace(/\/+$/, ''), shot: site.previewHash || null, at: Math.floor(Date.parse(site.namedAt || site.createdAt) / 1000) || null } : null,
+    site: site ? { host: host(site.url), url: site.url.replace(/\/+$/, ''), shot: site.previewHash || null, cid: site.cid || null, label: site.label || null, at: Math.floor(Date.parse(site.namedAt || site.createdAt) / 1000) || null } : null,
+    // the project's versions, as the explorer's "v1 of 3" links list them: [jobId, created, state]
+    versions: (j.project?.versions || []).filter((v) => ID.test(v?.jobId || '')).map((v) => [v.jobId, Math.floor(Date.parse(v.createdAt) / 1000) || null, String(v.state || '')]),
+    video: files.some((f) => /^video\//.test(f.mediaType || '')),
     launch: Boolean(j.launch?.id || j.launch?.requested), oracle: Boolean(j.oracleRequestId) || /oracle/i.test(j.template || ''),
     pics: files.filter((f) => /^image\//.test(f.mediaType || '')).map((f) => f.hash),
     files: files.length, delivered: Boolean(j.delivery?.deliveredAt || j.delivery?.repoUrl || files.length),
@@ -79,7 +84,7 @@ function job(id) {
   if (!ID.test(id || '')) return Promise.resolve(null);
   if (!jobMemo.has(id)) jobMemo.set(id, (async () => {
     const f = CACHE ? join(CACHE, 'jobs', `${id}.json`) : null;
-    if (f && existsSync(f)) return JSON.parse(await readFile(f, 'utf8'));
+    if (f && existsSync(f)) { const c = JSON.parse(await readFile(f, 'utf8')); if (c.versions) return c; }
     // CACHE_ONLY=1: only job records already in the cache (the api answers 429 when read too fast)
     if (process.env.CACHE_ONLY === '1') return null;
     const txt = await get(`${API}/jobs/${id}`);
@@ -92,16 +97,29 @@ function job(id) {
   })());
   return jobMemo.get(id);
 }
-/** Every job of a project, oldest first: from the project's head back through each parent. */
-async function project(id, max = 60) {
+/** Every version of a job's project, oldest first, each as its own record (the project's version list
+ * comes with the job record, so one read per version; a version whose record cannot be read keeps
+ * the list's date and state). */
+async function versionsOf(id, max = 80) {
   const start = await job(id);
   if (!start) return [];
-  const out = []; let p = start.head || start.id; const seen = new Set();
-  while (p && !seen.has(p) && out.length < max) { seen.add(p); const j = await job(p); if (!j) break; out.unshift(j); p = j.prev; }
-  if (!out.some((j) => j.id === start.id)) out.push(start);
-  return out;
+  const list = start.versions.length ? start.versions.slice(-max) : [[start.id, start.at, start.state]];
+  const recs = await Promise.all(list.map(([v]) => (v === start.id ? start : job(v))));
+  return recs.map((r, i) => r || { id: list[i][0], at: list[i][1], state: list[i][2], missing: true })
+    .sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
 }
 const siteOf = (j) => j?.site?.host ?? null;
+/** The explorer job page's "Published · {kind}" heading (null when the page has none). */
+async function publishedKind(id) {
+  const f = CACHE ? join(CACHE, 'jobs', `${id}.kind`) : null;
+  if (f && existsSync(f)) return (await readFile(f, 'utf8')) || null;
+  if (process.env.CACHE_ONLY === '1') return null;
+  const html = await get(`${EXPLORER}/jobs/${id}`);
+  if (html == null) return null;
+  const k = /<h2>Published · ([^<]{1,40})<\/h2>/.exec(html)?.[1]?.trim() || '';
+  if (f) await writeFile(f, k);
+  return k || null;
+}
 
 if (CACHE) await mkdir(join(CACHE, 'jobs'), { recursive: true });
 
@@ -136,52 +154,96 @@ const apiRes = JSON.parse((await get(`${API}/sites`)) || '{"sites":[]}');
 const apiRows = (apiRes.sites || []).filter((r) => r && r.status === 'named' && r.url);
 const buildBlock = Math.max(0, ...apiRows.map((r) => Number(r.blockNumber) || 0));
 console.log('api /sites:', (apiRes.sites || []).length, 'rows,', apiRows.length, 'named; newest block', buildBlock);
+// sites the api lists that the explorer list does not have yet (the head of a supersededBy chain)
+for (const r of apiRows) {
+  const h = host(r.url); if (!h || listed.has(h) || r.supersededBy) continue;
+  listed.set(h, { url: `https://${h}`, name: '', label: r.label || null, jobId: r.jobId, at: Math.floor(Date.parse(r.namedAt || r.createdAt) / 1000) || null, updates: 0, previewHash: r.previewHash || null, cid: r.cid || null });
+}
 
 // ---------- 2 apps -> sites ----------
-// launches: lead contract per launch number
+// launches: contracts per launch number
 const launchLead = new Map();
+const contractLaunch = new Map(); // contract -> launch number
 for (const [addr, a] of Object.entries(apps)) {
   const n = a?.launchNumber; if (n == null) continue;
   if (!launchLead.has(n)) launchLead.set(n, []);
   launchLead.get(n).push(addr.toLowerCase());
+  contractLaunch.set(addr.toLowerCase(), n);
 }
 const before = new Set([...launchLead.entries()].filter(([, cs]) => cs.some((c) => /^https:\/\//.test(apps[c]?.siteUrl || ''))).map(([n]) => n));
-const appSite = new Map(); // launchNumber -> {host, how}
-const projectOf = new Map(); // project id -> launchNumber
+const appSite = new Map(); // launchNumber -> {host, how, job}
+const jobLaunch = new Map(); // job id of a launch's project -> launch number
 const launchJobs = new Set();
-await pool([...launchLead.keys()], 24, async (n) => {
+// (a) the launch job's project: the newest version with a hosted site gives the app's site
+await pool([...launchLead.keys()], 6, async (n) => {
   const L = makers.launches?.[n];
   if (!L?.job) return;
-  const jobs = await project(L.job);
-  for (const j of jobs) { launchJobs.add(j.id); if (j.project) projectOf.set(j.project, n); }
+  const jobs = await versionsOf(L.job);
+  for (const j of jobs) { launchJobs.add(j.id); jobLaunch.set(j.id, n); }
   const withSite = [...jobs].reverse().find((j) => siteOf(j));
   if (withSite) appSite.set(n, { host: siteOf(withSite), how: 'a', job: withSite.id });
 });
-console.log('apps linked by (a):', appSite.size);
+console.log('apps linked by (a):', appSite.size, '· job records fetched:', fetched);
 
 // ---------- sites: versions and makers ----------
 const siteRecs = [];
-const order = [...listed.keys()];
-await pool([...listed.entries()], 24, async ([h, r]) => {
-  // versions are walked for the 200 newest sites; older ones keep the explorer's update count
-  const jobs = order.indexOf(h) < THUMBS ? await project(r.jobId, 40) : [await job(r.jobId)].filter(Boolean);
-  const latest = jobs.find((j) => j.id === r.jobId) || null;
-  const versions = jobs.filter((j) => siteOf(j) === h).map((j) => ({ job: j.id, at: j.site?.at ?? j.at }));
-  if (!versions.length) versions.push({ job: r.jobId, at: r.at });
-  // (b) the site's job belongs to an app's project
-  const app = latest?.project && projectOf.has(latest.project) ? projectOf.get(latest.project) : null;
-  if (app != null && !appSite.has(app)) appSite.set(app, { host: h, how: 'b', job: r.jobId });
-  siteRecs.push({ host: h, url: r.url, name: r.name || h, maker: latest?.orderer ?? null, job: r.jobId,
-    at: r.at, updates: r.updates, shot: r.previewHash || latest?.site?.shot || null, versions, app });
+await pool([...listed.entries()], 6, async ([h, r]) => {
+  const latest = await job(r.jobId);
+  const all = await versionsOf(r.jobId);
+  // a version of the site: a version of its project that hosted this host (or, when its record could not
+  // be read, a completed one); the explorer's own update count is kept when it is larger
+  const versions = all.filter((j) => siteOf(j) === h || (j.missing && j.state === 'completed'))
+    .map((j) => ({ job: j.id, at: j.site?.at ?? j.at, by: j.orderer ?? null, shot: j.site?.shot ?? null }));
+  if (!versions.some((v) => v.job === r.jobId)) versions.push({ job: r.jobId, at: latest?.site?.at ?? r.at, by: latest?.orderer ?? null, shot: r.previewHash || latest?.site?.shot || null });
+  versions.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  // (b) a version of the site is a job of an app's project
+  const linked = all.map((j) => jobLaunch.get(j.id)).find((n) => n != null) ?? null;
+  if (linked != null && !appSite.has(linked)) appSite.set(linked, { host: h, how: 'b', job: r.jobId });
+  const cid = latest?.site?.cid || r.cid || null;
+  siteRecs.push({ host: h, url: r.url, name: r.name, label: latest?.site?.label || r.label || null, maker: latest?.orderer ?? null, job: r.jobId,
+    at: r.at, updates: r.updates, shot: r.previewHash || latest?.site?.shot || null, versions, app: linked, cid,
+    walked: Boolean(latest && latest.versions.length) });
 });
-// sites the api lists that the explorer list does not have yet
-for (const r of apiRows) {
-  const h = host(r.url); if (!h || listed.has(h) || r.supersededBy) continue;
-  const j = await job(r.jobId);
-  siteRecs.push({ host: h, url: `https://${h}`, name: r.label || h, maker: j?.orderer ?? null, job: r.jobId,
-    at: Math.floor(Date.parse(r.namedAt || r.createdAt) / 1000), updates: 0, shot: r.previewHash, versions: [{ job: r.jobId, at: j?.at ?? null }], app: j?.project && projectOf.has(j.project) ? projectOf.get(j.project) : null });
+console.log('apps linked after (b):', appSite.size, '· job records fetched:', fetched);
+
+// (c) every text file of a remaining site's cid, scanned for a known app contract address. A site whose
+// files name contracts of exactly one launch is that launch's site; a site naming several launches (a
+// catalogue such as appcaster itself) is linked to none.
+const GATEWAY = 'https://imd-ipfs.xyz/ipfs';
+const TEXT = /\.(html?|m?js|json|css|txt|md|svg|xml|webmanifest)$/i;
+async function cidText(cid, path = '', depth = 0, budget = { files: 80 }) {
+  const dir = await get(`${GATEWAY}/${cid}${path}/?format=dag-json`);
+  let links = [];
+  try { links = JSON.parse(dir || '{}').Links || []; } catch { links = []; }
+  let text = '';
+  for (const l of links) {
+    if (budget.files <= 0) break;
+    const p = `${path}/${l.Name}`;
+    if (TEXT.test(l.Name) && (l.Tsize || 0) < 4_000_000) { budget.files--; text += (await get(`${GATEWAY}/${cid}${p}`)) || ''; }
+    else if (!/\.[a-z0-9]{2,5}$/i.test(l.Name) && depth < 4 && l.Name !== 'node_modules') text += await cidText(cid, p, depth + 1, budget);
+  }
+  return text;
 }
-console.log('apps linked after (b):', appSite.size, '· job pages fetched:', fetched);
+const linkedNow = () => new Set([...appSite.values()].map((x) => x.host));
+const toScan = siteRecs.filter((s) => s.cid && s.app == null && !linkedNow().has(s.host));
+let scanned = 0;
+await pool(toScan, 6, async (s) => {
+  const f = CACHE ? join(CACHE, 'jobs', `scan-${s.cid}.json`) : null;
+  let found = null;
+  if (f && existsSync(f)) found = JSON.parse(await readFile(f, 'utf8'));
+  else if (process.env.CACHE_ONLY !== '1') {
+    const text = (await cidText(s.cid)).toLowerCase();
+    found = [...new Set([...text.matchAll(/0x[0-9a-f]{40}/g)].map((m) => contractLaunch.get(m[0])).filter((n) => n != null))];
+    if (f) await writeFile(f, JSON.stringify(found));
+  }
+  if (!found) return;
+  scanned++;
+  if (found.length === 1 && !appSite.has(found[0])) { appSite.set(found[0], { host: s.host, how: 'c', job: s.job }); s.app = found[0]; }
+});
+console.log('site cids scanned (c):', scanned, 'of', toScan.length, '· apps linked after (c):', appSite.size);
+
+// a long sentence in the explorer's name column (a job's status line) is not a name: the site's label is
+for (const s of siteRecs) if (!s.name || s.name.length > 48 || /^the export|;/.test(s.name)) s.name = (s.label || s.host.split('.')[0]).replace(/-what-people-make-and-m$/, '');
 
 // ---------- 3 other swarm work ----------
 const siteJobs = new Set(siteRecs.flatMap((s) => s.versions.map((v) => v.job)));
@@ -189,29 +251,30 @@ const kinds = {};
 const work = [];
 const allJobs = [];
 for (const [w, list] of Object.entries(jobsFile.wallets || {})) for (const j of list) allJobs.push({ ...j, wallet: w });
-// what each job template publishes, as the explorer's "Published · {kind}" heading names it
-const KIND = { 'skill:create-image': 'Image', 'skill:create-video': 'Video', 'skill:research-report': 'Report', audit: 'Audit report' };
-await pool(allJobs, 24, async (o) => {
+await pool(allJobs, 6, async (o) => {
   if (launchJobs.has(o.id) || siteJobs.has(o.id)) return;
   const j = await job(o.id);
   if (!j) return;
-  const kind = j.site ? 'Site' : j.launch ? 'Contract' : j.oracle ? 'Oracle answer' : KIND[j.template] || (j.delivered ? 'Code' : null);
-  if (kind) kinds[kind] = (kinds[kind] || 0) + 1;
-  if (j.state !== 'completed' || j.site || j.launch || j.oracle || !j.delivered) return;
-  const picture = /Image|Video/.test(kind || '') && j.pics.length ? j.pics[0] : null;
-  const report = /report/i.test(kind || '');
+  if (j.site || j.launch || j.oracle) { const k = j.site ? 'Site' : j.launch ? 'Contract' : 'Oracle answer'; kinds[k] = (kinds[k] || 0) + 1; return; }
+  if (j.state !== 'completed' || !j.delivered) return;
+  // what the job published, as its explorer page's "Published · {kind}" heading names it
+  const kind = await publishedKind(j.id);
+  if (!kind) return;
+  kinds[kind] = (kinds[kind] || 0) + 1;
+  // a picture row: a job that published images and no video (a video's poster is not a picture)
+  const picture = !j.video && j.pics.length && /image|picture|media/i.test(kind) ? j.pics[0] : null;
+  const report = /report/i.test(kind);
   if (!picture && !report) return;
   work.push({ job: j.id, kind: picture ? 'picture' : 'report', what: kind, title: (j.title || o.title || '').slice(0, 300),
     orderer: j.orderer || o.wallet, at: j.at ?? o.at, pic: picture });
 });
 work.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-console.log('published kinds:', JSON.stringify(kinds), '· work rows:', work.length, '· job pages fetched:', fetched);
+console.log('published kinds:', JSON.stringify(kinds), '· work rows:', work.length, '· job records fetched:', fetched);
 
 // ---------- app sites and the sites list ----------
 const byHost = new Map(siteRecs.map((s) => [s.host, s]));
 const appSites = {};
 for (const [n, l] of appSite) {
-  const lead = launchLead.get(n)?.[0]; if (!lead) continue;
   const s = byHost.get(l.host);
   appSites[n] = { url: s?.url || `https://${l.host}`, host: l.host, how: l.how, shot: s?.shot ?? null, job: s?.job ?? l.job };
 }
@@ -223,8 +286,36 @@ const after = new Set([...before, ...Object.keys(appSites).map(Number)]);
 // ---------- 4 small screenshots ----------
 let sharp = null; try { sharp = (await import('sharp')).default; } catch { /* no thumbs */ }
 const thumbDir = resolve(root, 'site/media/sites');
-console.log('job records fetched:', fetched);
 await mkdir(thumbDir, { recursive: true });
+const small = async (buf, f) => {
+  let q = 60; let out;
+  do { out = await sharp(buf).resize({ width: 320, withoutEnlargement: true }).webp({ quality: q }).toBuffer(); q -= 15; } while (out.length > 30000 && q > 10);
+  await writeFile(f, out);
+};
+// an app's site with no preview in the lists: a real screenshot of the live site, taken here in a browser
+// (PLAYWRIGHT=/path/to/playwright; skipped, and named in the build log, when no browser is available)
+const noShot = Object.values(appSites).filter((s) => !s.shot);
+let shotsTaken = 0;
+if (noShot.length && sharp) {
+  let pw = null; try { pw = await import(process.env.PLAYWRIGHT || 'playwright'); } catch { pw = null; }
+  if (pw) {
+    const browser = await (pw.chromium || pw.default.chromium).launch();
+    for (const s of noShot) {
+      const f = join(thumbDir, `${s.host.replace(/[^a-z0-9.-]/g, '')}.webp`);
+      try {
+        if (!existsSync(f)) {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          await page.goto(s.url, { waitUntil: 'load', timeout: 45000 });
+          await page.waitForTimeout(3000);
+          await small(await page.screenshot({ type: 'png' }), f);
+          await page.close();
+        }
+        s.thumb = `media/sites/${s.host.replace(/[^a-z0-9.-]/g, '')}.webp`; shotsTaken++;
+      } catch (e) { console.log('screenshot failed:', s.url, e.message.slice(0, 80)); }
+    }
+    await browser.close();
+  } else console.log('no browser: app sites without a preview keep no screenshot:', noShot.map((s) => s.host).join(', '));
+}
 const want = [...sites.slice(0, THUMBS).map((s) => s.shot), ...Object.values(appSites).map((s) => s.shot), ...work.filter((w) => w.pic).slice(0, 60).map((w) => w.pic)].filter(Boolean);
 const thumbs = {};
 await pool([...new Set(want)], 6, async (hash) => {
@@ -233,19 +324,18 @@ await pool([...new Set(want)], 6, async (hash) => {
     if (!sharp) return;
     const buf = await get(`${API}/artifacts/${hash}`);
     if (!buf || typeof buf === 'string') return;
-    try {
-      let q = 60; let out;
-      do { out = await sharp(buf).resize({ width: 320, withoutEnlargement: true }).webp({ quality: q }).toBuffer(); q -= 15; } while (out.length > 30000 && q > 10);
-      await writeFile(f, out);
-    } catch { return; }
+    try { await small(buf, f); } catch { return; }
   }
   thumbs[hash] = `media/sites/${hash.slice(0, 16)}.webp`;
 });
 
 const out = {
   source: `${API}/sites + ${EXPLORER}/sites`, readAt: new Date().toISOString(), buildBlock,
-  counts: { appsWithSiteBefore: before.size, appsWithSiteAfter: after.size, launches: launchLead.size, sites: sites.length, linkedByA: [...appSite.values()].filter((x) => x.how === 'a').length, linkedByB: [...appSite.values()].filter((x) => x.how === 'b').length },
-  kinds, appSites, sites, work, thumbs,
+  counts: { appsWithSiteBefore: before.size, appsWithSiteAfter: after.size, launches: launchLead.size, sites: sites.length,
+    linkedByA: [...appSite.values()].filter((x) => x.how === 'a').length, linkedByB: [...appSite.values()].filter((x) => x.how === 'b').length,
+    linkedByC: [...appSite.values()].filter((x) => x.how === 'c').length, cidsScanned: scanned, screenshotsTaken: shotsTaken,
+    withMaker: sites.filter((s) => s.maker).length, walked: sites.filter((s) => s.walked).length },
+  kinds, appSites, sites: sites.map(({ cid, label, walked, ...s }) => s), work, thumbs,
 };
 await writeFile(resolve(root, 'site/sites.json'), JSON.stringify(out) + '\n');
-console.log('apps with a site: before', before.size, 'after', after.size, 'of', launchLead.size, '· sites', sites.length, '· work', work.length, '· thumbs', Object.keys(thumbs).length);
+console.log('apps with a site: before', before.size, 'after', after.size, 'of', launchLead.size, '·', JSON.stringify(out.counts), '· thumbs', Object.keys(thumbs).length);

@@ -424,6 +424,11 @@ svg.mark { vertical-align: middle; }
 .app-row .name { font: 600 var(--fs-s)/1.3 var(--mono); color: #000; }
 .app-row .line { font-size: var(--fs-s); color: #444; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-row .count { flex: none; }
+/* names and hosts wrap inside the row on a phone; the app/site label stays whole */
+.app-row .name.nm { white-space: normal; flex-wrap: wrap; min-width: 0; }
+.app-row .name.nm > span:not(.kind-tag) { overflow-wrap: anywhere; min-width: 0; }
+.app-row .kind-tag { flex: none; white-space: nowrap; }
+.site-list-row .line { white-space: normal; overflow-wrap: anywhere; }
 .chips-sm { display: flex; gap: 4px; margin: 0; }
 .chip-sm { font: var(--fs-label)/1 var(--mono); padding: 4px 6px; border: 1px solid #d8d8d8; color: #9a9a9a; }
 .chip-sm.lit { border-color: #000; color: #000; background: var(--blue); }

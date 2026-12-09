@@ -558,15 +558,24 @@ function foldedItem(doc, it, apps, media, names, now, ctx, name, site) {
 
 /** A site or other swarm work row (data/swarm-feed.json): the swarm look, one sentence, one picture. */
 const plural = (n, one, many = `${one}s`) => (n === 1 ? `a ${one}` : `${n} ${many}`);
-export function swarmRowText(r) {
-  const day = r.n > 1 ? ' today' : '';
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** " today" for the visitor's current UTC day, " on December 5" for an earlier one. */
+export function dayWords(t, now = Date.now() / 1000) {
+  if (num(t) == null) return '';
+  if (Math.floor(t / 86400) === Math.floor(now / 86400)) return ' today';
+  const d = new Date(t * 1000);
+  return ` on ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+export function swarmRowText(r, now) {
+  const day = r.n > 1 ? dayWords(r.t, now) : '';
   if (r.k === 'new') return { lead: r.maker || null, text: `${r.maker ? ' ' : 'someone '}published a new site: ${r.name}` };
-  if (r.k === 'upd') return { lead: null, text: `${r.name} was updated${r.n > 1 ? ` ${r.n} times` : ''} today` };
+  // n: 0 = the day of the update is known, the number of updates that day is not
+  if (r.k === 'upd') return { lead: null, text: `${r.name} was updated${r.n > 1 ? ` ${r.n} times` : ''}${dayWords(r.t, now)}` };
   if (r.k === 'pic') return { lead: null, text: `the swarm made ${plural(r.n, 'picture')} for `, who: r.orderer, tail: day };
   return { lead: null, text: `the swarm wrote ${plural(r.n, 'report')} for `, who: r.orderer, tail: r.n > 1 ? day : `: ${String(r.title || '').slice(0, 80)}` };
 }
 export function swarmRowItem(doc, r, names, now) {
-  const t = swarmRowText(r);
+  const t = swarmRowText(r, num(now) ?? undefined);
   const p = h(doc, 'p', { class: 'sentence' });
   const mk = swarmMark(doc, 'mark');
   if (t.lead) p.appendChild(walletName(doc, t.lead, names));

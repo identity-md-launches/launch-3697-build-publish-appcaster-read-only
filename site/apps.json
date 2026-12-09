@@ -289,7 +289,7 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-3256-paperroute",
     "sourceCommit": "4102dde307cd2409f01538a073dff91f6debfac7",
     "previewUrl": null,
-    "description": null,
+    "description": "Subscribe to have new issues of The IMD Daily delivered onchain.",
     "maker": null,
     "templates": {},
     "createdAt": "2026-11-13T15:03:12.232Z"
@@ -2816,7 +2816,7 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-2304-project-site-https-hamsterhour-fun-launc",
     "sourceCommit": "69ca386ed1d5ea7529caf7b75c348159bf488885",
     "previewUrl": null,
-    "description": null,
+    "description": "Stake in the vault and collect Hamster Hour rewards.",
     "maker": null,
     "templates": {},
     "createdAt": "2026-10-20T18:37:20.196Z"
@@ -3813,7 +3813,7 @@
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-2124-launch-nightshift-shift-platform",
     "sourceCommit": "9f3e16007ca31848b48475b2a58d57b44b40077c",
     "previewUrl": null,
-    "description": null,
+    "description": "The ERC-20 traded in Nightshift’s Uniswap v4 pool.",
     "maker": null,
     "templates": {},
     "createdAt": "2026-10-18T00:25:34.304Z"
