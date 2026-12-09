@@ -9,6 +9,7 @@ export const ZERO = '0x0000000000000000000000000000000000000000';
 // Approvals, plain transfers and metadata refresh notices (ERC-4906) never reach the feed.
 export const HIDDEN = new Set(['Approval', 'ApprovalForAll', 'Transfer', 'BatchMetadataUpdate', 'MetadataUpdate']);
 const WEEK = 7 * 24 * 60 * 60;
+export const HOME_TITLE = 'appcaster · what people make and mint in imd apps';
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const TX = /^0x[0-9a-fA-F]{64}$/;
 
@@ -400,6 +401,15 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
   return fig;
 }
 
+// A row's stable identity across redraws: the event's transaction and log index (and
+// app), or the launch's contract. Focus returns to the same row after a live update.
+export function rowKey(it) {
+  if (!it) return null;
+  const app = String(it.app ?? '').toLowerCase();
+  if (it.kind === 'launch') return `launch:${app}`;
+  return `ev:${String(it.tx ?? '').toLowerCase()}:${it.logIndex ?? ''}:${app}`;
+}
+
 export function feedItem(doc, it, apps, media, names, now, ctx = {}) {
   const app = apps?.[it.app];
   const name = appName(apps, it.app);
@@ -421,7 +431,7 @@ export function feedItem(doc, it, apps, media, names, now, ctx = {}) {
     if (isWish(it, apps)) cls += ' wish';
   }
   const person = it.kind === 'event' ? (it.person || it.app) : null;
-  return h(doc, 'li', { class: cls },
+  return h(doc, 'li', { class: cls, 'data-key': rowKey(it) },
     h(doc, 'div', { class: 'meta' },
       link(doc, `#/app/${it.app}`, name, 'name'),
       h(doc, 'span', { class: 'label', 'data-time': num(it.time), title: it.block != null ? `block ${it.block}` : 'block unknown' }, timeText(it.time, now))),
@@ -497,6 +507,8 @@ export function renderHome(root, opts = {}) {
   const names = opts.names || null;
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   const limit = opts.limit ?? 200;
+  // Home names the tab again after an app, profile or people page renamed it.
+  try { if (doc && 'title' in doc) doc.title = HOME_TITLE; } catch { /* no title */ }
 
   const ranked = rankApps(apps, events, now, opts.activity);
   let strip = h(doc, 'section', { class: 'strip', 'aria-label': 'apps to play with' },
@@ -559,34 +571,71 @@ function swap(parent, next, old) {
   parent.replaceChildren(...Array.from(parent.childNodes || []).flatMap((k) => (k === old ? (next ? [next] : []) : [k])));
 }
 
+// Replace a kept section's status line with `bar` (or remove it when bar is null),
+// leaving every other child attached (detaching drops focus and open toggles).
+export function replaceStatus(sec, bar) {
+  const oldBar = Array.from(sec.childNodes || []).find((k) => /\bstatus\b/.test(k?.className || ''));
+  if (oldBar && bar) swap(sec, bar, oldBar);
+  else if (oldBar) swap(sec, null, oldBar);
+  else if (bar) {
+    if (typeof sec.insertBefore === 'function') sec.insertBefore(bar, sec.firstChild || null);
+    else sec.replaceChildren(bar, ...Array.from(sec.childNodes || []));
+  }
+}
+
+// What has keyboard focus inside root, described so the same control can be found in a
+// redrawn copy: its feed row (rowKey), destination (href) or class and label.
+export function captureFocus(root, strip = null) {
+  const doc = root?.ownerDocument;
+  const active = doc?.activeElement;
+  const within = active && typeof root.contains === 'function' && active !== root && root.contains(active);
+  if (!within) return null;
+  return { href: active.getAttribute?.('href') ?? null, cls: active.className, text: active.textContent,
+    tag: active.tagName, inStrip: Boolean(strip?.contains?.(active)),
+    key: active.closest?.('[data-key]')?.getAttribute?.('data-key') ?? null };
+}
+
+// Focus the control `was` described, if focus left root. Within a feed row it is looked
+// up in the row with the same key first, so a new row above never takes the focus.
+export function restoreFocus(root, was, scope) {
+  const doc = root?.ownerDocument;
+  if (!was || !scope || (typeof root.contains === 'function' && root.contains(doc?.activeElement) && doc.activeElement !== root)) return null;
+  const sel = was.tag === 'A' ? 'a[href]' : 'button';
+  const same = (e) => (was.href != null ? e.getAttribute('href') === was.href : e.textContent === was.text) && e.className === was.cls;
+  const sameHref = (e) => was.href != null && e.getAttribute('href') === was.href;
+  const pick = (box) => {
+    const all = Array.from(box.querySelectorAll?.(sel) || []);
+    return all.find(same) || all.find(sameHref) || null;
+  };
+  let match = null;
+  if (was.key) {
+    const row = Array.from(scope.querySelectorAll?.('[data-key]') || []).find((r) => r.getAttribute('data-key') === was.key);
+    if (row) match = pick(row);
+  }
+  if (!match) match = pick(scope);
+  if (match) match.focus?.({ preventScroll: true });
+  return match;
+}
+
 // Put a new home render into root without losing the visitor's place.
 // - Unchanged strip (same cards, order, counts): the old strip element stays, with its
 //   scroll position and any focused link.
 // - Unchanged rows: the old rows stay (open "more" toggles, loaded pictures, focus);
 //   only the status line is replaced.
 // - Changed: the new elements go in, the strip keeps its scrollLeft, and focus returns
-//   to the same control by its destination (href) or, for buttons, its class and label.
+//   to the same control in the same feed row (by event key), else by destination (href)
+//   or, for buttons, its class and label.
 function keepPlace(root, strip, sec, bar) {
-  const doc = root.ownerDocument;
   const kids = Array.from(root.childNodes || []);
   const oldStrip = kids.find((k) => k && k.homeSig !== undefined && k !== strip && /\bstrip\b/.test(k.className || ''));
   const oldSec = kids.find((k) => k && k.homeSig !== undefined && /\bfeed\b/.test(k.className || ''));
-  const active = doc?.activeElement;
-  const within = active && typeof root.contains === 'function' && active !== root && root.contains(active);
-  const was = within ? { href: active.getAttribute?.('href'), cls: active.className, text: active.textContent,
-    tag: active.tagName, inStrip: Boolean(oldStrip?.contains?.(active)) } : null;
+  const was = captureFocus(root, oldStrip);
   const oldCards = oldStrip?.querySelector?.('.cards');
   const scrollLeft = oldCards ? oldCards.scrollLeft : 0;
   if (oldStrip && oldStrip.homeSig === strip.homeSig) strip = oldStrip;
   if (oldSec && oldSec.homeSig === sec.homeSig) {
     // Swap only the status line; the rows are never detached (detaching drops focus).
-    const oldBar = Array.from(oldSec.childNodes || []).find((k) => /\bstatus\b/.test(k?.className || ''));
-    if (oldBar && bar) swap(oldSec, bar, oldBar);
-    else if (oldBar) swap(oldSec, null, oldBar);
-    else if (bar) {
-      if (typeof oldSec.insertBefore === 'function') oldSec.insertBefore(bar, oldSec.firstChild || null);
-      else oldSec.replaceChildren(bar, ...Array.from(oldSec.childNodes || []));
-    }
+    replaceStatus(oldSec, bar);
     sec = oldSec;
   }
   // Replace only what changed, so a kept strip is never detached (that resets its scroll).
@@ -596,20 +645,12 @@ function keepPlace(root, strip, sec, bar) {
   else root.replaceChildren(strip, sec);
   const cards = strip.querySelector?.('.cards');
   if (cards && cards !== oldCards && scrollLeft) cards.scrollLeft = scrollLeft;
-  if (was && !(typeof root.contains === 'function' && root.contains(doc.activeElement))) {
-    const scope = was.inStrip ? strip : sec;
-    const all = Array.from(scope.querySelectorAll?.(was.tag === 'A' ? 'a[href]' : 'button') || []);
-    const match = all.find((e) => (was.href != null ? e.getAttribute('href') === was.href : e.textContent === was.text) && e.className === was.cls) ||
-      all.find((e) => was.href != null && e.getAttribute('href') === was.href);
-    if (match) {
-      match.focus?.({ preventScroll: true });
-      if (was.inStrip && cards) {
-        // The same card may have moved: bring it back into the strip's view.
-        const card = match.closest?.('.card');
-        const r = card?.getBoundingClientRect?.(); const box = cards.getBoundingClientRect?.();
-        if (r && box && (r.left < box.left || r.right > box.right)) cards.scrollLeft += r.left - box.left;
-      }
-    }
+  const match = restoreFocus(root, was, was?.inStrip ? strip : sec);
+  if (match && was.inStrip && cards) {
+    // The same card may have moved: bring it back into the strip's view.
+    const card = match.closest?.('.card');
+    const r = card?.getBoundingClientRect?.(); const box = cards.getBoundingClientRect?.();
+    if (r && box && (r.left < box.left || r.right > box.right)) cards.scrollLeft += r.left - box.left;
   }
   return { strip, sec };
 }

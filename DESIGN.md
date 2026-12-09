@@ -43,7 +43,8 @@ Corners are square everywhere (`border-radius: 0 !important`), lines are 1 px, a
   now), and an **open** button to the app's site (new tab). Only apps with a site URL get a card, busiest first.
   A background read (full history, live blocks) that changes no card keeps the strip element itself, so its
   horizontal scroll and a focused link stay; if cards change, the new strip takes the old `scrollLeft` and focus
-  returns to the link with the same `href`.
+  returns to the link with the same `href`. Home sets the tab title back to "appcaster · what people make and
+  mint in imd apps" every time it draws.
 - **Status line** (`.status`): white bar above the feed, `role="status"`, e.g. "live · snapshot to block …".
   After a failure it reads "live data failed · showing the snapshot to block …" with a **try again** button.
 - **Feed** (`.feed`, `.items`, `.item`): a 640 px column of white rows with 1 px rules. Each row has a meta line (app
@@ -52,6 +53,9 @@ Corners are square everywhere (`border-radius: 0 !important`), lines are 1 px, a
   app, site, tx). Mint rows (`.mint`) show the art full width at its own shape (`object-fit: contain`, at
   most 80vh). Mints without a picture get a square **text card** (`.textcard`, sans 14 px, centred).
   Wish rows (`.wish`) use the wish blue. "new app" rows (`.launch`) show the screenshot at up to 320 px.
+  Each row carries `data-key` (transaction hash, log index and app, or `launch:<app>`). When a background read
+  changes the rows, focus returns to the same control in the row with the same key. On app, profile and people
+  pages a read that changes nothing shown keeps the page and replaces only the status line.
 - **More toggle** (`.more`): chain text over 280 characters shows its first 280, "…", and an underlined mono
   12 px **more** button (`aria-expanded`). It turns into **less**. An expanded text card drops its square ratio and grows.
   Token text reaches the card whole (no reader or card cap), so **more** always reveals the complete text.

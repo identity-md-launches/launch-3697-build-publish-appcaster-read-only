@@ -20,7 +20,8 @@ price.
   The earlier Vite/TypeScript rewrite (`site/main.ts`, `digest.json`, `abi-events.json`, `data/reviewed.json`) is
   replaced by the trunk.
 - **Hosting status at the end of this job:** not yet live. `https://appcaster.imd.site/` answered
-  **HTTP 404** when checked during this job and again during its revision (2026-12-08). This job does not publish. The imd plane pins
+  **HTTP 404** when checked during this job, during its first revision (2026-12-08) and again during the
+  second revision (2026-12-09). This job does not publish. The imd plane pins
   the committed `dist/` to IPFS and names it `appcaster` after the job completes. No publishing
   command was run, no paid order was placed and no transaction was sent.
 - **Is anything in the export stopping it from being hosted?** Nothing was found. `dist/index.html`
@@ -81,12 +82,25 @@ price.
 - **Head:** a title, description, favicon, `og:title`, `og:description`, `og:image` (1200×630), and
   `twitter:card` (`site/index.html:8-20`).
 - **Skip link** that focuses `<main>` without changing the hash route (`site/index.html:27`,
-  `site/home.mjs:819`).
+  `site/home.mjs:962`).
 - **Focus on route change:** the new page's `h1` (or `<main>`) receives focus.
 - **Background reads keep your place** (revision): when the full history or a live read finishes, `keepPlace`
-  (`site/home.mjs:569`) keeps the strip element and the rows when they did not change and swaps only the status
+  (`site/home.mjs:628`) keeps the strip element and the rows when they did not change and swaps only the status
   line, so the strip's scroll position, a focused link and opened **more** toggles stay. When rows or cards do
-  change, the strip keeps its `scrollLeft` and focus returns to the same control by its destination (`href`).
+  change, the strip keeps its `scrollLeft` and focus returns to the same control in the same feed row.
+- **App, profile and people pages keep your place too** (second revision): each page records what it shows when it
+  is built (`viewSig`, `site/views.mjs:146`: tags, attributes and text, without the status line or the ageing
+  "x ago" text). A background read that changes none of it keeps the drawn page and swaps only its status line
+  (`place`, `site/views.mjs:162`), so a focused link, open **more** toggles and loaded pictures stay. Before, a
+  successful live read redrew the whole page and focus fell to `<body>`.
+- **Focus follows the event, not the first matching link** (second revision): every feed row carries
+  `data-key` = transaction hash, log index and app (`rowKey`, `site/home.mjs:406`; launches use `launch:<app>`).
+  When rows do change, `captureFocus`/`restoreFocus` (`site/home.mjs:588-625`) find the focused row by that key in
+  the new list and focus the same control in it; only when that row is gone does it fall back to the same `href`.
+  Home and the other pages share this.
+- **Home names the tab again** (second revision): `renderHome` sets the title back to
+  "appcaster · what people make and mint in imd apps" (`HOME_TITLE`, `site/home.mjs:12,511`), so returning
+  from people, an app or a profile no longer leaves e.g. "people · appcaster".
 - **Self-attributed events name the app** (revision): when an event's actor is the app's own contract, the
   sentence uses the app's name, e.g. "IMDDaily · IssuePublished · IMDDaily", also in `{person}` templates
   (`actorLabel`, `site/home.mjs:74`).
@@ -141,11 +155,14 @@ before the first paint.
 |---|---|---|
 | production build | `npm run build` | passed (Vite 6.4; JS 58 kB + 2.7 kB, CSS 8 kB) |
 | typecheck | `npm run typecheck` | passed, exit 0. It covers `vite.config.ts` only: the trunk's site is plain ES modules (`.mjs`, not type-checked). The tests and the browser run below cover those modules |
+| unit tests (second revision) | `npm test` | **152 tests, 148 pass, the same 4 inherited failures.** New `tests/focus.test.mjs` (5 tests, all pass): an unchanged app view keeps the same focused **open** element through a live update and changes only the status text; the same for people and profile; a changed app view and a home feed with a new row above put focus back on the same row's **app** button (by `data-key`); Home restores its title after people |
+| typecheck / build (second revision) | `npm run typecheck`, `npm run build` | both exit 0; JS 62 kB (`index-C47Y3Upy.js`) + 2.7 kB, CSS 8 kB unchanged |
+| browser check (second revision) | Playwright 1.65 / headless Chromium shell 1255, `dist/` served at `/sub/` by request routing, `api.imd.fun/launches` held then released with `[]`, RPC stubbed, every other external request 503. Run on the **previous** committed `dist/` and on the new one | **Previous dist: 6 of 6 failed, i.e. every finding reproduced.** **New dist: 6 of 6 passed.** (1) `#/app/0xa6c8…8376` at 390×844: with SwarmventCalendar's **open** link focused once the full history showed, releasing launches with latest block = cutoff 26586955 turned the status "live" with 50 rows still drawn; before, `activeElement` became `BODY`, now it is the same element (marked beforehand, still connected). Same result for a profile (`0x887b…a88c`, 62 rows, a row's **app** button) and `#/people` (50 rows, first name link). (2) Home: focused the **app** button of the row with tx `0x33ae…b8`, scrolled to y=4318, released launches with latest = 26586956 and one `Elfed` log (day 8, slot 2, `0x887b…a88c`, tokenId 51, "hoodie", log index 0, tx `0x11…11`) in that block. The new row was drawn first; before, focus moved to the new row's **app** button, now it stays on tx `0x33ae…b8`'s, scrollY 4318. (3) At 390 and 1280: home → people → home; before the title stayed "people · appcaster", now it returns to "appcaster · what people make and mint in imd apps". No page errors in any run |
 | unit tests (revision) | `npm test` | **147 tests, 143 pass, the same 4 inherited failures** (below). New `tests/revision.test.mjs` (5 tests, all pass) covers the review findings: a 293-character token text keeps " price: 7 ETH" behind **more** (live reader, metadata fields and build cache), a zero-change background render keeps the same strip and row elements, labels age from "just now" to "5m ago" in place, the "View {app}" link name, and self-attributed sentences |
 | browser check (revision) | Playwright / headless Chromium, 390×844, `dist/` served by request routing, RPC and launches API stubbed | Changeme's **open** link focused and the strip at `scrollLeft` 570: after `events.json` was released (history ready, 50 rows) and after a successful zero-event live read, `scrollLeft` stayed 570 and focus stayed on the same link. With the clock 30 s after the newest row, the first label read "just now" and, after advancing the clock 300 s without navigating, "5m ago". On `#/app/0xbe2b…42ca` with token 9's `tokenURI` stubbed to 280 "a" + " price: 7 ETH", its card had one **more** button and showed "a price: 7 ETH" after it. OGHook's tile link is named "View OGHook". Swarmvent's card line is not clipped. No page errors, no horizontal overflow at 390 |
 | unit tests (first round) | `npm test` | **142 tests, 138 pass, 4 fail.** Run here with `sharp` installed, the unmodified trunk fails the **same 4**: `catalogue.test.mjs:132`, `catalogue.test.mjs:155`, `events.test.mjs:172` (all three listed in the trunk README), and `media.test.mjs:141`, which expects an `image_data` SVG to stay unrasterised but sharp rasterises it. The new `tests/fixes.test.mjs` (6 tests, all pass) covers fixes 1–5 and the ERC-1155 mint. Two first-screen tests now give the page a fixed clock (`win.Date.now`), because fix 5 changes what "now" means |
 | interaction test | Playwright 1 / headless Chromium against `dist/` served at `/sub/`, all external requests answered 503, clock fixed at 2026-12-10 15:13:23 UTC, 390×844 and 1280×900 | **all 36 checks passed at both widths.** **open** on the first card is on the first screen (bottom y=412 at 390, 379 at 1280). SwarmventCalendar's card links to `https://swarmvent.imd.site`, and its 480×300 screenshot renders at the same 0.625 ratio. All 5 loaded card screenshots and the app-page screenshot render uncropped. The newest row reads "2d ago" (measured from the clock, fix 5). No "MetadataUpdate" text on home or on the SwarmventCalendar page. A 527-character MarginaliaHook note shows 277 characters + **more** → 527 + **less** (`aria-expanded` true); Enter folds it again. A failed live read keeps the 50 snapshot rows and shows **try again**; clicking it makes a new request. No horizontal overflow on `#/`, `#/people` or an app page. The skip link focuses `main` and keeps `#/people`. Clicking a person moves focus to the profile `h1`. No console errors besides the stubbed 503s |
-| design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` (320/390/1440) | revision: **16/16**; the 390 screenshot shows the bar, the strip, SwarmventCalendar's screenshot, its whole line "One onchain door a day, December 1–24." and **open** on the first screen. First round: **16/16** after two fixes (first run 14/16: muted `#666` on wish rows was 4.28:1, and token text cards were set in monospace). The 390 screenshot shows the bar, "apps to play with", SwarmventCalendar's whole screenshot, its line, "78 this week" and **open** on the first screen |
+| design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` (320/390/1440) | second revision: **16/16** on the rebuilt export. In this run Chromium's missing system libraries were unpacked into a temporary directory outside the repository and the browser had no system fonts, so the screenshots show boxes and images but no glyphs. The 390 shot shows the bar, the strip with SwarmventCalendar's screenshot and its **open** button on the first screen, the same layout as before (no CSS changed). First revision: **16/16**; the 390 screenshot shows the bar, the strip, SwarmventCalendar's screenshot, its whole line "One onchain door a day, December 1–24." and **open** on the first screen. First round: **16/16** after two fixes (first run 14/16: muted `#666` on wish rows was 4.28:1, and token text cards were set in monospace). The 390 screenshot shows the bar, "apps to play with", SwarmventCalendar's whole screenshot, its line, "78 this week" and **open** on the first screen |
 
 Not performed: a live read against the real RPC in the browser (the test stubs the network), screen-reader
 testing, and browsers other than headless Chromium.
@@ -155,8 +172,13 @@ testing, and browsers other than headless Chromium.
 The pinned guide (`.imd/reads/skills/better-interface/REFERENCE.md`) was applied to this job's changes and
 the result was reviewed against its six domains. For the rendered checks, I used the probe's screenshots and the interaction script above.
 
+- **Second revision (accessibility):** the review's three findings were checked against the guide's focus rules
+  ("don't move or drop focus the user did not ask to move"). Fixed: live updates dropped focus on app, profile and
+  people pages (`site/views.mjs:162`); a new row moved focus to a different event (`site/home.mjs:588-625`); Home
+  kept the previous page's title (`site/home.mjs:511`). Writing, layout, typography, colors and UI are unchanged:
+  this revision changed no CSS and no visible text.
 - **Accessibility:** skip link (`site/index.html:27`); route changes focus the new heading
-  (`site/home.mjs:805`); `:focus-visible` ring `#0047c2`, light blue on black (`site/style.css:96-97`); the
+  (`site/home.mjs:946-951`); `:focus-visible` ring `#0047c2`, light blue on black (`site/style.css:96-97`); the
   **more** toggle is a real `<button>` with `aria-expanded`; status uses `role="status"`. Nav links and the brand
   are 44 px targets (`site/style.css:24,26`); `.btn` grew to 32 px (`site/style.css:49`). Screenshots have alt
   text "screenshot of {name}". Transitions run only with `prefers-reduced-motion: no-preference`.
@@ -172,11 +194,11 @@ the result was reviewed against its six domains. For the rendered checks, I used
 - Findings fixed in this job: cropped screenshots (`site/style.css:34-37,121`); 4.28:1 meta text on wish rows
   (`site/style.css:14`); monospace token text (`site/style.css:77`); 7 type sizes reduced to 5 (`site/style.css`, 13 and 15 px
   folded into 14); tracked lowercase strip title (`site/style.css:30`); nav targets under 44 px (`site/style.css:26`); no skip link
-  and no focus move on route change (`site/home.mjs:805,819`).
+  and no focus move on route change (`site/home.mjs:946-951,962`).
 
 ## Still open
 
-- The site is **not live yet**: `https://appcaster.imd.site` returned 404 during this job. Hosting happens when the
+- The site is **not live yet**: `https://appcaster.imd.site` returned 404 during this job and again on 2026-12-09. Hosting happens when the
   plane pins and names `dist/`.
 - `events.json` is 33 MB. Phones load it in the background after the first screen; a host that gzips JSON
   shrinks it to about 3 MB on the wire.

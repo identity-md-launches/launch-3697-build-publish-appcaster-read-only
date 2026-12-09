@@ -15,6 +15,7 @@
 import {
   h, link, img, nameTile, previewOf, feedItem, statusBar, buildFeed, visibleEvents,
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
+  replaceStatus, captureFocus, restoreFocus,
 } from './home.mjs';
 
 export const PAGE = 50; // rows of a history or ranking drawn at once
@@ -128,9 +129,48 @@ function itemsPage(doc, items, c, emptyText, pageNo, base, query) {
 
 function page(doc, c, cls, label, ...parts) {
   const sec = h(doc, 'section', { class: `feed view ${cls}`, 'aria-label': label });
-  const bar = statusBar(doc, c.status, c.retry);
-  if (bar) sec.appendChild(bar);
   for (const p of parts.flat()) if (p) sec.appendChild(p);
+  sec.viewSig = viewSig(sec); // before the status line goes in: it is not content
+  const bar = statusBar(doc, c.status, c.retry);
+  if (bar) {
+    if (typeof sec.insertBefore === 'function') sec.insertBefore(bar, sec.firstChild || null);
+    else sec.replaceChildren(bar, ...Array.from(sec.childNodes || []));
+  }
+  sec.viewBar = bar;
+  return sec;
+}
+
+// What a page shows, read from the freshly built elements: tags, attributes and text,
+// without the status line and without "x ago" text (that ages in place, updateTimes).
+// Taken before anything loads lazily, so two builds of the same content compare equal.
+export function viewSig(node, out = []) {
+  for (const k of Array.from(node.childNodes || [])) {
+    if (k == null) continue;
+    if (k.tagName === undefined) { out.push(`"${k.data ?? k.textContent ?? ''}`); continue; }
+    const attrs = k.attributes ? Array.from(k.attributes).map((a) => [a.name, a.value]) : Object.entries(k.attrs || {});
+    out.push(`<${k.tagName}.${k.className || ''}${attrs.filter(([n]) => n !== 'class').map(([n, v]) => ` ${n}=${v}`).join('')}>`);
+    if (k.getAttribute?.('data-time') == null) viewSig(k, out);
+    out.push('>');
+  }
+  return out.join('');
+}
+
+// Put a page into root. A background read that changes nothing the page shows keeps the
+// drawn page (focus, open "more" toggles, loaded pictures) and swaps only its status
+// line, as Home does. Otherwise the new page goes in and focus returns to the same
+// control in the same feed row, if one had it.
+function place(root, sec) {
+  const kids = Array.from(root.childNodes || []);
+  const old = kids.length === 1 ? kids[0] : null;
+  if (old && old !== sec && old.viewSig !== undefined && old.viewSig === sec.viewSig && old.className === sec.className &&
+      old.getAttribute?.('aria-label') === sec.getAttribute?.('aria-label')) {
+    replaceStatus(old, sec.viewBar || null);
+    old.viewBar = sec.viewBar || null;
+    return old;
+  }
+  const was = captureFocus(root);
+  root.replaceChildren(sec);
+  restoreFocus(root, was, sec);
   return sec;
 }
 
@@ -159,7 +199,7 @@ export function renderApp(root, state, addr, pageNo = 1) {
   const app = c.apps[addr];
   if (!app) {
     setTitle(doc, shortAddr(addr));
-    root.replaceChildren(page(doc, c, 'app-view', 'app',
+    place(root, page(doc, c, 'app-view', 'app',
       h(doc, 'div', { class: 'head' },
         h(doc, 'h1', { class: 'title' }, shortAddr(addr)),
         h(doc, 'p', { class: 'line' }, 'not an imd app in this snapshot.'),
@@ -194,7 +234,7 @@ export function renderApp(root, state, addr, pageNo = 1) {
         link(doc, etherscanAddr(addr), 'contract', 'btn', true),
         source ? link(doc, source, 'source', 'btn', true) : null)));
   const pg = pageOf(d.feed.length, pageNo);
-  root.replaceChildren(page(doc, c, 'app-view', name, head,
+  place(root, page(doc, c, 'app-view', name, head,
     h(doc, 'h2', { class: 'section-title' }, 'feed'),
     itemsPage(doc, d.feed, c, 'nothing here yet', pg.pageNo, `#/app/${addr}`, [])));
   return { found: true, items: d.feed.length, events: d.events, launches: d.launches, page: pg.pageNo, pages: pg.pages,
@@ -263,7 +303,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null) {
     const feed = g1 ? g1.feed : [];
     const pg = pageOf(feed.length, pageNo);
     parts.push(itemsPage(doc, feed, c, `nothing in ${name} in this snapshot`, pg.pageNo, base, [`app=${only}`]));
-    root.replaceChildren(page(doc, c, 'profile-view', label, ...parts));
+    place(root, page(doc, c, 'profile-view', label, ...parts));
     return { groups: groups.length, events: did.length, made: made.length, app: only, rows: feed.length,
       page: pg.pageNo, pages: pg.pages, shown: pg.end - pg.start };
   }
@@ -289,7 +329,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null) {
         link(doc, `${base}?app=${g.app}`, `all ${g.feed.length} in ${name} →`, 'btn more')) : null));
   }
   if (nav) parts.push(pager(doc, pg, base, [], ['first', '← back', 'more apps →', 'last'], 'apps'));
-  root.replaceChildren(page(doc, c, 'profile-view', label, ...parts));
+  place(root, page(doc, c, 'profile-view', label, ...parts));
   return { groups: groups.length, events: did.length, made: made.length, page: pg.pageNo, pages: pg.pages, shown };
 }
 
@@ -355,7 +395,7 @@ export function renderPeople(root, state, pageNo = 1) {
   }
   const labels = ['top', '← higher', 'lower →', 'bottom'];
   const nav = pager(doc, pg, '#/people', [], labels, 'ranks');
-  root.replaceChildren(page(doc, c, 'people-view', 'people', head, nav, list, nav ? pager(doc, pg, '#/people', [], labels, 'ranks') : null));
+  place(root, page(doc, c, 'people-view', 'people', head, nav, list, nav ? pager(doc, pg, '#/people', [], labels, 'ranks') : null));
   return { people: ranked.length, events: total, page: pg.pageNo, pages: pg.pages, shown: pg.end - pg.start };
 }
 
@@ -371,7 +411,7 @@ export function route(hash, root, state) {
   else {
     const c = ctx(state);
     setTitle(doc, 'not found');
-    root.replaceChildren(page(doc, c, 'bad-view', 'not found',
+    place(root, page(doc, c, 'bad-view', 'not found',
       h(doc, 'p', { class: 'empty' }, `that is not a valid ${r.what} address`),
       h(doc, 'div', { class: 'links pad' }, link(doc, '#/', 'home', 'btn'))));
   }
