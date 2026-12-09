@@ -23,6 +23,7 @@ import { walletName, appNameMark } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { groupFeed, mergePeople, foldPictures, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
 import { avatar } from './names.mjs';
+import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-store.mjs';
 import { CONTRACT_BLOCK } from './contracts.mjs';
 import { verdictOf, requestVerdicts, onVerdicts } from './wallets.mjs';
 
@@ -195,7 +196,7 @@ export function byFilter(groups, filter, media) {
 }
 function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge = false, view = null, filter = null) {
   // merge: several people doing the same thing show once (home and app pages; never a profile)
-  let groups = merge ? foldPictures(mergePeople(groupFeed(items, c.apps), c.apps, c.media), c.media) : groupFeed(items, c.apps);
+  let groups = merge ? mergePeople(foldPictures(groupFeed(items, c.apps), c.media), c.apps, c.media) : groupFeed(items, c.apps);
   groups = byFilter(groups, filter, c.media);
   const n = shownFor(key);
   // the next older history page this app or wallet still needs (asked before the empty check: a
@@ -209,7 +210,7 @@ function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge
     // A lazy picture can make two neighbours equal: home.mjs asks regroup() after each one
     // resolves and redraws when the grouping changed (place() keeps the unaffected rows).
     ol.groupSig = groupsSig(groups);
-    ol.regroup = (media) => groupsSig(byFilter(merge ? foldPictures(mergePeople(groupFeed(items, c.apps), c.apps, media), media) : groupFeed(items, c.apps), filter, media));
+    ol.regroup = (media) => groupsSig(byFilter(merge ? mergePeople(foldPictures(groupFeed(items, c.apps), media), c.apps, media) : groupFeed(items, c.apps), filter, media));
   }
   const back = start > 0 && base ? h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${pageNo} of the old list · `, link(doc, base, 'back to newest', 'q')) : null;
   const left = groups.length - start - n;
@@ -544,7 +545,8 @@ export function renderApps(root, state, sort = 'active', filter = 'all', period 
       tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter)),
       tabs('show', [['all', 'all'], ['apps', 'apps'], ['sites', 'sites'], ['site', 'apps with a site']], filter, (k) => href(sort, k))),
     periodTabs,
-    rows.length ? list : h(doc, 'p', { class: 'empty' }, 'no apps like that'),
+    (filter === 'sites' || filter === 'all') && !sd && !rows.length ? sitesPending(doc) : rows.length ? list : h(doc, 'p', { class: 'empty' }, filter === 'sites' ? 'no sites like that' : 'no apps like that'),
+    filter === 'all' && !sd && rows.length ? sitesPending(doc) : null,
     moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })));
   return { apps: rows.length, total, sort, filter, period: per.key };
 }
@@ -564,15 +566,21 @@ export function appRow(doc, c, r) {
 }
 
 // ---------- sites (#/apps?filter=sites, #/site/<host>) ----------
-let SITES = null; let sitesFlight = null;
-/** data/sites.json, read once when a page needs it; null until it arrives (the page redraws). */
+let sitesHooked = false;
+/** The sites catalogue (data/sites.json, read once when a page needs it, merged with the live sites read); null until it arrives (the page redraws). */
 export function sitesData() {
-  if (SITES) return SITES;
-  if (!sitesFlight && typeof fetch === 'function') {
-    sitesFlight = fetch('./data/sites.json').then((r) => (r.ok ? r.json() : null)).then((d) => { SITES = d && Array.isArray(d.sites) ? d : { sites: [] }; redrawSoon(); })
-      .catch(() => { SITES = { sites: [] }; });
+  if (!sitesHooked) { sitesHooked = true; onSites(() => redrawSoon()); }
+  if (typeof fetch === 'function') loadSites(fetch);
+  return sitesList();
+}
+/** While the sites list is not read: "reading…", or "could not load" with a retry of the sites file. */
+function sitesPending(doc) {
+  if (sitesState() === 'error') {
+    const b = h(doc, 'button', { type: 'button', class: 'btn' }, 'try again');
+    b.addEventListener?.('click', () => { if (typeof fetch === 'function') retrySites(fetch); redrawSoon(); });
+    return h(doc, 'div', { class: 'empty', role: 'status' }, h(doc, 'p', null, 'could not load the sites list'), b);
   }
-  return null;
+  return h(doc, 'p', { class: 'empty', role: 'status' }, 'reading the sites list…');
 }
 const ARTIFACT = (hash) => (/^[0-9a-f]{64}$/.test(hash || '') ? `https://api.imd.fun/artifacts/${hash}` : null);
 const dateText = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 10) : 'date unknown');
@@ -608,7 +616,7 @@ export function renderSite(root, state, host) {
   const sd = sitesData();
   const s = sd ? sd.sites.find((x) => x.host === host) : null;
   setTitle(doc, s ? s.name : 'site');
-  if (!sd) { place(root, page(doc, c, 'site-view', 'site', h(doc, 'p', { class: 'empty' }, 'reading the sites list…'))); return { site: null }; }
+  if (!sd) { place(root, page(doc, c, 'site-view', 'site', sitesPending(doc))); return { site: null }; }
   if (!s) { place(root, page(doc, c, 'site-view', 'site', h(doc, 'p', { class: 'empty' }, 'no site with that address in the list'), h(doc, 'div', { class: 'links pad' }, link(doc, '#/apps?filter=sites', 'all sites', 'btn')))); return { site: null }; }
   const full = ARTIFACT(s.shot);
   const vs = [...s.versions].reverse();

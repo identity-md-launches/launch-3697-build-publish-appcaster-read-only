@@ -41,8 +41,74 @@ const toHex = (n) => '0x' + n.toString(16);
 
 let rpcId = 0;
 
+// JSON-RPC batches (the browser turns them on with setRpcBatching): calls other than eth_getLogs made
+// within BATCH_MS of each other to the same node travel as one array and are matched back by id.
+// eth_getLogs stays alone so a range error still splits only its own window.
+let batching = false;
+const BATCH_MS = 12;
+const BATCH_MAX = 60;
+const queues = new Map(); // `${rpcUrl}` -> {fetchImpl, calls: [{id, method, params, resolve, reject}], timer}
+export function setRpcBatching(on) { batching = Boolean(on); }
+export function isRpcBatching() { return batching; }
+export const rpcStats = { posts: 0, calls: 0 };
+
+function settle(call, body) {
+  if (!body || typeof body !== 'object') return call.reject(new RpcError(`${call.method}: missing result`));
+  if (body.error) {
+    const msg = String(body.error.message || 'rpc error');
+    const e = new RpcError(`${call.method}: ${msg}`, { code: body.error.code ?? null, rangeLimit: isRangeLimit(msg) });
+    e.data = body.error.data;
+    return call.reject(e);
+  }
+  if (!('result' in body)) return call.reject(new RpcError(`${call.method}: missing result`));
+  call.resolve(body.result);
+}
+
+async function flush(rpcUrl) {
+  const q = queues.get(rpcUrl); if (!q) return;
+  queues.delete(rpcUrl);
+  if (q.timer) clearTimeout(q.timer);
+  const calls = q.calls;
+  if (calls.length === 1) {
+    const c = calls[0];
+    try { c.resolve(await single(rpcUrl, c.method, c.params, q.fetchImpl)); } catch (e) { c.reject(e); }
+    return;
+  }
+  rpcStats.posts++;
+  let res;
+  try {
+    res = await q.fetchImpl(rpcUrl, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(calls.map((c) => ({ jsonrpc: '2.0', id: c.id, method: c.method, params: c.params }))),
+    });
+  } catch (e) {
+    for (const c of calls) c.reject(new RpcError(`${c.method}: network error: ${e && e.message ? e.message : e}`));
+    return;
+  }
+  let body = null;
+  try { body = res.ok ? await res.json() : null; } catch { body = null; }
+  if (!res.ok || !Array.isArray(body)) {
+    for (const c of calls) c.reject(new RpcError(`${c.method}: ${res.ok ? 'batch answered without a list' : `HTTP ${res.status}`}`, { status: res.ok ? null : res.status }));
+    return;
+  }
+  const byId = new Map(body.map((b) => [b && b.id, b]));
+  for (const c of calls) settle(c, byId.get(c.id));
+}
+
 /** One JSON-RPC call. Throws RpcError; rangeLimit marks errors that a smaller window may fix. */
-export async function rpcCall(rpcUrl, method, params, fetchImpl = globalThis.fetch) {
+export function rpcCall(rpcUrl, method, params, fetchImpl = globalThis.fetch) {
+  rpcStats.calls++;
+  if (!batching || method === 'eth_getLogs') return single(rpcUrl, method, params, fetchImpl);
+  return new Promise((resolve, reject) => {
+    let q = queues.get(rpcUrl);
+    if (!q) { q = { fetchImpl, calls: [], timer: null }; queues.set(rpcUrl, q); q.timer = setTimeout(() => flush(rpcUrl), BATCH_MS); }
+    q.calls.push({ id: ++rpcId, method, params, resolve, reject });
+    if (q.calls.length >= BATCH_MAX) flush(rpcUrl);
+  });
+}
+
+async function single(rpcUrl, method, params, fetchImpl = globalThis.fetch) {
+  rpcStats.posts++;
   let res;
   try {
     res = await fetchImpl(rpcUrl, {

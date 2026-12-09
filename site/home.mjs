@@ -8,6 +8,7 @@ export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
 import { groupFeed, mergePeople, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
 import { setupSearch } from './search.mjs';
+import { addLiveSites } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
 import SWARM from './swarm.json' with { type: 'json' };
 import RESULTS from './results.json' with { type: 'json' };
@@ -525,6 +526,10 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
   if (m && typeof m === 'object' && (m.src || !(loader && typeof loader.watch === 'function'))) {
     const fig = doc.createElement('figure');
     fillMint(fig, m, { label, eager: Boolean(ctx.eager) });
+    // a cached picture may be stale (a word token shows its door card until the swarm paints the
+    // door): its tokenURI is read again when it comes into view, and a changed image address
+    // replaces it (recheckMint)
+    if (m.src && loader && typeof loader.watch === 'function') loader.watch(fig, app, id, (got) => recheckMint(fig, app, key, m, got, label, ctx));
     return fig;
   }
   // Not cached, or cached as text only (an older mint whose picture was not in the snapshot):
@@ -548,6 +553,41 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
     });
   }
   return fig;
+}
+
+/** An image address as one key: ipfs://cid/path and any gateway's /ipfs/cid/path are the same picture. */
+export function canonImg(u) {
+  if (typeof u !== 'string' || !u) return null;
+  const m = /^ipfs:\/\/(?:ipfs\/)?(.+)$/i.exec(u) || /^https:\/\/[^/]+\/ipfs\/(.+)$/i.exec(u);
+  return m ? `ipfs/${m[1].replace(/\?.*$/, '')}` : u;
+}
+// image address -> tokens on screen that the live tokenURI read gave it, per app
+const LIVE_IMG = new Map();
+/**
+ * A cached mint picture against its tokenURI read now. The snapshot's cached files are named by their
+ * content, not their address, so a cached picture is replaced when the address read now differs from
+ * the one recorded with it (m.img), or, when none is recorded, when the address is one the swarm
+ * delivered (a painted door) or one that another token of the same app on screen also returns now:
+ * every token of a painted door returns the same image. The replaced media (with its address, img)
+ * goes to ctx.onMedia so the feed folds the tokens that now share it into one item.
+ */
+export function recheckMint(fig, app, key, m, got, label, ctx = {}) {
+  if (!got || typeof got !== 'object' || !got.src) return false;
+  const c = canonImg(got.src);
+  const k = `${app}|${c}`;
+  let set = LIVE_IMG.get(k); if (!set) LIVE_IMG.set(k, (set = new Map()));
+  set.set(key, { fig, label, ctx });
+  const delivered = [...LIVE_RESULTS.values()].some((r) => r && canonImg(r.src) === c);
+  const stale = m?.img ? canonImg(m.img) !== c : (set.size >= 2 || delivered);
+  if (!stale) return false;
+  const now = { ...got, img: got.src };
+  for (const [kk, e] of set) {
+    if (e.done) continue;
+    e.done = true;
+    fillMint(e.fig, now, { label: e.label });
+    if (typeof e.ctx.onMedia === 'function') e.ctx.onMedia(kk, now);
+  }
+  return true;
 }
 
 // A row's stable identity across redraws: the event's transaction and log index (and
@@ -706,7 +746,7 @@ export function renderHome(root, opts = {}) {
   const total = appGroups(apps).length;
   let strip = appStrip(doc, ranked, media, total);
   const items = opts.feedItems || buildFeed(apps, events);
-  const all = withSwarmRows(foldPictures(mergePeople(groupFeed(items, apps), apps, media), media), opts.swarmRows);
+  const all = withSwarmRows(mergePeople(foldPictures(groupFeed(items, apps), media), apps, media), opts.swarmRows);
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
   const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0);
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
@@ -735,7 +775,7 @@ export function renderHome(root, opts = {}) {
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
     // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
     ol.groupSig = groupsSig(feed);
-    ol.regroup = (m) => groupsSig(filterFeed(withSwarmRows(foldPictures(mergePeople(groupFeed(items, apps), apps, m), m), opts.swarmRows), filter, apps, m));
+    ol.regroup = (m) => groupsSig(filterFeed(withSwarmRows(mergePeople(foldPictures(groupFeed(items, apps), m), apps, m), opts.swarmRows), filter, apps, m));
     sec.appendChild(ol);
     const left = feed.length - start - list.length;
     // "show 50 more" counts the rows still hidden as drawn (grouped); "show older" always reads the next page
@@ -769,6 +809,22 @@ export function withSwarmRows(groups, rows) {
   while (i < rs.length) out.push(rs[i++]);
   return out;
 }
+/** "show older": the next page of grouped site and swarm work rows (data/swarm/{n}.json), beside the chain's. */
+export async function loadOlderSwarm(state, fetchImpl = globalThis.fetch) {
+  const pages = Number(state.swarmMeta?.pages) || 0;
+  const n = (state.swarmPage || 0) + 1;
+  if (n > pages || state.swarmBusy) return false;
+  state.swarmBusy = true;
+  try {
+    const r = await fetchImpl(`./data/swarm/${n}.json`);
+    if (!r.ok) return false;
+    const d = await r.json();
+    const have = new Set((state.swarmRows || []).map((x) => x.id));
+    state.swarmRows = [...(state.swarmRows || []), ...(Array.isArray(d.rows) ? d.rows : []).filter((x) => x && !have.has(x.id))];
+    state.swarmPage = n;
+    return true;
+  } catch { return false; } finally { state.swarmBusy = false; }
+}
 /** The site and swarm work rows, read after the first items are drawn; then one live sites call. */
 export async function loadSwarmRows(state, draw, fetchImpl = globalThis.fetch) {
   try {
@@ -776,22 +832,14 @@ export async function loadSwarmRows(state, draw, fetchImpl = globalThis.fetch) {
     if (r.ok) { const d = await r.json(); state.swarmRows = Array.isArray(d.rows) ? d.rows : []; state.swarmMeta = d; draw(); }
   } catch { return; }
   try {
-    const meta = state.swarmMeta || {};
-    const known = new Map((meta.known || []).map((x) => [x[0], x[1]]));
+    // the live sites read: its supersededBy chains go into the sites catalogue (apps page, site pages)
+    // and into the feed as a first publication and per-day update rows, merged with the built ones
     const res = await fetchImpl('https://api.imd.fun/sites');
     if (!res.ok) return;
     const live = (await res.json())?.sites || [];
-    const add = [];
-    for (const x of live) {
-      if (!x || x.status !== 'named' || x.supersededBy || !(Number(x.blockNumber) > (meta.buildBlock || 0))) continue;
-      let hst = null; try { hst = new URL(x.url).host.toLowerCase(); } catch { continue; }
-      if (meta.appHosts?.includes(hst)) continue;
-      const t = Math.floor(Date.parse(x.namedAt || x.createdAt) / 1000);
-      const name = known.get(hst) || x.label || hst;
-      add.push({ id: `live:${x.id}`, k: known.has(hst) ? 'upd' : 'new', t, n: 1, host: hst, name, url: `https://${hst}`, job: x.jobId,
-        thumb: /^[0-9a-f]{64}$/.test(x.previewHash || '') ? `https://api.imd.fun/artifacts/${x.previewHash}` : null });
-    }
-    if (add.length) { state.swarmRows = [...add, ...state.swarmRows]; draw(); }
+    const before = state.swarmRows;
+    state.swarmRows = addLiveSites(live, state.swarmMeta || {}, state.swarmRows || []);
+    if (state.swarmRows.length !== before.length || state.swarmRows.some((r, i) => r !== before[i])) draw();
   } catch { /* the built rows stay */ }
 }
 
@@ -1142,7 +1190,7 @@ export async function start(root, win = globalThis) {
     renderHome(root, { ...state, ...partial, state, filter: homeFilter, onFilter: (k) => { homeFilter = k; homeShown = STEP; draw(); },
       shown: homeShown, startPage: homePage(), onRetry: refresh,
       onMore: () => { homeShown += STEP; if (homeCount - homeShown < 2 * STEP) loadNextPage(); draw(); },
-      onOlder: () => { loadNextPage().then(() => { homeShown += STEP; draw(); }); } });
+      onOlder: () => { const f = win.fetch?.bind(win) || globalThis.fetch; Promise.all([loadNextPage(), loadOlderSwarm(state, f)]).then(() => { homeShown += STEP; draw(); }); } });
   };
 
   // ENS names for every wallet shown on the page being viewed (checked both ways, ens.mjs).
@@ -1328,7 +1376,9 @@ export async function start(root, win = globalThis) {
   const liveKept = { swarm: { completed: {}, requests: {} }, results: {}, pending: {}, senders: { contracts: [], senders: {} }, media: {} };
   const snapKey = () => `${state.snapTo}:${String(snapshot?.blockHash || '').toLowerCase()}`;
   function keepLive() {
-    idb(win, 'put', { key: snapKey(), liveTo: state.liveTo, swarmTo: state.swarmTo ?? null, events: newerEvents.slice(-5000), apps: newerApps, ...liveKept, at: clock() });
+    idb(win, 'put', { key: snapKey(), liveTo: state.liveTo, swarmTo: state.swarmTo ?? null, events: newerEvents.slice(-5000), apps: newerApps, ...liveKept,
+      // transaction lookups (sender and recipient), so a return visit does not ask the node again
+      txInfo: state.txInfo instanceof Map ? [...state.txInfo].slice(-4000) : [], at: clock() });
   }
   async function restoreLive() {
     const kept = await idb(win, 'get');
@@ -1336,6 +1386,10 @@ export async function start(root, win = globalThis) {
     newerEvents = mergeEvents(newerEvents, kept.events.filter((e) => e && num(e.block) != null && num(e.block) > state.snapTo));
     if (kept.apps && typeof kept.apps === 'object') newerApps = { ...kept.apps, ...newerApps };
     for (const k of ['swarm', 'results', 'pending', 'senders', 'media']) if (kept[k] && typeof kept[k] === 'object') liveKept[k] = kept[k];
+    if (Array.isArray(kept.txInfo)) {
+      if (!(state.txInfo instanceof Map)) state.txInfo = new Map();
+      for (const e of kept.txInfo) if (Array.isArray(e) && /^0x[0-9a-f]{64}$/.test(e[0]) && e[1] && typeof e[1] === 'object' && !state.txInfo.has(e[0])) state.txInfo.set(e[0], e[1]);
+    }
     state.pendingResults = { ...liveKept.pending };
     addSwarm(liveKept.swarm); addResults(liveKept.results); addSenders(liveKept.senders);
     state.media = { ...liveKept.media, ...state.media };
@@ -1366,6 +1420,7 @@ export async function start(root, win = globalThis) {
     try {
       // live.mjs writes its cursor/caches into its input. Commit its cursor only
       // on success, and only if the underlying snapshot has not changed meanwhile.
+      if (!(state.txInfo instanceof Map)) state.txInfo = new Map(); // shared with the read, kept in IndexedDB
       const input = { ...state };
       const fresh = await live(input);
       if (readEpoch !== epoch) { refreshNeeded = true; return; }

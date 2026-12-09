@@ -192,3 +192,9 @@ Revision 8 states, no new tokens or classes:
 - **Site page** (`#/site/{host}`, `.site-page`): `h1` name, counts line, full screenshot (`.shot-full`, 100% wide, 6px radius), `open site` button, made by, `versions` list (`.versions`, 13px).
 - **Letter tile in a sentence**: inline-block 20×20, overflow hidden, line-height 20px, centred, vertical-align -4px.
 - Responsive: all new blocks are single-column and width 100% of the feed column; no new breakpoints.
+
+## Revision 10 additions (current source)
+
+- **Sites list states** (`site/views.mjs` `sitesPending`): reuses `.empty` (`role="status"`). While loading, one line: "reading the sites list…". On error: "could not load the sites list" and the existing `.btn` "try again". No new tokens or sizes.
+- **Site and work rows** (`site/feed.mjs` `swarmRowItem`): the imd mark (`.mark`, 20px) always leads the sentence, followed by a named maker's avatar. The light-blue edge (`--blue` family, `.site-row`/`.work-row`) is unchanged.
+- **Folded picture item**: unchanged styles (`.folded`, `.fold-pic`, `.fold-lines`, `.fold-line` 13px). It now lists every original transaction's sentence, because folding runs before names are combined.

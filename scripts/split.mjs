@@ -284,7 +284,8 @@ export function swarmData(src, apps, media) {
     appHosts.add(l.host);
     const a = leads.get(String(n)); if (!a) continue;
     if (!apps[a].siteUrl && /^https:\/\//.test(l.url)) apps[a].siteUrl = l.url;
-    const th = l.shot ? thumbs[l.shot] : null;
+    // the list's small screenshot, or the screenshot of the live site taken at build time (l.thumb)
+    const th = (l.shot ? thumbs[l.shot] : null) || l.thumb || null;
     if (!media[`preview:${a}`] && th) media[`preview:${a}`] = { src: th };
   }
   for (const x of Object.values(apps)) { try { appHosts.add(new URL(x.siteUrl).host.toLowerCase()); } catch { /* no site */ } }

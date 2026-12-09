@@ -6,7 +6,7 @@
 
 import {
   h, link, img, appName, walletLabel, shortAddr, safeUrl, txUrl, isAddress, isMint, mintId,
-  num, timeText, previewOf, nameTile, mintPicture, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark, resultPic,
+  num, timeText, previewOf, nameTile, mintPicture, canonImg, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark, resultPic,
 } from './home.mjs';
 import { clampText } from './mint-picture.mjs';
 import { avatar, launchTitle } from './names.mjs';
@@ -46,6 +46,21 @@ function argPart(v, apps) {
  * A template filled into parts: strings and {wallet} objects. null when a field is missing.
  * {person} is the event's recorded person; the app itself (or the zero address) is never a person.
  */
+// The media the feed is drawn with (fillList sets it): a token's own name can carry its printed number.
+let FEED_MEDIA = null;
+export function setFeedMedia(m) { FEED_MEDIA = m && typeof m === 'object' ? m : null; }
+/** The issue number printed on the issue's token ("The IMD Daily | Issue #49 | …" for issue id 48),
+ * or null when no cached token of that id names one: the event's issue id is used then. */
+export function printedIssue(issueId, media = FEED_MEDIA) {
+  const id = String(issueId);
+  if (!media || !/^\d+$/.test(id)) return null;
+  for (const [k, m] of Object.entries(media)) {
+    if (!k.startsWith('mint:') || !k.endsWith(`:${id}`) || !m || typeof m.text !== 'string') continue;
+    const n = /\bIssue\s*(?:#|no\.?)\s*(\d+)/i.exec(m.text.split('\n')[0]);
+    if (n) return n[1];
+  }
+  return null;
+}
 export function templateParts(tpl, ev, apps) {
   if (typeof tpl !== 'string' || !tpl) return null;
   const parts = []; let missing = false; let last = 0;
@@ -58,6 +73,7 @@ export function templateParts(tpl, ev, apps) {
     if (k === 'person') v = argPart(ev.person || ev.app, apps);
     else if (k === 'app') v = { app: lc(ev.app), name: appName(apps, lc(ev.app)) };
     else if ((k === 'id' || k === 'tokenId') && ev.tokenId != null) v = String(ev.tokenId);
+    else if (k === 'issueId' && ev.args && ev.args.issueId != null && printedIssue(ev.args.issueId) != null) v = printedIssue(ev.args.issueId);
     else if (ev.args && Object.prototype.hasOwnProperty.call(ev.args, k)) {
       v = argPart(ev.args[k], apps);
       // the sentence's actor (its leading field) is a helper contract (multicall3, a router): the
@@ -244,7 +260,7 @@ export function pictureKey(g, media) {
   for (const e of mints) {
     const m = media?.[`mint:${srcOf(e)}:${mintId(e)}`];
     if (!(m && typeof m === 'object' && typeof m.src === 'string' && m.src)) return null;
-    srcs.add(m.src);
+    srcs.add(canonImg(m.img || m.src)); // the image address read from the tokenURI when known
   }
   return [...srcs].sort().join('|');
 }
@@ -263,6 +279,8 @@ export function mergePeople(groups, apps, media) {
   const out = [];
   for (const g of groups || []) {
     const prev = out[out.length - 1];
+    // a folded picture item (foldPictures runs first) keeps its own lines
+    if (g?.folded || prev?.folded) { out.push(g); continue; }
     const key = sentenceKey(g, apps);
     const prevKey = prev ? (prev.merged ? prev.key : sentenceKey(prev, apps)) : null;
     const picA = prev ? pictureKey(prev.merged ? prev.rows[0] : prev, media) : null;
@@ -319,7 +337,7 @@ export function foldPictures(groups, media) {
 function foldKey(g, media) {
   if (!g || g.kind !== 'tx' || !g.said || g.merged) return null;
   const pic = pictureKey(g, media);
-  const r = g.who === 'swarm' && !(g.mints || []).length ? resultPic(g.tx)?.src : null;
+  const r = g.who === 'swarm' && !(g.mints || []).length ? canonImg(resultPic(g.tx)?.src) : null;
   const k = pic || r;
   return k ? `${g.app}|${k}` : null;
 }
@@ -578,7 +596,8 @@ export function swarmRowItem(doc, r, names, now) {
   const t = swarmRowText(r, num(now) ?? undefined);
   const p = h(doc, 'p', { class: 'sentence' });
   const mk = swarmMark(doc, 'mark');
-  if (t.lead) p.appendChild(walletName(doc, t.lead, names));
+  // every site and work row carries the imd mark; a named maker's avatar follows it
+  if (t.lead) { if (mk) p.appendChild(mk); p.appendChild(walletName(doc, t.lead, names)); }
   else if (mk && !/^the swarm/.test(t.text)) p.appendChild(mk);
   if (/^the swarm/.test(t.text)) {
     p.appendChild(mk ? h(doc, 'span', { class: 'nm swarm-nm' }, mk, h(doc, 'span', null, 'the swarm')) : doc.createTextNode('the swarm'));
@@ -643,6 +662,7 @@ function mintPics(doc, it, apps, media, ctx) {
  * "{n} more from {app}" button that opens the rest.
  */
 export function fillList(doc, ol, list, apps, media, names, now, opts = {}) {
+  setFeedMedia(media);
   let mints = 0;
   const eagerMints = opts.eagerMints ?? 2;
   for (let i = 0; i < list.length; i++) {

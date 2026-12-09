@@ -3,7 +3,7 @@
 // when its primary (reverse) name resolves forwards to the same wallet. Everything else is left out
 // and the page shows the shortened address. No other identity source is consulted.
 import { keccak256 } from './codec/keccak.mjs';
-import { DEFAULT_RPC } from './chain.mjs';
+import { DEFAULT_RPC, rpcCall, isRpcBatching } from './chain.mjs';
 import { ens_normalize as ensNormalize } from './vendor/ens-normalize.mjs';
 
 // ENS Universal Resolver, Ethereum mainnet: the one entry point for ENSv1 and ENSv2 names
@@ -157,6 +157,17 @@ class CallRevert extends Error {
 let rid = 0;
 /** One read-only eth_call; a revert throws CallRevert carrying its data. */
 async function rawCall(rpcUrl, fetchImpl, to, data) {
+  if (isRpcBatching()) {
+    // in the browser: one entry of the page's JSON-RPC batch
+    let r;
+    try { r = await rpcCall(rpcUrl, 'eth_call', [{ to, data }, 'latest'], fetchImpl); } catch (e) {
+      const d = typeof e?.data === 'string' ? e.data : e?.data?.data;
+      if (typeof d === 'string' && /^0x[0-9a-fA-F]{8}/.test(d)) throw new CallRevert(d.toLowerCase());
+      throw e;
+    }
+    if (typeof r !== 'string' || !/^0x[0-9a-fA-F]*$/.test(r)) throw new Error('eth_call: bad result');
+    return r;
+  }
   let res;
   try {
     res = await fetchImpl(rpcUrl, {

@@ -23,7 +23,7 @@ import { keccak256 } from './codec/keccak.mjs';
 import SWARM_SNAP from './swarm.json' with { type: 'json' };
 const T_COMPLETED = keccak256('Completed(bytes32,uint8,bytes32,string,bool)');
 const SWARM_SNAPSHOT_TO = Number(SWARM_SNAP?.toBlock) || 0;
-import { readEvents as chainReadEvents, getBlock as chainGetBlock, rpcCall, DEFAULT_RPC } from './chain.mjs';
+import { readEvents as chainReadEvents, getBlock as chainGetBlock, rpcCall, DEFAULT_RPC, setRpcBatching, rpcStats } from './chain.mjs';
 
 export const API = 'https://api.imd.fun';
 export const RPC = DEFAULT_RPC; // https://rpc.mevblocker.io
@@ -670,7 +670,9 @@ export function liveResultPicture(result, { cid, path }) {
 let inFlight = null;
 export function register(win) {
   if (!win) return;
+  setRpcBatching(true); // the browser sends its node calls as JSON-RPC batches
   const ns = (win.appcaster = win.appcaster || {});
+  ns.rpcStats = rpcStats;
   ns.live = (state) => {
     if (!inFlight) inFlight = live(state).finally(() => { inFlight = null; });
     return inFlight;

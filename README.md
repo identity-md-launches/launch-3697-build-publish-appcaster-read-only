@@ -34,6 +34,39 @@ price.
     for the rest of a ranking). The live read starts after the first items are drawn and keeps its cursor and
     finds in IndexedDB.
 
+## Revision 10: findings from the second review of the feed pass (this job)
+
+Per-finding answers are in `.imd-responses.json`. What changed:
+
+- **Stale door cards** (`site/home.mjs` `mintPicture`, `recheckMint`, `canonImg`): a cached mint picture now registers a visibility watch. Its tokenURI is read again when it enters view. Image addresses are compared in one form (`ipfs://cid/p` and `https://gateway/ipfs/cid/p` are the same). The snapshot's cached files are named by content, not address. So a cached picture is replaced when its recorded address (`img`) differs, or, with none recorded, when the address read now is one the swarm delivered or one another token of the same app on screen also returns (a painted door). The new media carries `img` and goes to `onMedia`, so the feed regroups.
+- **Folding** (`site/feed.mjs`, `site/home.mjs`, `site/views.mjs`): `foldPictures` now runs **before** `mergePeople`, on the original transactions. The fold key is the canonical image address (`m.img || m.src`, swarm result src), and `mergePeople` leaves folded items alone. Each folded item lists every original sentence with its time and transaction link, the swarm line first.
+- **Node calls** (`site/chain.mjs`): in the browser (`live.mjs` `register` calls `setRpcBatching(true)`), calls other than `eth_getLogs` made within 12 ms go out as one JSON-RPC array (up to 60) and are matched back by id. ENS `eth_call`s use the same queue (`site/ens.mjs`). Transaction lookups (`txInfo`: sender and recipient) are written to the IndexedDB live record and restored on the next visit (`site/home.mjs` `keepLive`/`restoreLive`). `window.appcaster.rpcStats` counts posts and calls.
+- **Issue number** (`site/feed.mjs` `printedIssue`): `{issueId}` uses the number printed in the issue token's own name ("The IMD Daily | Issue #49 | …"), falling back to the event's issue id.
+- **Live sites** (`site/sites-store.mjs`, new): one store holds `data/sites.json` and the live `GET /sites` read. Named rows newer than the build are chained through `supersededBy`, across host changes, and merged into the catalogue that the apps page, a site's page and the feed read. A site the build did not know gets one first-publication row. Updates are batched per site per day and added to the built row of the same day. Live rows carry no full-size screenshot; it loads only on the site's page.
+- **Show older** (`site/home.mjs` `loadOlderSwarm`): also reads the next `data/swarm/{n}.json` page and merges its rows.
+- **Sites list states** (`site/views.mjs` `sitesPending`): "reading the sites list…" while pending; "could not load the sites list" with a **try again** button that reads the sites file again (a failure is no longer cached as an empty list); "no sites like that" only after a successful read.
+- **Site rows** carry the imd mark beside a named maker's avatar (`site/feed.mjs` `swarmRowItem`).
+- **Data** (`scripts/sites.mjs`, `scripts/split.mjs`):
+  - Versions now include every version of the site's project that hosted a site, across host changes, and hosts a project left are folded into its newer host.
+  - The CID scan walks up to 5,000 files, 16 levels deep.
+  - Launch pages already read into `site/makers.json` count for step (a).
+  - A run that cannot read every job record keeps the earlier run's makers, versions, work rows and kinds.
+  - Video jobs are never picture rows (the one "Video" picture row is dropped).
+  - `split.mjs` uses `l.thumb` (a build-time screenshot) when an app site has no list preview.
+  - **Apps with a site: 6 before, 24 after** (of 210 launches; was 9): 23 by step (a), 0 by (b), 0 by (c). Paper Route is linked to `paper-route.imd.site` with its screenshot and is no longer listed under sites. 781 sites listed apart from apps; 337 with a maker (was 216); Swarmpedia now has its 34 versions back to its first publication.
+  - Published kinds (job records read): Site 78, Contract 123, Oracle answer 168, Code 95, Report 83, Audit report 50, Image 18, Video 12.
+- **Not done, and why:**
+  - `api.imd.fun/jobs/{id}` answered **HTTP 429 to every request** during this run (12 of 12 in a row). A 9-minute crawl read only 496 job records. IMDuel and Hamster Vault (whose launch job records were not read) stay unlinked. Many sites still lack makers and full version lists, and their first-publication rows lack makers.
+  - Build-time screenshots of the two app sites without a preview (IMDPot, changeme) failed: Chromium cannot start on this machine (`libglib-2.0.so.0` missing).
+  - Reduced copies of artwork painted **after** the build (door 9's `print.png`, 3.6 MB) need a server: a static export can only show the token's own image address. Cached and site pictures use the small build-time copies.
+- **Checks (this machine, 2026-12-09):**
+  - `npm ci` exit 0.
+  - `npm run typecheck` exit 0.
+  - `npm test` 136 pass, 0 fail.
+  - `npm run build` exit 0 (`file count: 1992 files in dist (limit 4000)`, home.json 318,517 B).
+  - Logic checks in Node (`test/scratch/logic.mjs`, not delivered): 30 concurrent calls → 1 POST (eth_getLogs alone); live chain v1→v2→v3 → one first-publication row + one "2 updates" row and a catalogue entry with 3 versions; `printedIssue(48)` → "49"; `ipfs://` and gateway forms give one key; a second token with the same address triggers the replacement.
+  - **Not run:** the browser checks (request counts at 390 px, the transfer budget, the rendered folded item) and the design probe (`taste.mjs`). Chromium cannot start here (`libglib-2.0.so.0` missing), so no rendered observation is claimed.
+
 ## Revision 9: findings from the review of the feed pass (this job)
 
 Per-finding answers are in `.imd-responses.json`. In short:

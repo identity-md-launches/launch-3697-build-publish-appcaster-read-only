@@ -100,7 +100,7 @@ function job(id) {
 /** Every version of a job's project, oldest first, each as its own record (the project's version list
  * comes with the job record, so one read per version; a version whose record cannot be read keeps
  * the list's date and state). */
-async function versionsOf(id, max = 80) {
+async function versionsOf(id, max = 400) {
   const start = await job(id);
   if (!start) return [];
   const list = start.versions.length ? start.versions.slice(-max) : [[start.id, start.at, start.state]];
@@ -183,6 +183,8 @@ await pool([...launchLead.keys()], 6, async (n) => {
   const withSite = [...jobs].reverse().find((j) => siteOf(j));
   if (withSite) appSite.set(n, { host: siteOf(withSite), how: 'a', job: withSite.id });
 });
+// (a) as read earlier: a launch job page whose Hosted row was already read into site/makers.json
+for (const n of launchLead.keys()) { const h = host(makers.launches?.[n]?.site); if (h && !appSite.has(n)) appSite.set(n, { host: h, how: 'a', job: makers.launches[n].job }); }
 console.log('apps linked by (a):', appSite.size, '· job records fetched:', fetched);
 
 // ---------- sites: versions and makers ----------
@@ -192,7 +194,9 @@ await pool([...listed.entries()], 6, async ([h, r]) => {
   const all = await versionsOf(r.jobId);
   // a version of the site: a version of its project that hosted this host (or, when its record could not
   // be read, a completed one); the explorer's own update count is kept when it is larger
-  const versions = all.filter((j) => siteOf(j) === h || (j.missing && j.state === 'completed'))
+  // every version of the project that hosted a site, across host changes (a site renamed from
+  // x.identitymd.eth.limo to x.imd.site is one site; the api's supersededBy chain links the same jobs)
+  const versions = all.filter((j) => siteOf(j) || (j.missing && j.state === 'completed'))
     .map((j) => ({ job: j.id, at: j.site?.at ?? j.at, by: j.orderer ?? null, shot: j.site?.shot ?? null }));
   if (!versions.some((v) => v.job === r.jobId)) versions.push({ job: r.jobId, at: latest?.site?.at ?? r.at, by: latest?.orderer ?? null, shot: r.previewHash || latest?.site?.shot || null });
   versions.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
@@ -204,6 +208,13 @@ await pool([...listed.entries()], 6, async ([h, r]) => {
     at: r.at, updates: r.updates, shot: r.previewHash || latest?.site?.shot || null, versions, app: linked, cid,
     walked: Boolean(latest && latest.versions.length) });
 });
+// one site per project: a host the project left (x.identitymd.eth.limo before x.imd.site) is a version of the
+// newer host, not a second site
+{
+  const owner = new Map();
+  for (const s of [...siteRecs].sort((x, y) => (y.at ?? 0) - (x.at ?? 0))) for (const v of s.versions) if (!owner.has(v.job)) owner.set(v.job, s);
+  for (let i = siteRecs.length - 1; i >= 0; i--) { const o = owner.get(siteRecs[i].job); if (o && o !== siteRecs[i]) { if (o.app == null) o.app = siteRecs[i].app; siteRecs.splice(i, 1); } }
+}
 console.log('apps linked after (b):', appSite.size, '· job records fetched:', fetched);
 
 // (c) every text file of a remaining site's cid, scanned for a known app contract address. A site whose
@@ -211,7 +222,7 @@ console.log('apps linked after (b):', appSite.size, '· job records fetched:', f
 // catalogue such as appcaster itself) is linked to none.
 const GATEWAY = 'https://imd-ipfs.xyz/ipfs';
 const TEXT = /\.(html?|m?js|json|css|txt|md|svg|xml|webmanifest)$/i;
-async function cidText(cid, path = '', depth = 0, budget = { files: 80 }) {
+async function cidText(cid, path = '', depth = 0, budget = { files: 5000 }) {
   const dir = await get(`${GATEWAY}/${cid}${path}/?format=dag-json`);
   let links = [];
   try { links = JSON.parse(dir || '{}').Links || []; } catch { links = []; }
@@ -220,7 +231,7 @@ async function cidText(cid, path = '', depth = 0, budget = { files: 80 }) {
     if (budget.files <= 0) break;
     const p = `${path}/${l.Name}`;
     if (TEXT.test(l.Name) && (l.Tsize || 0) < 4_000_000) { budget.files--; text += (await get(`${GATEWAY}/${cid}${p}`)) || ''; }
-    else if (!/\.[a-z0-9]{2,5}$/i.test(l.Name) && depth < 4 && l.Name !== 'node_modules') text += await cidText(cid, p, depth + 1, budget);
+    else if (!/\.[a-z0-9]{2,5}$/i.test(l.Name) && depth < 16 && l.Name !== 'node_modules') text += await cidText(cid, p, depth + 1, budget);
   }
   return text;
 }
@@ -231,7 +242,7 @@ await pool(toScan, 6, async (s) => {
   const f = CACHE ? join(CACHE, 'jobs', `scan-${s.cid}.json`) : null;
   let found = null;
   if (f && existsSync(f)) found = JSON.parse(await readFile(f, 'utf8'));
-  else if (process.env.CACHE_ONLY !== '1') {
+  else if (process.env.NO_SCAN !== '1') { // the gateway, not the rate-limited api
     const text = (await cidText(s.cid)).toLowerCase();
     found = [...new Set([...text.matchAll(/0x[0-9a-f]{40}/g)].map((m) => contractLaunch.get(m[0])).filter((n) => n != null))];
     if (f) await writeFile(f, JSON.stringify(found));
@@ -316,7 +327,8 @@ if (noShot.length && sharp) {
     await browser.close();
   } else console.log('no browser: app sites without a preview keep no screenshot:', noShot.map((s) => s.host).join(', '));
 }
-const want = [...sites.slice(0, THUMBS).map((s) => s.shot), ...Object.values(appSites).map((s) => s.shot), ...work.filter((w) => w.pic).slice(0, 60).map((w) => w.pic)].filter(Boolean);
+const firstShots = [...sites].sort((a, b) => (b.versions[0]?.at ?? 0) - (a.versions[0]?.at ?? 0)).slice(0, 60).map((s) => s.versions[0]?.shot);
+const want = [...sites.slice(0, THUMBS).map((s) => s.shot), ...firstShots, ...Object.values(appSites).map((s) => s.shot), ...work.filter((w) => w.pic).slice(0, 60).map((w) => w.pic)].filter(Boolean);
 const thumbs = {};
 await pool([...new Set(want)], 6, async (hash) => {
   const f = join(thumbDir, `${hash.slice(0, 16)}.webp`);
@@ -329,6 +341,24 @@ await pool([...new Set(want)], 6, async (hash) => {
   thumbs[hash] = `media/sites/${hash.slice(0, 16)}.webp`;
 });
 
+// a run that could not read every job record (the api answers 429) keeps what an earlier run read: a site's
+// maker and versions, the work rows and the published kinds, from the site/sites.json it replaces
+const prevFile = resolve(root, 'site/sites.json');
+const prev = existsSync(prevFile) ? JSON.parse(await readFile(prevFile, 'utf8')) : null;
+if (prev) {
+  const old = new Map((prev.sites || []).map((s) => [s.host, s]));
+  for (const s of sites) {
+    const o = old.get(s.host); if (!o) continue;
+    if (!s.maker && o.maker) s.maker = o.maker;
+    const have = new Set(s.versions.map((v) => v.job));
+    for (const v of o.versions || []) if (!have.has(v.job)) s.versions.push(v);
+    for (const v of s.versions) { const ov = (o.versions || []).find((x) => x.job === v.job); if (ov) { v.by ??= ov.by; v.shot ??= ov.shot; } }
+    s.versions.sort((x, y) => (x.at ?? 0) - (y.at ?? 0));
+  }
+  if (!work.length) for (const w of prev.work || []) if (w.kind !== 'picture' || w.what === 'Image') work.push(w); // a video's poster is not a picture
+  if (!Object.keys(kinds).length) Object.assign(kinds, prev.kinds || {});
+  for (const [h, v] of Object.entries(prev.thumbs || {})) if (!thumbs[h] && existsSync(resolve(root, 'site', v))) thumbs[h] = v;
+}
 const out = {
   source: `${API}/sites + ${EXPLORER}/sites`, readAt: new Date().toISOString(), buildBlock,
   counts: { appsWithSiteBefore: before.size, appsWithSiteAfter: after.size, launches: launchLead.size, sites: sites.length,
