@@ -45,13 +45,20 @@ feed sentences. 20: text-only token cards (the brief's "20 px or larger") and pa
 - **Feed item** (`feed.mjs groupItem`): one per transaction. 32 px square avatar (3×3 mirrored block pattern
   from the wallet address; a black letter tile when an app acts), one sentence with the person bold and
   linked, a 12 px grey line "app · time", pictures under it (each at most 480 px wide, whole), then two
-  quiet text links "open {app}" (only with a site) and "transaction". Wish rows are light blue.
+  quiet text links "open {app}" (only with a site) and "transaction". Wish rows are light blue. More than four
+  minted tokens: the first four pictures, then a quiet 12 px "show {n} more mints" button (`.more-mints`,
+  underlined grey text) that builds and toggles the rest inside the same item.
 - **Picture** (`mint-picture.mjs fillMint`): grey placeholder while loading; IPFS tried through
   imd-ipfs.xyz, then ipfs.io, dweb.link, w3s.link (8 s each once on screen); text card only when all fail.
-- **Text card**: the token's text, 20 px, left aligned, on `#BFE3FF`, a box that fits the text (max 480 px).
-- **Raw line**: events with no written sentence: one 12 px grey line, no buttons. A run from one app shows its
-  first line and a "{n} more from {app}" button that opens the rest.
-- **Launch item**: "new app: {name}" with the screenshot and the same quiet links.
+- **Text card**: the token's text, 20 px, left aligned, on `#BFE3FF` everywhere (wish rows included), with a
+  1 px `#8fc4ec` border, a box that fits the text (max 480 px).
+- **Raw line**: events with no written sentence: one 12 px grey line, no buttons; the app name in it is an
+  underlined link. A run from one app shows its first line and a "{n} more from {app}" button that stays in
+  place, toggles `aria-expanded` and reads "hide {n} from {app}" when open.
+- **Launch item**: "new app: {name}" (the launch's main contract) with the screenshot and the same quiet links;
+  events logged by the deployment transaction sit in it as one grey line (`.launch-activity`).
+- **Older start line** (`.older`): on a legacy `?page=N` link, a 12 px grey line "older items from page N of the
+  old list · back to newest" above the list.
 - **Tabs**: people periods (last 24 hours, last week, last month, all time) and the profile toggle
   (latest, by app); links with `aria-current="page"` and a 2 px black rule under the active one.
 - **Show 50 more**: one outlined button under a list (home, app, profile, people).

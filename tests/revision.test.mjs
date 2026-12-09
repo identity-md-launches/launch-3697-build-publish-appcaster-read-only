@@ -1,0 +1,119 @@
+// Regression tests for the findings of the independent review (revision 2 of the polish pass).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { buildFeed, overlayWritten, launchGroups } from '../site/home.mjs';
+import { groupFeed, isWallet, partsText, legacyStart } from '../site/feed.mjs';
+import { launchTitle } from '../site/names.mjs';
+import { rankPeople, profileData, appData } from '../site/views.mjs';
+import { normalizeName, lookupName, namehash, ENS_REGISTRY, SEL_RESOLVER, SEL_ADDR } from '../site/ens.mjs';
+import { fillMint } from '../site/mint-picture.mjs';
+
+const R = (f) => JSON.parse(readFileSync(new URL(`../site/${f}`, import.meta.url)));
+const apps = overlayWritten(R('apps.json'), R('written.json'));
+const snap = R('events.json');
+const state = { apps, events: snap.events, now: Date.UTC(2026, 11, 9, 1, 5) / 1000 };
+const lc = (s) => String(s).toLowerCase();
+
+test('by app: a Paper Route delivery and the IMD Daily it minted stay one item in one section', () => {
+  const T = '0xa1df9ab8c253b013cfee8378eac42daf281bf0976854ce2385e1c9181d8645e2';
+  const { groups } = profileData(state, '0xa4ad5765f70cb2349bf674271c0fbeb9f4375717');
+  const holding = groups.filter((g) => g.events.some((e) => lc(e.tx) === T));
+  assert.equal(holding.length, 1, 'the transaction sits in exactly one app section');
+  const items = groupFeed(holding[0].feed, apps).filter((g) => lc(g.tx) === T);
+  assert.equal(items.length, 1);
+  assert.match(partsText(items[0].parts, null), /IMD Daily #47/);
+});
+
+test('people: every visible event in the period counts, not one per transaction', () => {
+  const r = rankPeople(state, 'week').find((x) => x.addr === '0x887b86b6b6957f7bbea88b8cefd392f39236a88c');
+  assert.equal(r.count, 26);
+  assert.equal([...r.apps.values()].reduce((a, b) => a + b, 0), r.count);
+});
+
+test('people: the IMD token and other known contracts are never ranked as wallets', () => {
+  const IMD = '0xd34a99bc0f67ae1bbd63c660e6d0b0dd03e263b7';
+  assert.equal(isWallet(apps, IMD), false);
+  assert.equal(isWallet(apps, '0x' + '0'.repeat(40)), false);
+  assert.equal(isWallet(apps, '0x887b86b6b6957f7bbea88b8cefd392f39236a88c'), true);
+  for (const p of ['day', 'week', 'month', 'all']) assert.ok(!rankPeople(state, p).some((r) => r.addr === IMD), p);
+});
+
+test('launch #1645 is named after BrandGenesisNFT, not a finalist art helper', () => {
+  const g = launchGroups(apps).find((x) => x.launchNumber === 1645);
+  assert.equal(g.lead, '0xe603facf4677ba4b06ad6ac01f025b74b7a96c11');
+  assert.equal(launchTitle(apps, g.lead, 1645), 'Brand Genesis NFT');
+  // the helper's own app page names the launch after its main contract too
+  const d = appData(state, '0x63ebde72aeff3b67affe16f0a514a6ccce489b4d');
+  const row = d.feed.find((i) => i.kind === 'launch');
+  assert.equal(row.app, '0xe603facf4677ba4b06ad6ac01f025b74b7a96c11');
+  assert.equal(d.launches, 1);
+});
+
+test('Flash Loan Arbitrage has an event ABI and its logs are in the snapshot', () => {
+  const FLA = '0x512c9c2f5705fa0f049df5f47192f38edc1afa54';
+  const abi = R('abis.json')[FLA];
+  for (const n of ['ArbitrageExecuted', 'RulesSet', 'RulesRevoked']) assert.ok(abi.some((i) => i.type === 'event' && i.name === n), n);
+  const own = snap.events.filter((e) => e.app === FLA);
+  assert.ok(own.some((e) => e.event === 'RulesSet'));
+  assert.ok(own.some((e) => e.tx === '0x03a808f39beab537e7661dc96a714161e11ed94282c9e6aa259fafe285c34523'));
+  for (const t of Object.values(apps[FLA].templates)) assert.ok(!/profit|amount|price|balance|fee|\$/i.test(t), t);
+});
+
+test('a launch and the events of its deployment transaction are one item', () => {
+  const SV = '0xa6c835f3791bea91820267155e1291b752128376';
+  const items = buildFeed({ [SV]: apps[SV] }, snap.events.filter((e) => e.app === SV));
+  const groups = groupFeed(items, apps);
+  const hit = groups.filter((g) => lc(g.tx) === '0xe0508890b8fb56958d1c8c33a404a2b6d0e54be82e855a31c8984dd7a36f3acd');
+  assert.equal(hit.length, 1);
+  assert.equal(hit[0].kind, 'launch');
+  assert.match(partsText(hit[0].activity.parts, null), /OwnershipTransferred/);
+});
+
+test('legacy ?page=N starts at the group holding the old page\'s first row', () => {
+  const SV = '0xa6c835f3791bea91820267155e1291b752128376';
+  const items = buildFeed({ [SV]: apps[SV] }, snap.events.filter((e) => e.app === SV));
+  const groups = groupFeed(items, apps);
+  assert.equal(legacyStart(items, groups, 1), 0);
+  const s = legacyStart(items, groups, 2);
+  assert.equal(lc(groups[s].tx), '0x1c9084b1d4d2c0cb5f35020f13af81792044018115a87a13f85c1b7b9effd27a');
+  assert.ok(groups[s].sources.includes(items[50]));
+  assert.ok(legacyStart(items, groups, 9999) > s, 'past the end clamps to the last old page');
+});
+
+test('ENSIP-15: café.eth normalizes and resolves; invalid and unresolved names are told apart', async () => {
+  assert.equal(normalizeName('Café.eth'), 'café.eth');
+  const RES = '0x' + 'a'.repeat(40); const OWNER = '0xf138984bd659edd8de38fb2febedae8bed5e0255';
+  const word = (a) => '0x' + a.replace(/^0x/, '').padStart(64, '0');
+  const fetch = async (_u, o) => {
+    const b = JSON.parse(o.body); const { to, data } = b.params[0];
+    const node = '0x' + data.slice(10); const known = node === namehash('café.eth');
+    const r = (result) => ({ ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) });
+    if (to === ENS_REGISTRY && data.startsWith(SEL_RESOLVER)) return r(word(known ? RES : '0'));
+    if (to === RES && data.startsWith(SEL_ADDR)) return r(word(OWNER));
+    throw new Error('unexpected');
+  };
+  assert.deepEqual(await lookupName('café.eth', { rpcUrl: 'x', fetch }), { status: 'found', name: 'café.eth', address: OWNER });
+  assert.equal((await lookupName('nobody-here.eth', { rpcUrl: 'x', fetch })).status, 'none');
+  assert.equal((await lookupName('x y.eth', { rpcUrl: 'x', fetch: () => { throw new Error('asked'); } })).status, 'invalid');
+  await assert.rejects(lookupName('café.eth', { rpcUrl: 'x', fetch: async () => ({ ok: false, status: 502, text: async () => 'down' }) }));
+});
+
+test('the last ipfs gateway also times out into the text card', async () => {
+  const mk = (tag) => {
+    const el = { tagName: tag, attrs: {}, kids: [], className: '', listeners: {}, ownerDocument: null,
+      setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; },
+      addEventListener(t, f) { this.listeners[t] = f; }, replaceChildren(...k) { this.kids = k; }, appendChild(k) { this.kids.push(k); return k; },
+      complete: false, naturalWidth: 0 };
+    el.ownerDocument = doc; return el;
+  };
+  const doc = { createElement: mk, createTextNode: (t) => ({ data: t }) };
+  const fig = mk('figure');
+  fillMint(fig, { src: 'https://ipfs.io/ipfs/bafybeienl3etclire3znjdefhcyegquvt57l7zi5gq7k5zlozcqvgpu3yu/artifacts/print.png', text: 'Swarmvent #56' },
+    { eager: true, waitMs: 5 });
+  const img = fig.kids[0];
+  img.listeners.error(); img.listeners.error(); img.listeners.error(); // three gateways fail, the fourth stalls
+  assert.match(img.attrs.src, /^https:\/\/w3s\.link\//);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(fig.className, 'pic textcard');
+});

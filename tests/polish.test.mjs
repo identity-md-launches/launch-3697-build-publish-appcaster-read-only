@@ -65,7 +65,9 @@ test('every app in the strip has written sentences for its events', () => {
   const ranked = rankApps(apps, snap.events, 1796750807);
   for (const r of ranked) {
     const own = snap.events.filter((e) => r.contracts.includes(e.app));
-    const main = new Set(own.map((e) => e.event).filter((n) => !/^(Transfer|TransferSingle|Approval|ApprovalForAll|BatchMetadataUpdate|MetadataUpdate|URI|OwnershipTransferred)$/.test(n)));
+    // owner set-up of an app (venues, lenders, pause, operator) is not something people do in it
+    const admin = /^(OwnershipTransferStarted|PauseSet|VenueSet|LenderConfigured|OperatorSet|HookSet|Recovered)$/;
+    const main = new Set(own.map((e) => e.event).filter((n) => !admin.test(n) && !/^(Transfer|TransferSingle|Approval|ApprovalForAll|BatchMetadataUpdate|MetadataUpdate|URI|OwnershipTransferred)$/.test(n)));
     for (const n of main) assert.ok(r.contracts.some((c) => apps[c].templates?.[n]), `${apps[r.addr].name} ${n}`);
   }
 });

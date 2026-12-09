@@ -17,7 +17,7 @@ import {
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
   replaceStatus, captureFocus, restoreFocus, STEP,
 } from './home.mjs';
-import { groupFeed, fillList, moreButton, isWallet, walletLink } from './feed.mjs';
+import { groupFeed, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart } from './feed.mjs';
 import { avatar } from './names.mjs';
 
 export const PAGE = 50; // rows of a history or ranking drawn at once
@@ -127,12 +127,16 @@ if (typeof window !== 'undefined') window.addEventListener?.('hashchange', () =>
 function redrawSoon() { try { globalThis.appcaster?.redraw?.(); } catch { /* next background read redraws */ } }
 
 // Grouped feed rows (one per transaction), the first `shown`, plus "show 50 more".
-function itemsList(doc, items, c, emptyText, key) {
+// A legacy "?page=N" link (50 ungrouped rows a page) starts at the group holding that old
+// page's first row, with a link back to the newest; "show 50 more" continues from there.
+function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null) {
   const groups = groupFeed(items, c.apps);
   if (!groups.length) return [h(doc, 'p', { class: 'empty' }, emptyText)];
+  const start = legacyStart(items, groups, pageNo);
   const n = shownFor(key);
-  const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), groups.slice(0, n), c.apps, c.media, c.names, c.now);
-  return [ol, moreButton(doc, groups.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })];
+  const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), groups.slice(start, start + n), c.apps, c.media, c.names, c.now);
+  const back = start > 0 && base ? h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${pageNo} of the old list · `, link(doc, base, 'back to newest', 'q')) : null;
+  return [back, ol, moreButton(doc, groups.length - start - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })];
 }
 
 function page(doc, c, cls, label, ...parts) {
@@ -192,7 +196,11 @@ export function appData(state, addr) {
   const a = lc(addr);
   const app = c.apps[a] || null;
   const own = c.events.filter((e) => lc(e?.app) === a);
-  const feed = buildFeed(app ? { [a]: app } : {}, own);
+  // The launch row is the whole launch's: named after its main contract (a helper's page,
+  // e.g. FinalistArtC, still says "new app: Brand Genesis NFT" and links to it).
+  const n = num(app?.launchNumber);
+  const launch = app ? Object.fromEntries(Object.entries(c.apps).filter(([k, v]) => lc(k) === a || (n != null && num(v?.launchNumber) === n))) : {};
+  const feed = buildFeed(launch, own);
   const events = feed.filter((i) => i.kind === 'event');
   const people = new Set(events.map(personOf).filter((p) => isWallet(c.apps, p)));
   return {
@@ -243,7 +251,7 @@ export function renderApp(root, state, addr, pageNo = 1) {
         source ? link(doc, source, 'source', 'btn', true) : null)));
   place(root, page(doc, c, 'app-view', name, head,
     h(doc, 'h2', { class: 'section-title' }, 'feed'),
-    itemsList(doc, d.feed, c, 'nothing here yet', `app:${addr}`)));
+    itemsList(doc, d.feed, c, 'nothing here yet', `app:${addr}:${pageNo}`, pageNo, `#/app/${addr}`)));
   return { found: true, items: d.feed.length, events: d.events, launches: d.launches };
 }
 
@@ -257,10 +265,19 @@ export function profileData(state, addr) {
     .filter(([a, app]) => isAddress(a) && makerOf(app) === who)
     .map(([a]) => lc(a));
   const did = visibleEvents(c.events).filter((e) => personOf(e) === who);
+  // One transaction is one item in both views: group the wallet's history by transaction
+  // first, then give each transaction to one app, the app of its written sentence or mint
+  // (describeGroup), so a Paper Route delivery and the IMD Daily it minted stay together.
+  const evKey = (e) => `${lc(e.tx)}:${num(e.logIndex) ?? ''}:${lc(e.app)}:${num(e.block) ?? ''}`;
+  const primary = new Map();
+  for (const g of groupFeed(buildFeed({}, did), c.apps)) {
+    if (g?.kind !== 'tx') continue;
+    for (const e of g.events) primary.set(evKey(e), g.app);
+  }
   const byApp = new Map();
   for (const a of made) byApp.set(a, { app: a, made: true, events: [] });
   for (const e of did) {
-    const a = lc(e.app);
+    const a = primary.get(evKey(e)) ?? lc(e.app);
     if (!byApp.has(a)) byApp.set(a, { app: a, made: false, events: [] });
     byApp.get(a).events.push(e);
   }
@@ -282,6 +299,10 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const label = walletLabel(addr, c.names);
   setTitle(doc, label);
   const { made, did, groups, isApp } = profileData(state, addr);
+  // The zero address and known token/protocol contracts are not people.
+  const zero = lc(addr) === '0x' + '0'.repeat(40);
+  const contract = !isApp && !zero && isKnownContract(addr);
+  const kind = isApp || contract ? 'contract' : zero ? null : 'wallet';
   const mints = did.filter(isMint).length;
   const facts = [
     made.length ? `made ${plural(made.length, 'app')}` : null,
@@ -295,8 +316,10 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
       h(doc, 'h1', { class: 'title', 'data-wallet': isWallet(c.apps, addr) ? lc(addr) : null }, label),
       label !== shortAddr(addr) ? h(doc, 'p', { class: 'label' }, shortAddr(addr)) : null,
       isApp ? h(doc, 'p', { class: 'label' }, 'this address is the app ', link(doc, `#/app/${addr}`, appName(c.apps, addr), 'name')) : null,
+      zero ? h(doc, 'p', { class: 'label' }, 'the zero address is not a wallet: it stands for "nobody" in mints and burns') : null,
+      contract ? h(doc, 'p', { class: 'label' }, 'this address is a contract (a token or protocol), not a person') : null,
       h(doc, 'p', { class: 'label counts' }, facts),
-      h(doc, 'div', { class: 'links' }, link(doc, etherscanAddr(addr), isApp ? 'contract' : 'wallet', 'btn', true))));
+      kind ? h(doc, 'div', { class: 'links' }, link(doc, etherscanAddr(addr), kind, 'btn', true)) : null));
   const base = `#/profile/${addr}`;
 
   // one app's full history for this person, paged
@@ -309,7 +332,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
         g1 ? h(doc, 'span', { class: 'label' }, groupLabel(g1)) : null)];
     const feed = g1 ? g1.feed : [];
     const pg = pageOf(feed.length, pageNo);
-    parts.push(itemsList(doc, feed, c, `nothing in ${name} in this snapshot`, `profile:${addr}:${only}`));
+    parts.push(itemsList(doc, feed, c, `nothing in ${name} in this snapshot`, `profile:${addr}:${only}:${pageNo}`, pageNo, `${base}?app=${only}`));
     place(root, page(doc, c, 'profile-view', label, ...parts));
     return { groups: groups.length, events: did.length, made: made.length, app: only, rows: feed.length, page: pg.pageNo, pages: pg.pages };
   }
@@ -360,8 +383,9 @@ export const PERIODS = [
   { key: 'all', label: 'all time', secs: null },
 ];
 
-// Wallets only (never the zero address or a listed app contract), ranked by events in the
-// period, counted back from now. One transaction counts once: one thing that happened.
+// Wallets only (never the zero address, a listed app contract or a known token/protocol
+// contract), ranked by visible events in the period, counted back from now. Every event
+// counts; grouping by transaction is how the feed shows them, not how they are counted.
 export function rankPeople(state, period = 'all') {
   const c = ctx(state);
   const p = PERIODS.find((x) => x.key === period) || PERIODS[3];
@@ -372,13 +396,10 @@ export function rankPeople(state, period = 'all') {
     if (!isWallet(c.apps, who)) continue;
     const t = num(e.time);
     if (since != null && (t == null || t < since)) continue;
-    const r = map.get(who) || { addr: who, count: 0, mints: 0, apps: new Map(), txs: new Set(), last: null };
-    const tx = lc(e.tx) || `${e.block}:${e.logIndex}`;
-    if (!r.txs.has(tx)) {
-      r.txs.add(tx); r.count++;
-      const a = lc(e.app);
-      r.apps.set(a, (r.apps.get(a) || 0) + 1);
-    }
+    const r = map.get(who) || { addr: who, count: 0, mints: 0, apps: new Map(), last: null };
+    r.count++;
+    const a = lc(e.app);
+    r.apps.set(a, (r.apps.get(a) || 0) + 1);
     if (isMint(e)) r.mints++;
     const b = num(e.block);
     if (b != null && (r.last == null || b > r.last.block)) r.last = { block: b, time: t };
@@ -396,7 +417,7 @@ export function renderPeople(root, state, period = 'week') {
   const head = h(doc, 'div', { class: 'head' },
     h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'people'),
-      h(doc, 'p', { class: 'label counts' }, `${plural(ranked.length, 'wallet')} active in the ${p.label === 'all time' ? 'snapshot and since' : p.label} · ranked by events, one per transaction`)));
+      h(doc, 'p', { class: 'label counts' }, `${plural(ranked.length, 'wallet')} active in the ${p.label === 'all time' ? 'snapshot and since' : p.label} · ranked by events in that time`)));
   const tabs = h(doc, 'nav', { class: 'tabs', 'aria-label': 'period' },
     ...PERIODS.map((x) => h(doc, 'a', { href: x.key === 'week' ? '#/people' : `#/people?period=${x.key}`,
       class: `tab${x.key === p.key ? ' on' : ''}`, 'aria-current': x.key === p.key ? 'page' : null }, x.label)));

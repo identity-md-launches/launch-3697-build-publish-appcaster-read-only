@@ -2,7 +2,7 @@
 // A wallet address, or an ENS name (resolved forwards, read-only), opens that profile.
 // Results and messages are text nodes only.
 
-import { appName, isAddress, launchGroups } from './home.mjs';
+import { appName, isAddress, launchGroups, ZERO } from './home.mjs';
 import { launchTitle } from './names.mjs';
 
 const lc = (a) => String(a ?? '').toLowerCase();
@@ -70,19 +70,31 @@ export function setupSearch(win, getState) {
     e.preventDefault();
     const q = input.value.trim();
     if (!q) return;
-    if (isAddress(q)) { close(); input.value = ''; win.location.hash = `#/profile/${lc(q)}`; return; }
-    if (/\.eth$/i.test(q)) {
+    const go = (addr) => {
+      const apps = getState()?.apps || {};
+      say(''); close(); input.value = '';
+      // a listed app contract opens its app page; any other address its profile
+      win.location.hash = apps[lc(addr)] ? `#/app/${lc(addr)}` : `#/profile/${lc(addr)}`;
+    };
+    if (isAddress(q)) {
+      if (lc(q) === ZERO) { close(); say('that is the zero address: it stands for "nobody", not a wallet'); return; }
+      go(q); return;
+    }
+    const lookUp = async () => {
       say(`looking up ${q}…`);
+      let r;
       try {
         const mod = await import('./ens.mjs');
-        const addr = await mod.resolveAddress(q);
-        if (addr) { say(''); close(); input.value = ''; win.location.hash = `#/profile/${addr}`; }
-        else say(`no wallet found for ${q}`);
-      } catch { say(`could not look up ${q} right now`); }
-      return;
-    }
+        r = await mod.lookupName(q);
+      } catch { say(`could not look up ${q} right now · try again`); return; }
+      if (r.status === 'invalid') say(`"${q}" is not a valid ens name`);
+      else if (r.status === 'none') say(`no wallet found for ${r.name}`);
+      else go(r.address);
+    };
+    if (/\.eth$/i.test(q)) { await lookUp(); return; }
     const found = matchApps(getState()?.apps || {}, q, 1);
     if (found.length) { close(); input.value = ''; win.location.hash = `#/app/${found[0].addr}`; }
+    else if (/^\S+\.\S+$/u.test(q)) await lookUp(); // other ens names, e.g. a dns name
     else say(`nothing found for "${q}"`);
   });
 }

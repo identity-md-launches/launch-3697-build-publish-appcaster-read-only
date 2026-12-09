@@ -10,13 +10,20 @@ import {
 } from './home.mjs';
 import { clampText } from './mint-picture.mjs';
 import { avatar, launchTitle } from './names.mjs';
+import { CONTRACTS } from './contracts.mjs';
 
 const lc = (a) => String(a ?? '').toLowerCase();
 
-/** A wallet a person can be: an address that is neither the zero address nor a listed app contract. */
+/** A known contract that is not an app: a token (IMD), router, pool, lender (scripts/contracts.mjs). */
+export function isKnownContract(a) { return CONTRACTS.has(lc(a)); }
+
+/**
+ * A wallet a person can be: an address that is not the zero address, not a listed app contract
+ * and not a known token or protocol contract. Smart wallets (Safe, ERC-4337, EIP-7702) stay wallets.
+ */
 export function isWallet(apps, a) {
   const s = lc(a);
-  return isAddress(s) && s !== ZERO && !(apps && apps[s]);
+  return isAddress(s) && s !== ZERO && !(apps && apps[s]) && !CONTRACTS.has(s);
 }
 
 function argPart(v, apps) {
@@ -28,6 +35,7 @@ function argPart(v, apps) {
     const a = lc(s);
     if (a === ZERO) return 'nobody';
     if (apps && apps[a]) return appName(apps, a);
+    if (CONTRACTS.has(a)) return shortAddr(a); // a contract is never shown as a person
     return { wallet: a };
   }
   return s;
@@ -57,7 +65,7 @@ export function templateParts(tpl, ev, apps) {
   return missing ? null : parts;
 }
 
-export const partsText = (parts, names) => parts.map((p) => (typeof p === 'string' ? p : walletLabel(p.wallet, names))).join('');
+export const partsText = (parts, names) => parts.map((p) => (typeof p === 'string' ? p : p.wallet ? walletLabel(p.wallet, names) : String(p.name ?? ''))).join('');
 
 /** The written sentence of an event (not a mint), as parts, or null. */
 export function writtenParts(ev, apps) {
@@ -67,25 +75,60 @@ export function writtenParts(ev, apps) {
 
 const mintTo = (ev) => lc(ev?.args?.to);
 
+const TX_RE = /^0x[0-9a-f]{64}$/;
+
 /**
- * Group feed items by transaction. Launch items stay as they are; events of one transaction
- * (any app) become one {kind:'tx'} item. Input is newest first, as buildFeed returns it.
+ * Group feed items by transaction. Events of one transaction (any app) become one {kind:'tx'}
+ * item. A launch keeps its "new app" item; events logged by the deployment transaction itself
+ * go into that launch item (launch.events, launch.activity) instead of a second item.
+ * Input is newest first, as buildFeed returns it. Every group lists its source items in
+ * `sources`, so a position in the ungrouped list can be found again (legacyStart).
  */
 export function groupFeed(items, apps) {
   const out = []; const byTx = new Map();
   for (const it of items || []) {
-    if (!it || it.kind !== 'event') { out.push(it); continue; }
+    if (!it || it.kind !== 'launch') continue;
     const tx = lc(it.tx);
-    const key = /^0x[0-9a-f]{64}$/.test(tx) ? tx : `solo:${out.length}`;
+    if (TX_RE.test(tx) && !byTx.has(tx)) byTx.set(tx, { ...it, events: [], sources: [it] });
+  }
+  for (const it of items || []) {
+    if (!it) continue;
+    if (it.kind === 'launch') {
+      const L = byTx.get(lc(it.tx));
+      if (L && L.sources[0] === it) out.push(L);
+      else out.push({ ...it, sources: [it] });
+      continue;
+    }
+    if (it.kind !== 'event') { out.push(it); continue; }
+    const tx = lc(it.tx);
+    const key = TX_RE.test(tx) ? tx : `solo:${out.length}`;
     let g = byTx.get(key);
     if (!g) {
-      g = { kind: 'tx', tx: it.tx, block: it.block, time: it.time, logIndex: it.logIndex, events: [] };
+      g = { kind: 'tx', tx: it.tx, block: it.block, time: it.time, logIndex: it.logIndex, events: [], sources: [] };
       byTx.set(key, g); out.push(g);
     }
-    g.events.push(it);
+    g.events.push(it); g.sources.push(it);
   }
-  for (const g of out) if (g && g.kind === 'tx') describeGroup(g, apps);
+  for (const g of out) {
+    if (g && g.kind === 'tx') describeGroup(g, apps);
+    else if (g && g.kind === 'launch' && g.events?.length) g.activity = describeGroup({ kind: 'tx', tx: g.tx, events: g.events }, apps);
+  }
   return out;
+}
+
+/**
+ * Where a legacy "?page=N" link (50 ungrouped rows a page) started: the index of the group
+ * holding the first row of that old page. 0 for page 1. Out-of-range pages clamp to the last.
+ */
+export const LEGACY_PAGE = 50;
+export function legacyStart(items, groups, pageNo) {
+  const p = Number(pageNo);
+  const list = items || [];
+  if (!Number.isSafeInteger(p) || p <= 1 || !list.length) return 0;
+  const pages = Math.max(1, Math.ceil(list.length / LEGACY_PAGE));
+  const row = list[(Math.min(p, pages) - 1) * LEGACY_PAGE];
+  const i = (groups || []).findIndex((g) => g === row || (g?.sources || []).includes(row));
+  return i < 0 ? 0 : i;
 }
 
 /** Fill in a group's sentence, mints, app and actor. */
@@ -121,7 +164,8 @@ export function describeGroup(g, apps) {
   const shown = names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
   const who = evs.map((e) => lc(e.person)).find((a) => isWallet(apps, a)) ?? null;
   g.said = false; g.actor = who;
-  g.parts = who ? [{ wallet: who }, `: ${shown} in ${app}`] : [`${app}: ${shown}`];
+  const appPart = { app: g.app, name: app };
+  g.parts = who ? [{ wallet: who }, `: ${shown} in `, appPart] : [appPart, `: ${shown}`];
   return g;
 }
 
@@ -145,7 +189,8 @@ function sentence(doc, parts, names, cls = 'sentence') {
     if (typeof part === 'string') {
       if (Array.from(part).length > 280) p.appendChild(clampText(doc, 'span', 'long', part));
       else p.appendChild(doc.createTextNode(part));
-    } else p.appendChild(walletLink(doc, part.wallet, names));
+    } else if (part.wallet) p.appendChild(walletLink(doc, part.wallet, names));
+    else p.appendChild(link(doc, `#/app/${lc(part.app)}`, String(part.name ?? ''), 'app-link'));
   }
   return p;
 }
@@ -176,26 +221,22 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   if (it.kind === 'launch') {
     const title = launchTitle(apps, it.app, it.launchNumber);
     const src = previewOf(it.app, apps?.[it.app], media);
+    // events the deployment transaction logged, kept inside this one item
+    const act = it.activity || null;
     return h(doc, 'li', { class: 'item launch', 'data-key': groupKey(it) },
       h(doc, 'div', { class: 'row' }, appTile(doc, title),
         h(doc, 'div', { class: 'body' },
           h(doc, 'p', { class: 'sentence' }, 'new app: ', link(doc, `#/app/${it.app}`, title, 'who')),
-          subLine(doc, it, name, now, Array.isArray(it.contracts) && it.contracts.length > 1 ? `${it.contracts.length} contracts` : null))),
+          subLine(doc, it, name, now, Array.isArray(it.contracts) && it.contracts.length > 1 ? `${it.contracts.length} contracts` : null),
+          act ? sentence(doc, act.parts, names, 'rawline launch-activity') : null)),
       src ? h(doc, 'figure', { class: 'pic shot-pic' }, img(doc, src, `screenshot of ${title}`)) : null,
+      act ? mintPics(doc, act, apps, media, ctx) : null,
       quietLinks(doc, site, title, it.tx));
   }
   if (!it.said) {
     return h(doc, 'li', { class: 'item raw', 'data-key': groupKey(it), 'data-app': it.app },
       h(doc, 'p', { class: 'rawline' }, ...Array.from(sentence(doc, it.parts, names).childNodes), ' · ',
         h(doc, 'span', { 'data-time': num(it.time) }, timeText(it.time, now))));
-  }
-  const pics = [];
-  const seenPic = new Set();
-  for (const e of it.mints || []) {
-    const k = `${lc(e.app)}:${mintId(e)}`;
-    if (mintId(e) == null || seenPic.has(k) || pics.length >= 4) continue;
-    seenPic.add(k);
-    pics.push(mintPicture(doc, e, apps, media, { ...ctx, eager: ctx.eager && pics.length === 0 }));
   }
   const wish = /wish/i.test(String(it.events?.map((e) => e.event).join(' '))) || /made a wish/.test(partsText(it.parts, null));
   return h(doc, 'li', { class: `item${wish ? ' wish' : ''}`, 'data-key': groupKey(it) },
@@ -204,8 +245,47 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
       h(doc, 'div', { class: 'body' },
         sentence(doc, it.parts, names),
         subLine(doc, it, name, now, it.others ? `also minted for ${it.others} more ${it.others === 1 ? 'wallet' : 'wallets'}` : null))),
-    pics.length ? h(doc, 'div', { class: 'pics' }, ...pics) : null,
+    mintPics(doc, it, apps, media, ctx),
     quietLinks(doc, site, name, it.tx));
+}
+
+export const PICS_SHOWN = 4;
+
+/**
+ * The minted pictures of a group, one per token: the first PICS_SHOWN, then a text disclosure
+ * "show {n} more mints" that builds the rest (lazily loaded) inside the same item.
+ * Returns one node (the pics div, or a wrapper holding it and the disclosure), or null.
+ */
+function mintPics(doc, it, apps, media, ctx) {
+  const uniq = []; const seen = new Set();
+  for (const e of it.mints || []) {
+    const k = `${lc(e.app)}:${mintId(e)}`;
+    if (mintId(e) == null || seen.has(k)) continue;
+    seen.add(k); uniq.push(e);
+  }
+  if (!uniq.length) return null;
+  const pics = h(doc, 'div', { class: 'pics' },
+    ...uniq.slice(0, PICS_SHOWN).map((e, i) => mintPicture(doc, e, apps, media, { ...ctx, eager: ctx.eager && i === 0 })));
+  const rest = uniq.slice(PICS_SHOWN);
+  if (!rest.length) return pics;
+  const wrap = h(doc, 'div', { class: 'mint-group' }, pics);
+  const extra = h(doc, 'div', { class: 'pics more-pics', hidden: '' });
+  const more = `show ${rest.length} more ${rest.length === 1 ? 'mint' : 'mints'}`;
+  const btn = h(doc, 'button', { type: 'button', class: 'fold more-mints', 'aria-expanded': 'false' }, more);
+  let built = false;
+  btn.addEventListener?.('click', () => {
+    const open = btn.getAttribute('aria-expanded') === 'true';
+    if (!open && !built) {
+      built = true;
+      for (const e of rest) extra.appendChild(mintPicture(doc, e, apps, media, { ...ctx, eager: false }));
+    }
+    if (open) extra.setAttribute('hidden', ''); else extra.removeAttribute('hidden');
+    btn.setAttribute('aria-expanded', String(!open));
+    btn.textContent = open ? more : `hide ${rest.length} more ${rest.length === 1 ? 'mint' : 'mints'}`;
+  });
+  wrap.appendChild(extra);
+  wrap.appendChild(h(doc, 'p', { class: 'quiet more-mints-row' }, btn));
+  return wrap;
 }
 
 /**
@@ -224,12 +304,15 @@ export function fillList(doc, ol, list, apps, media, names, now, opts = {}) {
       const rest = list.slice(i + 1, j);
       if (rest.length) {
         const hidden = rest.map((r) => { const li = groupItem(doc, r, apps, media, names, now); li.setAttribute('hidden', ''); return li; });
-        const btn = h(doc, 'button', { type: 'button', class: 'fold', 'aria-expanded': 'false' }, `${rest.length} more from ${appName(apps, it.app)}`);
+        const label = `${rest.length} more from ${appName(apps, it.app)}`;
+        const btn = h(doc, 'button', { type: 'button', class: 'fold', 'aria-expanded': 'false' }, label);
         const holder = h(doc, 'li', { class: 'item fold-row', 'data-key': `fold:${groupKey(rest[0])}` }, btn);
+        // The button stays mounted (focus stays on it) and toggles the run open and shut.
         btn.addEventListener?.('click', () => {
-          for (const li of hidden) li.removeAttribute('hidden');
-          holder.remove?.();
-          hidden[0]?.querySelector?.('a, button')?.focus?.();
+          const open = btn.getAttribute('aria-expanded') === 'true';
+          for (const li of hidden) { if (open) li.setAttribute('hidden', ''); else li.removeAttribute('hidden'); }
+          btn.setAttribute('aria-expanded', String(!open));
+          btn.textContent = open ? label : `hide ${rest.length} from ${appName(apps, it.app)}`;
         });
         ol.appendChild(holder);
         for (const li of hidden) ol.appendChild(li);

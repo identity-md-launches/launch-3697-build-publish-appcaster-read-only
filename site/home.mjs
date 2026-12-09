@@ -4,7 +4,7 @@
 
 import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
 import { displayName, mainContract } from './names.mjs';
-import { groupFeed, fillList, moreButton, groupKey, partsText, walletLink } from './feed.mjs';
+import { groupFeed, fillList, moreButton, groupKey, partsText, walletLink, legacyStart } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 
 export { mintImageSrc, clampText };
@@ -555,9 +555,12 @@ export function renderHome(root, opts = {}) {
 
   const ranked = rankApps(apps, events, now, opts.activity);
   let strip = appStrip(doc, ranked, media);
-  const feed = groupFeed(opts.feedItems || buildFeed(apps, events), apps);
+  const items = opts.feedItems || buildFeed(apps, events);
+  const feed = groupFeed(items, apps);
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
-  const list = feed.slice(0, shown);
+  // A legacy "#/?page=N" link starts at the group that held that old page's first row.
+  const start = legacyStart(items, feed, opts.startPage);
+  const list = feed.slice(start, start + shown);
   let sec = h(doc, 'section', { class: 'feed', 'aria-labelledby': 'feed-title' });
   const bar = statusBar(doc, opts.status, opts.onRetry);
   if (bar) sec.appendChild(bar);
@@ -566,12 +569,13 @@ export function renderHome(root, opts = {}) {
   // the visitor's place: only the status line is swapped (see keepPlace below).
   strip.homeSig = JSON.stringify(ranked.map((r) => [r.addr, r.recent, appName({ [r.addr]: r.app }, r.addr),
     r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
-  sec.homeSig = JSON.stringify([shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
+  if (start > 0) sec.appendChild(h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${num(opts.startPage)} of the old list · `, link(doc, '#/', 'back to newest', 'q')));
+  sec.homeSig = JSON.stringify([start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
     (g.mints || []).map((e) => media[`mint:${String(e.app).toLowerCase()}:${mintId(e)}`] ? 1 : 0)])]);
   if (feed.length) {
     sec.appendChild(fillList(doc, h(doc, 'ol', { class: 'items' }), list, apps, media, names, now,
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints }));
-    const more = typeof opts.onMore === 'function' ? moreButton(doc, feed.length - list.length, STEP, opts.onMore) : null;
+    const more = typeof opts.onMore === 'function' ? moreButton(doc, feed.length - start - list.length, STEP, opts.onMore) : null;
     if (more) sec.appendChild(more);
   } else {
     sec.appendChild(h(doc, 'p', { class: 'empty' }, 'nothing in the feed yet'));
@@ -799,7 +803,7 @@ export async function start(root, win = globalThis) {
         feedItems: buildFeed(state.apps, state.events).slice(0, preview.limit),
         totalItems: preview.totalItems + visibleEvents(newerEvents).length + launches };
     }
-    renderHome(root, { ...state, ...partial, shown: homeShown, onRetry: refresh,
+    renderHome(root, { ...state, ...partial, shown: homeShown, startPage: homePage(), onRetry: refresh,
       onMore: () => { homeShown += STEP; if (!state.historyReady) loadHistory(); draw(); } });
   };
 

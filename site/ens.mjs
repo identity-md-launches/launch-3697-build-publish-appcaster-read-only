@@ -4,6 +4,7 @@
 // page shows the shortened address. No other identity source is consulted.
 import { keccak256 } from './codec/keccak.mjs';
 import { rpcCall, DEFAULT_RPC } from './chain.mjs';
+import { ens_normalize as ensNormalize } from './vendor/ens-normalize.mjs';
 
 // ENS Registry (with fallback), Ethereum mainnet.
 // Source: https://docs.ens.domains/learn/deployments ("Mainnet (ENSv1)", ENS Registry).
@@ -18,7 +19,6 @@ export const BATCH = 4; // wallets asked at a time
 
 const ZERO = '0x' + '0'.repeat(40);
 const ADDRESS_RE = /^0x[0-9a-f]{40}$/;
-const NAME_RE = /^(?:[a-z0-9-]+\.)*[a-z0-9-]+\.eth$/;
 
 // lowercase address -> verified name, or null when ENS gives none (or it did not verify)
 const cache = new Map();
@@ -49,11 +49,18 @@ export function namehash(name) {
   return '0x' + Array.from(node, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Lowercase a name and accept it only as labels of a-z, 0-9 and hyphen ending in .eth. */
+/**
+ * ENSIP-15 normalization (adraffy/ens-normalize): "Café.eth" -> "café.eth". null when the name
+ * is not a valid ENS name, or has fewer than two labels. Used for forward lookups (search) and
+ * for reverse records alike.
+ */
 export function normalizeName(name) {
   if (typeof name !== 'string') return null;
-  const n = name.toLowerCase();
-  if (n.length > 255 || !NAME_RE.test(n)) return null;
+  const raw = name.trim();
+  if (!raw || raw.length > 255) return null;
+  let n;
+  try { n = ensNormalize(raw); } catch { return null; }
+  if (!n || n.length > 255 || n.split('.').length < 2) return null;
   return n;
 }
 
@@ -135,12 +142,24 @@ export async function resolveNames(addresses, { rpcUrl = DEFAULT_RPC, fetch: fet
  * Forward lookup: the address an ENS name points to, or null. Used by the search box only;
  * a wallet still shows a name only when its reverse record agrees (resolveNames).
  */
-export async function resolveAddress(name, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch } = {}) {
-  const n = normalizeName(String(name || '').trim());
-  if (!n) return null;
+export async function resolveAddress(name, opts = {}) {
+  const r = await lookupName(name, opts);
+  return r.status === 'found' ? r.address : null;
+}
+
+/**
+ * Forward lookup with its outcome told apart, for the search box:
+ *   {status:'invalid', name}            not a valid ENS name (ENSIP-15); nothing was asked
+ *   {status:'none', name}               a valid name with no resolver or no address record
+ *   {status:'found', name, address}     the address the name points to
+ * A failed read throws, so the caller can say the lookup itself failed.
+ */
+export async function lookupName(name, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch } = {}) {
+  const n = normalizeName(String(name ?? ''));
+  if (!n) return { status: 'invalid', name: String(name ?? '').trim() };
   const node = namehash(n);
   const res = wordToAddress(await call(rpcUrl, fetchImpl, ENS_REGISTRY, SEL_RESOLVER, node));
-  if (res === ZERO) return null;
+  if (res === ZERO) return { status: 'none', name: n };
   const addr = wordToAddress(await call(rpcUrl, fetchImpl, res, SEL_ADDR, node));
-  return addr === ZERO ? null : addr;
+  return addr === ZERO ? { status: 'none', name: n } : { status: 'found', name: n, address: addr };
 }

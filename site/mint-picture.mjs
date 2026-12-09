@@ -136,7 +136,8 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   let at = 0; let timer = null; let seen = false; let done = false;
   const T = globalThis.setTimeout; const C = globalThis.clearTimeout;
   const arm = () => {
-    if (typeof T !== 'function' || at >= list.length - 1 || done) return;
+    // every candidate gets the wait, the last one too: its timeout ends the list (text card)
+    if (typeof T !== 'function' || at >= list.length || done) return;
     if (timer) C(timer);
     const was = at;
     timer = T(() => { if (!done && at === was && !(img.complete && img.naturalWidth)) next(); }, waitMs);

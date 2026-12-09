@@ -83,6 +83,48 @@ Same data, snapshot, live read, routes and address; no new pages. What changed:
   read brings it, but that read could not be exercised here (see Validation).
 - Home's old `?page=N` links still open the feed but now show the first 50 items with "show 50 more".
 
+## Revision: findings from the independent review
+
+Each finding was reproduced on the bundled snapshot first (node, and Playwright + Chromium on `dist/`), then fixed.
+Answers per finding are in `.imd-responses.json`.
+
+1. **Profile "by app" showed one transaction twice** (Paper Route delivery + IMD Daily #47 mint). `profileData`
+   (`site/views.mjs`) now groups the wallet's history by transaction first and gives each transaction to the app
+   of its written sentence or mint, so both views keep one item per transaction.
+2. **People counted transactions as events.** `rankPeople` now counts every visible event in the period (overall
+   and per app). 0x887b…a88c, last week, at 2026-12-09 01:05 UTC: 26 events (was 12).
+3. **The changeme text card was white.** The `.item.wish .textcard` override is gone; every text card is `#BFE3FF`.
+4. **café.eth was refused before any lookup.** `site/ens.mjs` uses ENSIP-15 normalization (vendored
+   `@adraffy/ens-normalize` 1.11.1, MIT, `site/vendor/`, loaded only with the lazy ENS chunk) for search and for
+   reverse records (a reverse name is still kept only when its forward record points back). Search says apart
+   an invalid name, a valid name with no address, and a failed lookup. café.eth opens 0xf138…0255.
+5. **Launch #1645 was "new app: Finalist Art C".** Letter-suffixed art contracts (`FinalistArtA/B/C`) count as
+   helpers (`site/names.mjs`), and an app page's launch row is built from its whole launch, so the helper's page
+   also says "new app: Brand Genesis NFT" and links to 0xe603…6c11.
+6. **Flash Loan Arbitrage had no events.** Its ABI from `docs/abi/FlashLoanArbitrage.json` at source commit
+   4252862a is in `site/abis.json`, and `scripts/backfill.mjs` read its 15 logs (blocks 26,566,330–26,586,955)
+   into the existing snapshot without moving the cutoff. Two more sentences were written for user actions
+   (cancelled a signed order, changed route tokens); none mention amounts, profits or prices.
+7. **The IMD token was ranked as a person; the zero address could be searched to a "wallet" profile.**
+   `scripts/contracts.mjs` asked `eth_getCode` at the cutoff block for all 4,085 non-app addresses in the
+   snapshot: 2,230 plain wallets, 819 smart wallets (EIP-7702 delegated, Safe `getThreshold()`, ERC-4337
+   `entryPoint()`), 1,036 other contracts (tokens such as IMD, routers, pools, lenders) written to
+   `site/contracts.mjs`. Those are never a person or ranked (`isWallet`, `site/feed.mjs`); their profile says
+   "contract". Search: the zero address gets a message, an app's address opens its app page.
+8. **A 25-token batch mint showed 4 pictures and no way to the rest.** The item keeps 4 and adds a quiet
+   "show 21 more mints" button that builds the other 21 (lazy) inside the same item and toggles them.
+9. **Swarmvent Calendar's deployment was two items.** `groupFeed` folds the events of a launch's own
+   transaction into the "new app" item (title, route and screenshot unchanged; the events as a grey line in it).
+10. **The final IPFS gateway had no timeout.** It gets the same 8 s; when it stalls the text card appears.
+11. **Old `?page=N` links showed the newest rows.** Home, app and per-app profile history start at the group
+    holding the first row of the old 50-row page (`legacyStart`, `site/feed.mjs`), with "back to newest";
+    "show 50 more" continues from there.
+12. (advisory) **Opening a folded run lost keyboard focus.** The fold button stays mounted, toggles
+    `aria-expanded` and reads "hide {n} from {app}"; the app name in grey lines is a link.
+
+Not done: addresses that first appear in the live read (after the snapshot cutoff) are not checked with
+`eth_getCode` in the browser; they count as wallets until `scripts/contracts.mjs` is rerun.
+
 ## The five fixes of the previous job
 
 1. **Prices.** "Never show balances or prices" applies to appcaster's own text and numbers. No
@@ -175,6 +217,8 @@ Refresh the data, then rebuild (scripts from the trunk; see `docs/`):
 node scripts/catalogue.mjs                   # site/apps.json + site/abis.json
 node scripts/snapshot.mjs                    # site/events.json (eth_getLogs, <=10,000-block windows)
 node scripts/cache-media.mjs                 # site/media/*.webp + site/media.json
+node scripts/backfill.mjs --app 0x… [--abi file.json] [--rpc URL]   # add one app's ABI and its logs to the existing snapshot
+node scripts/contracts.mjs [--rpc URL]       # site/contracts.mjs: non-app contracts that are never people (eth_getCode)
 node scripts/first-screen.mjs                # site/first-screen.json (first paint; rerun after any apps/written/events change)
 node scripts/og.mjs                          # site/og.png share card
 npm run build
@@ -186,7 +230,9 @@ before the first paint.
 
 ## Data in this export (unchanged from the trunk except as noted)
 
-- `events.json`: blocks 26,130,075–26,586,955, closing hash `0x5835cec7…9aa9c`, 67,305 events.
+- `events.json`: blocks 26,130,075–26,586,955, closing hash `0x5835cec7…9aa9c`, 67,320 events (67,305 plus the 15
+  Flash Loan Arbitrage logs backfilled in the revision; cutoff and hash unchanged).
+- `contracts.mjs` (revision): 1,036 non-app contract addresses at block 26,586,955 (see revision item 7).
   Approval, ApprovalForAll and plain transfers are filtered at read time, and now metadata updates are too.
 - `apps.json` / `abis.json`: 517 contracts of 210 live chain-1 launches, 287 verified ABIs, 230 without one.
   SwarmventCalendar gained its site, screenshot and description.
@@ -198,6 +244,28 @@ before the first paint.
   JSON has a trailing comma now show their name and description instead of raw JSON (`parseJsonLoose`).
 
 ## Validation (run on this machine for this job)
+
+Revision run (after the last source change):
+- `npm ci`, `npm run typecheck` (tsc --noEmit): passes. `npm run build`: passes; `dist/` rebuilt, relative URLs.
+- `npm test`: 77 tests, 73 pass, 4 fail. The 4 are the same as before (`catalogue.test.mjs` ×2, `events.test.mjs`
+  ×1 fail on the previous commit too; `media.test.mjs` ×1 expects no SVG rasterisation and fails whenever `sharp`
+  is installed). New `tests/revision.test.mjs` (9 tests) covers findings 1, 2, 4–11 at data level.
+- Playwright + Chromium (headless, `dist/` served locally, chain reads forwarded to a read-only mainnet RPC,
+  pictures blocked) at 390 px: by-app holds tx 0xa1df9a… once; People "last week" row for 0x887b…a88c says
+  26 events; the IMD token is not in "all time"; the changeme text card is `rgb(191, 227, 255)`, 20 px, left
+  aligned, 322×138; 0x63eb…9b4d's launch row reads "new app: Brand Genesis NFT" → 0xe603…; Flash Loan
+  Arbitrage shows 12 items; batch tx 0x9e840a… shows 4 pictures, then 25 after "show 21 more mints";
+  Swarmvent's deployment is one item; `#/app/0xa6c8…?page=2` starts at tx 0x1c9084… (Elfed) and `#/?page=2`
+  differs from `#/`; Enter on "6 more from Marginalia Hook" keeps focus on the button ("hide 6 …");
+  search: café.eth opens 0xf138…0255, "x y.eth" is "not a valid ens name", the zero address gets a message,
+  an app address opens its app page. No page errors; no sideways overflow at 390 and 1280 on four routes.
+- Not shown in the browser: the stalled last gateway. The Swarmvent #56 mint (tx …a877092d) is after the
+  snapshot and the live read failed in this harness, so it is covered by a unit test with a fake image
+  (three gateways error, w3s.link stalls, the text card appears after the wait).
+- Design probe `taste.mjs --out test/scratch/taste` (Playwright installed outside the repository): 16 of 16
+  pass, including eyebrows; the 390 screenshot shows the top bar, search, the strip and the first feed item.
+
+Earlier run (polish pass, kept for the record):
 
 - `npm ci` then `npx tsc --noEmit`: passes. `npx vite build`: passes, export in `dist/` with relative URLs.
 - `node scripts/first-screen.mjs --cutoff-time 1796750807`: regenerated (the written overlay changes the
@@ -241,4 +309,10 @@ Coverage: all six domains, checked in source and in the rendered export (Playwri
 - UI: quiet text links replace boxed buttons; grey placeholders instead of empty boxes; 44 px targets on
   primary controls (`.nudge::after` hit area, show-more, tabs).
 Limitations: no screen reader was run; colour contrast of minted pictures (third-party art) is not ours.
+Revision pass (same six domains, source + Playwright at 390/1280): accessibility: the fold button kept focus
+after opening (`site/feed.mjs` fillList) and the new "show {n} more mints" control is a native button with
+`aria-expanded`; writing: search now names the failure ("not a valid ens name", "no wallet found for …",
+"could not look up … · try again", zero-address message); colour: text cards use the one `#BFE3FF` token
+(`site/style.css` override removed); layout/typography/UI: new elements reuse the 12 px mono quiet style, no new
+sizes or faces; probe 16/16.
 

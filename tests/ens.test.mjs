@@ -64,10 +64,13 @@ test('namehash matches EIP-137 vectors', () => {
   assert.equal(namehash('foo.eth'), '0xde9b09fd7c5f901e23a3f19fecc54828e9c848539801e86591bd9801b019f84f');
 });
 
-test('normalizeName lowercases and refuses anything but a-z 0-9 - labels ending .eth', () => {
+test('normalizeName applies ENSIP-15 and refuses invalid names', () => {
   assert.equal(normalizeName('Vitalik.ETH'), 'vitalik.eth');
   assert.equal(normalizeName('a-b.sub.eth'), 'a-b.sub.eth');
-  for (const bad of ['', 'eth', 'foo.com', 'f oo.eth', '<b>x</b>.eth', 'ünï.eth', 'a..eth', '.eth', 'x.eth.', 'x_y.eth', null]) {
+  assert.equal(normalizeName('café.eth'), 'café.eth');
+  assert.equal(normalizeName('CAFÉ.eth'), 'café.eth');
+  assert.equal(normalizeName('ünï.eth'), 'ünï.eth');
+  for (const bad of ['', 'eth', 'f oo.eth', '<b>x</b>.eth', 'a..eth', '.eth', 'x.eth.', 'x_y.eth', null]) {
     assert.equal(normalizeName(bad), null, String(bad));
   }
 });

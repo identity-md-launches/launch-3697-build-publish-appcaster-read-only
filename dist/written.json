@@ -125,7 +125,9 @@
     "templates": {
       "ArbitrageExecuted": "{user} ran a flash-loan arbitrage",
       "RulesSet": "{user} set their arbitrage rules",
-      "RulesRevoked": "{user} switched off their arbitrage rules"
+      "RulesRevoked": "{user} switched off their arbitrage rules",
+      "NonceInvalidated": "{user} cancelled one of their signed arbitrage orders",
+      "RouteTokenSet": "{user} changed which tokens their arbitrage may route through"
     }
   }
 }

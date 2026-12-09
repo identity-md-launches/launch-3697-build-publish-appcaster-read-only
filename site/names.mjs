@@ -32,7 +32,7 @@ export function displayName(raw) {
 // Contracts every launch kit deploys next to the app itself. Never the name of a launch.
 const KIT = /^(LaunchToken|LaunchHook|MerkleDistributor|PoolInitializationGuard)$/;
 // Helpers that sit beside an app's main contract.
-const HELPER = /(Hook|HookDeployer|Deployer|Renderer|Distributor|Art\d*|Chunk\d*|ArtChunk\d*|Field|Storage|Guard|Encoder|Verifier|Vesting|Pricer|Judge|Relay|Liquidity|Lock|Designs|Modules|Links|Catalog|Directory|Policy)$/;
+const HELPER = /(Hook|HookDeployer|Deployer|Renderer|Distributor|Art[A-Z]?\d*|Chunk\d*|ArtChunk\d*|Field|Storage|Guard|Encoder|Verifier|Vesting|Pricer|Judge|Relay|Liquidity|Lock|Designs|Modules|Links|Catalog|Directory|Policy)$/;
 // Repository slugs that are a workflow's name, not the app's.
 const JUNK_SLUG = /^(workflow-contract-stage-context|please-deploy-repository-contracts|test|deploy-repository-.*|build-.*|write-smart-contract-.*|start-existing-code-reuse|complete-missing-application-deployment|what-build-.*|continue-delivered-.*|launch-kind-.*)$/;
 
