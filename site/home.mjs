@@ -10,6 +10,7 @@ import { groupFeed, mergePeople, fillList, moreButton, groupKey, partsText, wall
 import { setupSearch } from './search.mjs';
 import ICONS from './icons.json' with { type: 'json' };
 import SWARM from './swarm.json' with { type: 'json' };
+import RESULTS from './results.json' with { type: 'json' };
 
 // ---------- marks: app icons (each app site's own favicon, copied in at build time) ----------
 // Vite emits each icon file as a hashed asset with a relative URL; outside Vite (node tests) there are none.
@@ -53,6 +54,35 @@ export function swarmRequest(tx) {
 /** The transaction that ordered request `id` (the job, on the explorer), or null. */
 export function jobUrl(id) { return id ? txUrl(SWARM?.requests?.[id]) : null; }
 export const SWARM_TO = Number(SWARM?.toBlock) || 0;
+/**
+ * The picture a swarm job made, delivered in transaction `tx` (scripts/results.mjs reads the
+ * job's result and keeps its first image file): {src, name} or null. Never invented.
+ */
+export function resultPic(tx) {
+  const r = RESULTS?.[String(tx ?? '').toLowerCase()];
+  const src = r && typeof r.src === 'string' ? safeUrl(r.src, { relative: true }) : null;
+  return src ? { src, name: typeof r.name === 'string' ? r.name : 'result' } : null;
+}
+/**
+ * Whether a feed group shows a picture: 'yes' (a swarm result picture or a mint whose picture is
+ * known), 'pending' (an NFT mint, with a token id, whose picture is still being read live) or 'no'
+ * (nothing minted with a token id, or every mint resolved to text only). A fungible mint, with no
+ * token id, never counts. A merged item counts its newest row's mints, as it shows them.
+ */
+export function pictureState(g, media) {
+  if (!g || g.kind !== 'tx') return 'no';
+  if (resultPic(g.tx)) return 'yes';
+  let pending = false;
+  for (const e of g.mints || []) {
+    const id = mintId(e);
+    if (id == null) continue;
+    const m = media?.[`mint:${String(e.app).toLowerCase()}:${id}`];
+    if (m && typeof m === 'object' && typeof m.src === 'string' && m.src) return 'yes';
+    if (!(m && typeof m === 'object' && m.resolved)) pending = true;
+  }
+  return pending ? 'pending' : 'no';
+}
+export const hasPicture = (g, media) => pictureState(g, media) !== 'no';
 
 const squashName = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 /** A description that does not start with the app's name: "changeme: a website…" -> "a website…". */
@@ -621,7 +651,9 @@ export function renderHome(root, opts = {}) {
   let strip = appStrip(doc, ranked, media, total);
   const items = opts.feedItems || buildFeed(apps, events);
   const all = mergePeople(groupFeed(items, apps), apps, media);
-  const filter = HOME_FILTERS.some((f) => f.key === opts.filter) ? opts.filter : 'all';
+  // a chip that would show nothing is left out; a chosen one that empties falls back to everything
+  const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0);
+  const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
   const feed = filterFeed(all, filter, apps, media);
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
   // A legacy "#/?page=N" link starts at the group that held that old page's first row.
@@ -631,20 +663,20 @@ export function renderHome(root, opts = {}) {
   const bar = statusBar(doc, opts.status, opts.onRetry);
   if (bar) sec.appendChild(bar);
   sec.appendChild(h(doc, 'h1', { class: 'feed-title', id: 'feed-title' }, 'what people make and mint in imd apps'));
-  sec.appendChild(filterChips(doc, HOME_FILTERS, filter, opts.onFilter, 'feed filter'));
+  if (offered.length > 1) sec.appendChild(filterChips(doc, offered, filter, opts.onFilter, 'feed filter'));
   // What the strip and the rows show, so a background read that changes neither keeps
   // the visitor's place: only the status line is swapped (see keepPlace below).
   strip.homeSig = JSON.stringify(ranked.map((r) => [r.addr, r.recent, appName({ [r.addr]: r.app }, r.addr),
     r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
   if (start > 0) sec.appendChild(h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${num(opts.startPage)} of the old list · `, link(doc, '#/', 'back to newest', 'q')));
   sec.homeSig = JSON.stringify([filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
-    (g.mints || []).map((e) => media[`mint:${String(e.app).toLowerCase()}:${mintId(e)}`] ? 1 : 0)])]);
+    (g.mints || []).map((e) => media[`mint:${String(e.app).toLowerCase()}:${mintId(e)}`] ? 1 : 0)]), offered.map((f) => f.key)]);
   if (feed.length) {
     const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), list, apps, media, names, now,
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
     // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
     ol.groupSig = groupsSig(feed);
-    ol.regroup = (m) => groupsSig(mergePeople(groupFeed(items, apps), apps, m));
+    ol.regroup = (m) => groupsSig(filterFeed(mergePeople(groupFeed(items, apps), apps, m), filter, apps, m));
     sec.appendChild(ol);
     const more = typeof opts.onMore === 'function' ? moreButton(doc, feed.length - start - list.length, STEP, opts.onMore) : null;
     if (more) sec.appendChild(more);
@@ -666,8 +698,12 @@ export const HOME_FILTERS = [
 /** Feed groups that pass a filter: pictures = something minted or a screenshot; apps = launches. */
 export function filterFeed(groups, filter, apps, media) {
   if (filter === 'apps') return groups.filter((g) => g.kind === 'launch');
-  if (filter === 'pictures') return groups.filter((g) => (g.mints || []).length > 0 || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media)));
+  if (filter === 'pictures') return groups.filter((g) => hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media)));
   return groups;
+}
+/** The filters that would show something: 'all' always, the others only when they match a group. */
+export function availableFilters(list, groups, test) {
+  return list.filter((f) => f.key === 'all' || groups.some((g) => test(g, f.key)));
 }
 /** A row of filter chips (buttons, aria-pressed). onPick(key) redraws. */
 export function filterChips(doc, list, on, onPick, label) {
@@ -1124,7 +1160,11 @@ export async function start(root, win = globalThis) {
         if (!mod || typeof mod.mintMedia !== 'function') return null;
         const f = typeof mod.timedFetch === 'function' ? mod.timedFetch(win.fetch?.bind(win) || globalThis.fetch, 20000) : undefined;
         const got = await mod.mintMedia(app, id, { fetch: f });
-        if (got && typeof got === 'object') { state.media[`mint:${String(app).toLowerCase()}:${id}`] = got; regroupSoon(); }
+        const key = `mint:${String(app).toLowerCase()}:${id}`;
+        if (got && typeof got === 'object') state.media[key] = got.src ? got : { ...got, resolved: true };
+        else if (state.media[key] && typeof state.media[key] === 'object') state.media[key] = { ...state.media[key], resolved: true };
+        else state.media[key] = { src: null, text: null, resolved: true };
+        regroupSoon();
         return got;
       },
     }));

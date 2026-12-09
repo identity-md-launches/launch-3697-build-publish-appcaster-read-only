@@ -17,6 +17,7 @@ import {
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
   replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
   appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
+  hasPicture, resultPic, swarmRequest, availableFilters,
 } from './home.mjs';
 import { walletName, appNameMark } from './feed.mjs';
 import { launchTitle } from './names.mjs';
@@ -180,12 +181,17 @@ function redrawSoon() { try { globalThis.appcaster?.redraw?.(); } catch { /* nex
 // Grouped feed rows (one per transaction), the first `shown`, plus "show 50 more".
 // A legacy "?page=N" link (50 ungrouped rows a page) starts at the group holding that old
 // page's first row, with a link back to the newest; "show 50 more" continues from there.
+/** Feed groups that pass an app-page filter: people, swarm, or with pictures (shown or still being read). */
+export function byFilter(groups, filter, media) {
+  if (filter === 'people') return groups.filter((g) => g.who === 'person');
+  if (filter === 'swarm') return groups.filter((g) => g.who === 'swarm');
+  if (filter === 'pictures') return groups.filter((g) => hasPicture(g, media));
+  return groups;
+}
 function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge = false, view = null, filter = null) {
   // merge: several people doing the same thing show once (home and app pages; never a profile)
   let groups = merge ? mergePeople(groupFeed(items, c.apps), c.apps, c.media) : groupFeed(items, c.apps);
-  if (filter === 'people') groups = groups.filter((g) => g.who === 'person');
-  else if (filter === 'swarm') groups = groups.filter((g) => g.who === 'swarm');
-  else if (filter === 'pictures') groups = groups.filter((g) => (g.mints || []).length > 0);
+  groups = byFilter(groups, filter, c.media);
   if (!groups.length) return [h(doc, 'p', { class: 'empty' }, emptyText)];
   const start = legacyStart(items, groups, pageNo);
   const n = shownFor(key);
@@ -194,7 +200,7 @@ function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge
     // A lazy picture can make two neighbours equal: home.mjs asks regroup() after each one
     // resolves and redraws when the grouping changed (place() keeps the unaffected rows).
     ol.groupSig = groupsSig(groups);
-    ol.regroup = (media) => groupsSig(mergePeople(groupFeed(items, c.apps), c.apps, media));
+    ol.regroup = (media) => groupsSig(byFilter(mergePeople(groupFeed(items, c.apps), c.apps, media), filter, media));
   }
   const back = start > 0 && base ? h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${pageNo} of the old list · `, link(doc, base, 'back to newest', 'q')) : null;
   return [back, ol, moreButton(doc, groups.length - start - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })];
@@ -376,11 +382,16 @@ export function renderApp(root, state, addr, pageNo = 1) {
         site ? link(doc, site, 'open site', 'btn primary', true) : null,
         link(doc, etherscanAddr(addr), 'contract', 'btn', true),
         source ? link(doc, source, 'source', 'btn', true) : null)));
-  const filter = appFilter.get(addr) || 'all';
-  const chips = d.events ? filterChips(doc, APP_FILTERS, filter, (k) => { appFilter.set(addr, k); redrawSoon(); }, 'feed filter') : null;
+  // only the filters that would show something; one that empties (a picture read as text) falls back
+  const grouped = d.events ? mergePeople(groupFeed(d.feed, c.apps), c.apps, c.media) : [];
+  const offered = availableFilters(APP_FILTERS, grouped, (g, k) => byFilter([g], k, c.media).length > 0);
+  const filter = offered.some((f) => f.key === appFilter.get(addr)) ? appFilter.get(addr) : 'all';
+  const chips = offered.length > 1 ? filterChips(doc, offered, filter, (k) => { appFilter.set(addr, k); redrawSoon(); }, 'feed filter') : null;
   const main = h(doc, 'div', { class: 'col-main' },
     h(doc, 'h2', { class: 'section-title' }, 'feed'), chips,
-    ...itemsList(doc, d.feed, c, d.events ? 'nothing like that here yet' : 'no activity yet', `app:${addr}:${pageNo}:${filter}`, pageNo, `#/app/${addr}`, true, { app: addr }, filter).filter(Boolean));
+    ...itemsList(doc, d.feed, c, d.events ? 'nothing like that here yet' : 'no activity yet', `app:${addr}:${pageNo}:${filter}`, pageNo, `#/app/${addr}`, true, { app: addr }, filter).filter(Boolean),
+    // an unused app says so, under its launch announcement
+    !d.events && d.feed.length ? h(doc, 'p', { class: 'empty' }, 'no activity yet') : null);
   const side = h(doc, 'aside', { class: 'col-side', 'aria-label': `more about ${name}` });
   const forms = sentenceForms(c, addr, d.feed);
   if (forms.length) side.appendChild(h(doc, 'section', { class: 'box', 'aria-labelledby': 'what-h' },
@@ -391,6 +402,13 @@ export function renderApp(root, state, addr, pageNo = 1) {
   const pics = []; const seen = new Set();
   for (const e of d.feed) {
     if (pics.length >= 9) break;
+    // a swarm job's result picture (a painted door) counts as made here too
+    const r = e.kind === 'event' && swarmRequest(e.tx) ? resultPic(e.tx) : null;
+    if (r && !seen.has(r.src)) {
+      seen.add(r.src);
+      pics.push(h(doc, 'li', null, h(doc, 'a', { href: txUrl(e.tx) || `#/app/${addr}`, target: '_blank', rel: 'noopener noreferrer', class: 'thumb', 'aria-label': `${r.name} the swarm made for ${name}` }, img(doc, r.src, ''))));
+      continue;
+    }
     if (e.kind !== 'event' || !isMint(e)) continue;
     const m = c.media[`mint:${addr}:${mintId(e)}`];
     const u = m && typeof m.src === 'string' ? safeUrl(m.src, { relative: true }) : null;

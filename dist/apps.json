@@ -33,7 +33,7 @@
     "description": "changeme: a website anyone can change by contributing a short wish; each wish mints a receipt and the swarm rebuilds the page.",
     "maker": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
     "templates": {
-      "Contributed": "{contributor} made a wish: {wish}"
+      "Contributed": "{contributor} made a wish on {app}: {wish}"
     },
     "createdAt": "2026-12-03T05:52:24.228Z"
   },

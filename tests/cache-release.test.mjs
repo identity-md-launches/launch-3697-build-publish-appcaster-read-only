@@ -52,7 +52,8 @@ test('shipped cache resolves to small content-addressed raster files and snapsho
     assert.ok(dimensions(bytes), src);
     files.set(src, bytes.length);
   }
-  assert.deepEqual((await readdir(join(site, 'media'))).sort(), [...files.keys()].map((s) => s.slice(6)).sort());
+  // media/results/ holds the swarm's result pictures (scripts/results.mjs, results.test below)
+  assert.deepEqual((await readdir(join(site, 'media'))).filter((f) => f !== 'results').sort(),[...files.keys()].map((s) => s.slice(6)).sort());
   assert.ok([...files.values()].reduce((a, b) => a + b, 0) <= LIMITS.totalBytes);
 });
 

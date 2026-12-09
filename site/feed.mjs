@@ -6,7 +6,7 @@
 
 import {
   h, link, img, appName, walletLabel, shortAddr, safeUrl, txUrl, isAddress, isMint, mintId,
-  num, timeText, previewOf, nameTile, mintPicture, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark,
+  num, timeText, previewOf, nameTile, mintPicture, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark, resultPic,
 } from './home.mjs';
 import { clampText } from './mint-picture.mjs';
 import { avatar, launchTitle } from './names.mjs';
@@ -389,8 +389,21 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
       h(doc, 'div', { class: 'body' },
         sentence(doc, it.parts, names, 'sentence', view, apps),
         subLine(doc, it, name, now, it.others ? `also minted for ${it.others} more ${it.others === 1 ? 'wallet' : 'wallets'}` : null, view, apps))),
-    mintPics(doc, it, apps, media, ctx),
+    mintPics(doc, it, apps, media, ctx) || resultFigure(doc, it, name),
     quietLinks(doc, view && lc(view.app) === lc(it.app) ? null : site, name, it.tx));
+}
+
+/**
+ * The picture a swarm job made (a painted door, a poster), under the swarm sentence: read from
+ * the job's result (scripts/results.mjs). Only when the row shows no minted picture already,
+ * so the same work is not shown twice; null when the result holds no image.
+ */
+export function resultFigure(doc, it, name) {
+  if (it?.who !== 'swarm') return null;
+  const r = resultPic(it.tx);
+  if (!r) return null;
+  return h(doc, 'div', { class: 'pics' },
+    h(doc, 'figure', { class: 'pic result-pic' }, img(doc, r.src, `${r.name} the swarm made for ${name}`)));
 }
 
 /** A merged item: avatars side by side, the names in one sentence, the picture once, the newest time,
@@ -418,7 +431,7 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
       h(doc, 'div', { class: 'body' },
         sentence(doc, it.parts, names, 'sentence', ctx.view || null, apps),
         subLine(doc, it, name, now, `${it.actors.length} wallets`, ctx.view || null, apps))),
-    mintPics(doc, it, apps, media, ctx),
+    mintPics(doc, it, apps, media, ctx) || resultFigure(doc, it, name),
     site ? h(doc, 'p', { class: 'quiet' }, link(doc, site, `open ${name}`, 'q', true)) : null,
     h(doc, 'p', { class: 'quiet more-mints-row' }, btn),
     rows);

@@ -444,6 +444,14 @@ svg.mark { vertical-align: middle; }
 .job .ask { flex: 1 1 240px; min-width: 0; font-size: var(--fs-s); color: #333; overflow-wrap: anywhere; }
 .job .tag { margin-right: 0; }
 
+/* a picture fills the 600px column in its own shape: no 480px cap, no indent beside it */
+.item .pics { margin: 12px 0 0; justify-items: stretch; }
+.item .pic, .item .pic.mint-pic, .item .shot-pic { width: 100%; max-width: 100%; }
+.item .shot-pic { margin: 12px 0 0; }
+.item .quiet, .item .merged-rows { margin-left: 0; }
+.results .match.nm { display: flex; align-items: center; gap: 8px; white-space: normal; }
+.results .match.nm > span { overflow: visible; }
+
 .people .person .nm { font-size: var(--fs-s); }
 .apps-line .nm { vertical-align: -5px; }
 @media (max-width: 719px) {
@@ -453,7 +461,12 @@ svg.mark { vertical-align: middle; }
   .search { flex: 1 1 100%; max-width: none; margin-left: 0; order: 3; }
   .app-head { grid-template-columns: minmax(0, 1fr); }
   .shot-sm { width: 72px; height: 45px; }
-  .app-row .count { display: none; }
+  /* the count wraps under the name and line (same 11px label), the arrow stays at the right */
+  .app-row { flex-wrap: wrap; row-gap: 4px; }
+  .app-row-body { flex: 1 1 0; }
+  .app-row .arrow { order: 1; }
+  .app-row .count { order: 2; flex: 1 0 100%; }
+  .app-row:has(> .shot-sm) .count { padding-left: 84px; }
   .strip { padding: 12px; }
   .home { grid-template-columns: minmax(0, 1fr); }
   .item { padding: 12px; }

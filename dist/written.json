@@ -97,8 +97,8 @@
   },
   "0x23356e4960e00314949049ecf4651bd284294639": {
     "templates": {
-      "Contributed": "{contributor} made a wish: {wish}",
-      "ReceiptMinted": "{contributor} made a wish: {wish}",
+      "Contributed": "{contributor} made a wish on {app}: {wish}",
+      "ReceiptMinted": "{contributor} made a wish on {app}: {wish}",
       "RoundSent": "{app} sent round {round} of wishes to the swarm to rebuild the site",
       "RoundBuilt": "the swarm rebuilt {app}: round {round} is version {version}",
       "JobProven": "version {version} of {app} was proven built",

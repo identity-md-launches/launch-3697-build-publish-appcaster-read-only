@@ -2,7 +2,7 @@
 // A wallet address, or an ENS name (resolved forwards, read-only), opens that profile.
 // Results and messages are text nodes only.
 
-import { appName, isAddress, launchGroups, ZERO } from './home.mjs';
+import { appName, isAddress, launchGroups, ZERO, appIcon } from './home.mjs';
 import { launchTitle } from './names.mjs';
 
 const lc = (a) => String(a ?? '').toLowerCase();
@@ -50,7 +50,13 @@ export function setupSearch(win, getState, { loadEns = () => import('./ens.mjs')
     const found = matchApps(getState()?.apps || {}, q);
     list.replaceChildren(...found.map((m) => {
       const a = doc.createElement('a');
-      a.href = `#/app/${m.addr}`; a.className = 'match'; a.textContent = m.name;
+      a.href = `#/app/${m.addr}`; a.className = 'match nm';
+      // the app's 20px icon before its name (decorative: the name is the link's text)
+      const st = getState() || {};
+      let mark = null;
+      try { mark = appIcon(doc, st.apps || {}, m.addr); } catch { mark = null; }
+      if (mark) { mark.setAttribute?.('aria-hidden', 'true'); a.appendChild(mark); }
+      const t = doc.createElement('span'); t.textContent = m.name; a.appendChild(t);
       const li = doc.createElement('li'); li.appendChild(a); return li;
     }));
     list.hidden = !found.length;
