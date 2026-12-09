@@ -51,8 +51,9 @@ Feed, sentences, pictures, search and the people tabs work as before. The site s
    hisdudeness.eth, `0xfe35…4c40` → taylor.fyi. In the browser, the profile `h1` reads pegzeus.eth and the search
    "pegzeus.eth" opens `#/profile/0xb9aa…421d`.
 2. **Several people doing the same thing show once** (`mergePeople`, `site/feed.mjs`). Consecutive transaction items
-   merge when they have the same app, the same written sentence apart from the person, and the same picture
-   (a cached picture known on both sides must be the same file). The merged item shows up to three avatars side
+   merge when they have the same app, the same written sentence apart from the person, and the same full set of
+   pictures (every mint's cached picture known on both sides, and the sets equal; an item with a picture not
+   cached yet never merges, revision 4). The merged item shows up to three avatars side
    by side and the names in one sentence: "pawai.eth, hisdudeness.eth and 0x84f4…8ada opened door 8 of Swarmvent
    Calendar and took its picture", or "…, C and 4 more" past three. It shows the picture once and the newest time.
    A button "show the N separate transactions" (`aria-expanded`) opens the separate rows, each with its avatar,
@@ -72,9 +73,11 @@ Feed, sentences, pictures, search and the people tabs work as before. The site s
    are never decoded, stored or shown. At the top are cards of the apps this wallet is the known maker of (the
    existing `makerOf` rule: changeme and fivewords for 0xb9aa…421d). Orders appear only here and in builders,
    never in the home feed.
-   Data: `site/intake.json` (`node scripts/intake.mjs`, 1,191 orders, one per transaction, blocks
-   26,164,897–26,589,875; 35 of the 84 payers have code and are marked as contracts). The browser then reads
-   newer Intake logs live (at most 12 windows of 10,000 blocks) and keeps the snapshot if that read fails.
+   Data: `site/intake.json` (`node scripts/intake.mjs`, regenerated in revision 4: 1,293 orders, one per
+   `Requested` or `Paid` event, in 1,191 transactions, blocks 26,164,897–26,590,086; of the 84 payers, 33 are
+   contracts, while 35 plain wallets and 16 smart wallets (Safe, ERC-4337, EIP-7702) are wallets). The page shows
+   the snapshot as soon as it loads, then reads newer Intake logs in consecutive 10,000-block windows from the
+   block after the cutoff (see revision 4).
 5. **"← all apps"** on a profile's single-app history goes to `?view=apps`.
 6. **App page "top users"**: the ten wallets with the most events in that app, with tabs for last week, last
    month and all time, counted from now (ARIA tabs, ← / → keys). Wallets only, using the same rule as people.
@@ -209,8 +212,45 @@ are in `.imd-responses.json`.
    (`.sub .app-link` padding 5 px / margin −5 px, `site/style.css`): the probe's target check flagged it at 15 px
    when a short app name ("Flash Loan Arbitrage · 3d ago") sat on the first screen.
 
-Not done: addresses that first appear in the live read (after the snapshot cutoff) are not checked with
-`eth_getCode` in the browser; they count as wallets until `scripts/contracts.mjs` is rerun.
+Not done in that pass (done in revision 4): addresses first seen in the live read were not checked with
+`eth_getCode` in the browser.
+
+## Revision 4: findings from the third independent review
+
+Each finding was reproduced first: in the source and the bundled data (Intake logs re-read from mainnet:
+1,293 events in 1,191 transactions, 102 orders hidden behind another in the same transaction), or in a
+Playwright run on `dist/` at 390×844. The fixes were then checked with the same runs. Answers per finding are in
+`.imd-responses.json`.
+
+1. **Orders in one transaction no longer collapse.** `site/orders.mjs` `distinctOrders` keeps every `Requested`
+   and `Paid` event, keyed by transaction hash + log index; a repeated read of the same event counts once. Rows
+   are keyed `order:{tx}:{logIndex}`. `site/intake.json` regenerated (`node scripts/intake.mjs`). The three asks of
+   0x4f343f00…c9958 (log indices 195, 202, 209) are three lines on 0x4b1c…b43b's "ordered" view. Builders counts
+   the same per-event list.
+2. **One wallet rule for every ranking.** `scripts/contracts.mjs` now exports `classifyList` (no code, EIP-7702,
+   Safe `getThreshold()`, ERC-4337 `entryPoint()` → wallet); `scripts/intake.mjs` classifies payers with it, so
+   the Safes 0x9464…6973 (threshold 2) and 0xf9c0…4210 (threshold 1) are ranked in Builders. In the browser,
+   `site/wallets.mjs` applies the same rule (eth_getCode + eth_call, latest block, 4 at a time) to addresses first
+   seen after the snapshots. Users, Builders and Top users leave an address out until it is known to be a wallet
+   (`rankableWallets`, `site/views.mjs`); a contract such as 0x5ba1…d696 is never ranked. A failed check is asked
+   again after 30 s, never in a loop.
+3. **Intake reads never skip blocks or claim a false zero.** The bundled orders render as soon as `intake.json`
+   loads (the "ordered" tab no longer waits for the head block). `readSince` then reads consecutive windows from
+   cutoff + 1 and advances a contiguous cutoff after each one. Until the head is reached the views say "orders read
+   up to block N · reading newer blocks…". If a read fails they say "· could not read newer blocks" with "try
+   again". After 60 windows they say "· newer blocks not read yet" with "continue reading". An empty wallet reads
+   "no orders from this wallet up to block N"; "this wallet has not ordered a job from the swarm" appears only once
+   the read reached the head.
+4. **ENS failures no longer stick.** `site/home.mjs` tracks lookups in flight separately from settled ones
+   (`isSettled` in `site/ens.mjs`: a verified name or a confirmed "no name"). A failed lookup is asked again on the
+   next route visit. When the profile's own wallet resolves, the tab title becomes "pegzeus.eth · appcaster" too.
+5. **Merged items need the same full picture set** (`pictureKey`, `site/feed.mjs`): A,B vs A,C stay apart, and
+   an item with any uncached picture never merges.
+6. (advisory) The merged item's meta line counts people (`it.actors.length`), not transactions.
+7. (advisory) Escape in the search box drops the pending ENS lookup (`seq++`), so a late answer does not navigate.
+8. (advisory) At ≤ 680 px `.section-title.group-head` has no padding, so the whole black header is the button.
+9. (advisory) The search placeholder is "search apps, addresses or ENS"; a dotted query with no app match says
+   "submit to look up this ENS name".
 
 ## The five fixes of the previous job
 
@@ -333,6 +373,27 @@ before the first paint.
 
 ## Validation (run on this machine for this job)
 
+Revision 4 (after the last source change):
+- `npm ci`; `npm run typecheck`: passes. `npm run build`: passes (`dist/` rebuilt, relative URLs).
+- `npm test`: 100 tests, 96 pass, 4 fail. The same 4 old data-script failures also fail on a clean copy of the
+  previous commit (`catalogue.test.mjs` ×2, `events.test.mjs` ×1, `media.test.mjs` ×1).
+  `tests/third-pass.test.mjs` (11) now checks one row per Intake event, the Safes in Builders, and the live
+  classification (stub chain: 2,515-byte contract out, Safe in, both in Top users and Builders).
+  The new `tests/fourth-pass.test.mjs` (7) covers picture sets (A,B vs A,C), people vs transactions, a contiguous
+  live Intake read from cutoff + 1, a failure keeping its cutoff, a pause after N windows, Escape dropping a
+  pending lookup, and the dotted-name hint.
+- Playwright + Chromium at 390×844 on `dist/` (requests served by route interception; RPC stubbed or forwarded to
+  a read-only mainnet endpoint), 18/18 pass. It checks: 3 rows for 0x4f343f00…; the first live window starts at
+  cutoff + 1, the gap-block order appears, and no "has not ordered" is shown while reading or after a failed read
+  (with retry). The "ordered" tab shows while the head request is held. After an ENS 503, then People and Back, the
+  heading and title read pegzeus.eth. A click 4 px inside the group header's left edge opens it (header and button
+  both 390×44). Escape cancels the pending lookup. The taylor.fyi hint shows. Merged "N people" equals the distinct
+  wallets in its rows. Both Safes appear in Builders · all time. No sideways scroll on 6 routes.
+- Design probe (`taste.mjs`, 320/390/1440): 16/16 checks pass. The 390 screenshot shows the app strip and the feed
+  on the first screen.
+- Not run: the reviewer's exact top-users replay with a live Swarmvent event from a contract. It is covered by
+  the unit test on the same `topUsers` path.
+
 Third pass (after the last source change):
 - `npm ci`; `npm run typecheck` (tsc --noEmit): passes. `npm run build`: passes; `dist/` rebuilt with relative
   URLs and now includes `intake.json` (406 kB) and the lazy `orders-*.js` chunk.
@@ -439,6 +500,14 @@ Earlier run (polish pass, kept for the record):
   The 390 screenshot shows the top bar, search, the strip and the first feed item on the first screen.
 
 ## Better Interface review
+
+Revision 4 (source + Playwright at 390 + probe 16/16):
+- Accessibility: the order status is a `role=status` line with a native "try again" / "continue reading"
+  button (`site/views.mjs` `ordersNote`). The whole group header is the button at 390 (`site/style.css` mobile
+  `.section-title.group-head`).
+- Writing: states are told apart: reading, paused, failed with the block reached, and a confirmed zero. The
+  search hint says how to continue with a dotted name.
+- Layout, typography, colour, UI: the status line reuses `.status` and `.btn retry`. No new tokens, sizes or faces.
 
 Third pass (source + Playwright at 390/1280 + probe 16/16):
 - Accessibility: group headers are native buttons with `aria-expanded`/`aria-controls`

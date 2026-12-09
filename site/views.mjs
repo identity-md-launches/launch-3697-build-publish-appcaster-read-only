@@ -19,6 +19,8 @@ import {
 } from './home.mjs';
 import { groupFeed, mergePeople, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart } from './feed.mjs';
 import { avatar } from './names.mjs';
+import { CONTRACT_BLOCK } from './contracts.mjs';
+import { verdictOf, requestVerdicts, onVerdicts } from './wallets.mjs';
 
 export const PAGE = 50; // rows of a history or ranking drawn at once
 export const GROUP_ROWS = 5; // rows per app on a profile's overview
@@ -90,8 +92,48 @@ function ctx(state) {
     retry: typeof s.retry === 'function' ? s.retry : null,
     orders: Array.isArray(s.orders) ? s.orders : null, // null while the Intake read is under way
     orderContracts: s.orderContracts instanceof Set ? s.orderContracts : new Set(),
-    ordersStatus: s.ordersStatus || null,
+    orderPayers: s.orderPayers instanceof Set ? s.orderPayers : new Set(), // classified with the Intake snapshot
+    ordersStatus: s.ordersStatus || null, // loading | reading | paused | partial | live | error
+    ordersTo: num(s.ordersTo),
+    ordersRetry: typeof s.ordersRetry === 'function' ? s.ordersRetry : null,
   };
+}
+
+// ---------- which addresses may be ranked as wallets ----------
+// Addresses in the snapshot (up to CONTRACT_BLOCK) were classified by scripts/contracts.mjs and
+// Intake payers by scripts/intake.mjs; both lists of contracts are excluded. An address first
+// seen after them is checked live (wallets.mjs) and left out until it is known to be a wallet.
+const checkedCache = new WeakMap();
+function snapshotChecked(events) {
+  let set = checkedCache.get(events);
+  if (set) return set;
+  set = new Set();
+  const add = (x) => { if (typeof x === 'string' && /^0x[0-9a-fA-F]{40}$/.test(x)) set.add(x.toLowerCase()); };
+  for (const e of events) {
+    const b = num(e?.block);
+    if (b == null || b > CONTRACT_BLOCK) continue;
+    add(e.person);
+    for (const v of Object.values(e.args || {})) for (const x of (Array.isArray(v) ? v : [v])) add(x);
+  }
+  checkedCache.set(events, set);
+  return set;
+}
+onVerdicts(() => redrawSoon());
+/** A filter for one ranking: true for a known wallet; unknown first-seen addresses are asked about. */
+export function rankableWallets(c) {
+  const checked = snapshotChecked(Array.isArray(c.events) ? c.events : []);
+  const contracts = c.orderContracts instanceof Set ? c.orderContracts : new Set();
+  const payers = c.orderPayers instanceof Set ? c.orderPayers : new Set();
+  const unknown = new Set();
+  const ok = (who) => {
+    if (!isWallet(c.apps, who) || contracts.has(who)) return false;
+    if (checked.has(who) || payers.has(who)) return true;
+    const v = verdictOf(who);
+    if (v == null) unknown.add(who);
+    return v === 'wallet';
+  };
+  ok.flush = () => { if (unknown.size) requestVerdicts([...unknown]); };
+  return ok;
 }
 
 // One page of `total` rows: {pageNo (clamped), pages, start, end}.
@@ -271,16 +313,18 @@ export function topUsers(c, feed, period = 'week', max = TOP_USERS) {
   const p = TOP_PERIODS.find((x) => x.key === period) || TOP_PERIODS[0];
   const since = p.secs == null ? null : c.now - p.secs;
   const counts = new Map();
+  const ok = rankableWallets(c);
   for (const e of feed || []) {
     if (e?.kind !== 'event') continue;
     const who = personOf(e);
-    if (!isWallet(c.apps, who)) continue;
+    if (!ok(who)) continue;
     const t = num(e.time);
     if (since != null && (t == null || t < since)) continue;
     const r = counts.get(who) || { addr: who, count: 0, last: -1 };
     r.count++; r.last = Math.max(r.last, num(e.block) ?? -1);
     counts.set(who, r);
   }
+  ok.flush();
   return [...counts.values()].sort((x, y) => (y.count - x.count) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)).slice(0, max);
 }
 const topTab = new Map(); // app -> chosen period, kept across redraws
@@ -387,9 +431,18 @@ function orderedView(doc, c, addr, made, ordered) {
     ordered ? h(doc, 'span', { class: 'label' }, plural(ordered.length, 'job')) : null));
   if (!ordered) {
     out.push(h(doc, 'p', { class: 'empty' }, c.ordersStatus === 'error' ? 'could not read the orders right now' : 'reading orders…'));
+    if (c.ordersStatus === 'error') out.push(retryOrders(doc, c));
     return out;
   }
-  if (!ordered.length) { out.push(h(doc, 'p', { class: 'empty' }, 'this wallet has not ordered a job from the swarm')); return out; }
+  const note = ordersNote(doc, c);
+  if (!ordered.length) {
+    // never say "has not ordered" until the whole history up to the chain head has been read
+    out.push(h(doc, 'p', { class: 'empty' }, c.ordersStatus === 'live'
+      ? 'this wallet has not ordered a job from the swarm'
+      : `no orders from this wallet up to block ${c.ordersTo ?? '?'}`), note);
+    return out;
+  }
+  if (note) out.push(note);
   const key = `ordered:${lc(addr)}`;
   const n = shownFor(key);
   out.push(h(doc, 'ol', { class: 'items orders' }, ...ordered.slice(0, n).map((o) => orderItem(doc, o, c))));
@@ -397,12 +450,30 @@ function orderedView(doc, c, addr, made, ordered) {
   return out;
 }
 
+/** How far the Intake history has been read, when it is not complete: a status line with a retry. */
+export function ordersNote(doc, c) {
+  const st = c.ordersStatus;
+  if (st === 'live' || !c.orders) return null;
+  const upTo = c.ordersTo != null ? `block ${c.ordersTo}` : 'the snapshot';
+  const text = st === 'reading' ? `orders read up to ${upTo} · reading newer blocks…`
+    : st === 'paused' ? `orders read up to ${upTo} · newer blocks not read yet`
+      : `orders read up to ${upTo} · could not read newer blocks`;
+  const b = st === 'reading' ? null : retryOrders(doc, c);
+  return h(doc, 'div', { class: 'status orders-status', role: 'status' }, h(doc, 'span', null, text), b ? h(doc, 'span', null, b) : null);
+}
+function retryOrders(doc, c) {
+  if (!c.ordersRetry) return null;
+  const b = h(doc, 'button', { type: 'button', class: 'btn retry' }, c.ordersStatus === 'paused' ? 'continue reading' : 'try again');
+  b.addEventListener?.('click', () => c.ordersRetry());
+  return b;
+}
+
 /** "{person} ordered a job from the swarm", the time, a transaction link; the kind and the ask when readable. */
 export function orderItem(doc, o, c) {
   const who = lc(o.payer);
   const person = c.apps[who] ? link(doc, `#/app/${who}`, appName(c.apps, who), 'who') : walletLink(doc, who, c.names);
   const t = txUrl(o.tx);
-  return h(doc, 'li', { class: 'item order', 'data-key': `order:${lc(o.tx)}` },
+  return h(doc, 'li', { class: 'item order', 'data-key': `order:${lc(o.tx)}:${num(o.i) ?? 0}` },
     h(doc, 'div', { class: 'row' }, avatar(doc, who),
       h(doc, 'div', { class: 'body' },
         h(doc, 'p', { class: 'sentence' }, person, ' ordered a job from the swarm'),
@@ -538,9 +609,10 @@ export function rankPeople(state, period = 'all') {
   const p = PERIODS.find((x) => x.key === period) || PERIODS[3];
   const since = p.secs == null ? null : c.now - p.secs;
   const map = new Map();
+  const ok = rankableWallets(c);
   for (const e of visibleEvents(c.events)) {
     const who = personOf(e);
-    if (!isWallet(c.apps, who)) continue;
+    if (!ok(who)) continue;
     const t = num(e.time);
     if (since != null && (t == null || t < since)) continue;
     const r = map.get(who) || { addr: who, count: 0, mints: 0, apps: new Map(), last: null };
@@ -552,20 +624,23 @@ export function rankPeople(state, period = 'all') {
     if (b != null && (r.last == null || b > r.last.block)) r.last = { block: b, time: t };
     map.set(who, r);
   }
+  ok.flush();
   return [...map.values()].sort((x, y) => (y.count - x.count) || ((y.last?.block ?? -1) - (x.last?.block ?? -1)) || (x.addr < y.addr ? -1 : 1));
 }
 
 // Builders: wallets ranked by the jobs they ordered from the swarm (Intake) in the period.
-// Wallets only: never an app contract, a known contract or a payer with code. No amounts.
+// Wallets only: never an app contract, a known contract or a payer that is a contract (Safes and
+// other smart wallets stay wallets; first-seen payers are checked live first). No amounts.
 export function rankBuilders(state, period = 'all') {
   const c = ctx(state);
   if (!c.orders) return null;
   const p = PERIODS.find((x) => x.key === period) || PERIODS[3];
   const since = p.secs == null ? null : c.now - p.secs;
   const map = new Map();
+  const ok = rankableWallets(c);
   for (const o of c.orders) {
     const who = lc(o?.payer);
-    if (!isWallet(c.apps, who) || c.orderContracts.has(who)) continue;
+    if (!ok(who)) continue;
     const t = num(o.time);
     if (since != null && (t == null || t < since)) continue;
     const r = map.get(who) || { addr: who, count: 0, kinds: new Map(), last: -1 };
@@ -573,6 +648,7 @@ export function rankBuilders(state, period = 'all') {
     if (o.kind) r.kinds.set(o.kind, (r.kinds.get(o.kind) || 0) + 1);
     map.set(who, r);
   }
+  ok.flush();
   return [...map.values()].sort((x, y) => (y.count - x.count) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1));
 }
 
@@ -603,8 +679,9 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
     const key = `builders:${p.key}`;
     const n = shownFor(key);
     let list;
-    if (!ranked) list = h(doc, 'p', { class: 'empty' }, c.ordersStatus === 'error' ? 'could not read the orders right now' : 'reading orders…');
-    else if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, `no one ordered a job in the ${p.label}`);
+    if (!ranked) list = h(doc, 'div', null, h(doc, 'p', { class: 'empty' }, c.ordersStatus === 'error' ? 'could not read the orders right now' : 'reading orders…'),
+      c.ordersStatus === 'error' ? retryOrders(doc, c) : null);
+    else if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, c.ordersStatus === 'live' ? `no one ordered a job in the ${p.label}` : `no orders in the ${p.label} up to block ${c.ordersTo ?? '?'}`);
     else {
       list = h(doc, 'ol', { class: 'people' });
       ranked.slice(0, n).forEach((r, i) => {
@@ -618,7 +695,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
       });
     }
     const more = ranked && ranked.length ? moreButton(doc, ranked.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }) : null;
-    place(root, page(doc, c, 'people-view', 'people', head, kindSwitch, periodTabs, list, more));
+    place(root, page(doc, c, 'people-view', 'people', head, kindSwitch, periodTabs, ranked ? ordersNote(doc, c) : null, list, more));
     return { people: ranked ? ranked.length : null, shown: ranked ? Math.min(n, ranked.length) : 0, period: p.key, who };
   }
   const ranked = rankPeople(state, p.key);

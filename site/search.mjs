@@ -55,12 +55,12 @@ export function setupSearch(win, getState, { loadEns = () => import('./ens.mjs')
     }));
     list.hidden = !found.length;
     input.setAttribute('aria-expanded', String(Boolean(found.length)));
-    if (!found.length) say(`no app called "${q}"`);
+    if (!found.length) say(/^\S+\.\S+$/u.test(q) ? 'submit to look up this ENS name' : `no app called "${q}"`);
   };
   input.addEventListener('input', () => { seq++; show(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' && !list.hidden) { e.preventDefault(); list.querySelector('a')?.focus(); }
-    if (e.key === 'Escape') { input.value = ''; close(); say(''); }
+    if (e.key === 'Escape') { seq++; input.value = ''; close(); say(''); } // dismissing a search drops its pending lookup
   });
   list.addEventListener('keydown', (e) => {
     const links = Array.from(list.querySelectorAll('a'));

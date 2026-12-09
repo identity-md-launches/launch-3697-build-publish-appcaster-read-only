@@ -36,8 +36,10 @@ feed sentences. 20: text-only token cards (the brief's "20 px or larger") and pa
 
 - **Top bar** (`index.html`): black, content in the 1200 px container: brand, search, nav (feed, people).
 - **Search** (`search.mjs`): labelled `type=search` field; a list of up to 8 matching apps appears as you type
-  (arrow keys move into it, Escape closes); an address or `name.eth` opens the profile on Enter (ENS
-  resolved forwards); otherwise "nothing found for …" in a `role=status` note.
+  (arrow keys move into it, Escape closes and cancels a pending lookup); placeholder "search apps, addresses or
+  ENS"; an address or an ENS name (`name.eth`, or any dotted name such as `taylor.fyi`) opens the profile on
+  Enter (ENS resolved forwards). A dotted query with no app match says "submit to look up this ENS name";
+  otherwise "nothing found for …" in a `role=status` note.
 - **App strip** (`home.mjs appStrip`): heading "apps to play with · most active this week", ← / → buttons
   (36 px with a 44 px hit area, disabled at the ends), a grid of whole cards: 4 across from 1000 px, 3 from
   720 px, 2 below; `scroll-snap`, no visible scrollbar, swipe on touch. Card: screenshot whole (never cropped)
@@ -67,7 +69,7 @@ feed sentences. 20: text-only token cards (the brief's "20 px or larger") and pa
   ("live · snapshot to block …") is the small footer line `#status-line`.
 
 - **Merged item** (`feed.mjs mergePeople`/`mergedItem`, third pass): when consecutive items share app, sentence
-  and picture, there is one `.item.merged`. Up to three 32 px avatars sit side by side in `.avatars` (flex, 4 px gap).
+  and the same full set of cached pictures, there is one `.item.merged` (its meta line counts people, not transactions). Up to three 32 px avatars sit side by side in `.avatars` (flex, 4 px gap).
   The names are joined in the sentence ("A, B and C", "A, B, C and 4 more"). The sub line reads
   "app · newest time · N people". The picture appears once. A 12 px quiet button "show the N separate
   transactions" (`aria-expanded`) opens `.merged-rows`: rows with a 24 px avatar (`.avatar-sm`), name, time and
@@ -78,6 +80,10 @@ feed sentences. 20: text-only token cards (the brief's "20 px or larger") and pa
 - **Order line** (profile "ordered"): `.item.order` with an avatar, "{person} ordered a job from the swarm", the
   12 px sub line "kind · time", the ask as `.ask` (14 px sans, `#333`, at most 140 characters) and a quiet
   "transaction" link. Above it, `.made-strip` reuses the strip's `.cards`/`.card` for the apps the wallet made.
+  One line per Intake event, keyed by transaction + log index.
+- **Order status line** (`views.mjs ordersNote`): until the Intake read reaches the chain head, a `.status`
+  line ("orders read up to block N · reading newer blocks…" / "· could not read newer blocks" / "· newer
+  blocks not read yet") with a `.btn.retry` button ("try again" / "continue reading"), on "ordered" and builders.
 - **Top users box** (app page): `.box` (white, 1 px `--rule`), `.box-title` 14 px mono 600, and `.top-tabs`
   (button tabs styled like `.tab`, 44 px tall). `.top-row` is a grid of rank 24 px, avatar 32 px, name (14 px mono
   600), count (12 px label).
@@ -85,6 +91,9 @@ feed sentences. 20: text-only token cards (the brief's "20 px or larger") and pa
   `.person` with "N jobs" and the top kinds in `.apps-line`.
 
 ## Responsive behaviour
+
+Revision 4: under 680 px `.section-title.group-head` has zero padding, so the black header and its toggle button
+are the same rectangle (390×44 at 390 wide).
 
 Third pass: under 680 px `.box`, `.group-body > .quiet` and `.made-strip` lose their side borders and use 12 px
 side padding, the group toggle padding drops to 12 px (triangle at 12 px), and top-user rows keep their grid. Nothing

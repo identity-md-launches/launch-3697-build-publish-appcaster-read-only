@@ -278,6 +278,9 @@ export async function resolveNames(addresses, { rpcUrl = DEFAULT_RPC, fetch: fet
   return out;
 }
 
+/** True once an address's name lookup finished (a verified name or a confirmed "no name"); a failed lookup is not settled. */
+export function isSettled(address) { return cache.has(String(address ?? '').toLowerCase()); }
+
 /**
  * Forward lookup: the address an ENS name points to, or null. Used by the search box only;
  * a wallet still shows a name only when its reverse record agrees (resolveNames).

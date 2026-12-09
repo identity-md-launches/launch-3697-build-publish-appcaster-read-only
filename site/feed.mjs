@@ -174,7 +174,8 @@ export function describeGroup(g, apps) {
  * same app, the same written sentence (the person aside) and the same picture or object become
  * one {merged:true} item: rows (the separate items, newest first), actors (distinct wallets, in
  * that order), the sentence with the names joined, the newest item's pictures, time and tx.
- * Only items whose person is a wallet merge; a picture known on both sides must be the same file.
+ * Only items whose person is a wallet merge, and only when both show the same full set of
+ * cached pictures (pictureKey); an item whose pictures are not all known never merges.
  * Profile pages do not call this: nothing is merged across people there.
  */
 export const NAMES_SHOWN = 3;
@@ -184,11 +185,22 @@ function sentenceKey(g, apps) {
   const text = g.parts.map((p) => (typeof p === 'string' ? p : p.wallet === g.actor ? '\u0000' : p.wallet ? `w:${p.wallet}` : `a:${p.app}`)).join('');
   return `${g.app}|${(g.mints || []).length ? 'pic' : ''}|${text}`;
 }
-function pictureOf(g, media) {
-  const e = (g.mints || [])[0];
-  if (!e) return null;
-  const m = media?.[`mint:${lc(e.app)}:${mintId(e)}`];
-  return m && typeof m === 'object' && typeof m.src === 'string' && m.src ? m.src : null;
+/**
+ * The full set of pictures a transaction item shows, as one key: '' when it mints nothing,
+ * the sorted distinct cached picture files otherwise, and null (unknown) when any of its mints
+ * has no cached picture yet. Two items merge only when their keys are known and equal, so a
+ * picture that differs after the first mint is never hidden behind another transaction's.
+ */
+export function pictureKey(g, media) {
+  const mints = g?.mints || [];
+  if (!mints.length) return '';
+  const srcs = new Set();
+  for (const e of mints) {
+    const m = media?.[`mint:${lc(e.app)}:${mintId(e)}`];
+    if (!(m && typeof m === 'object' && typeof m.src === 'string' && m.src)) return null;
+    srcs.add(m.src);
+  }
+  return [...srcs].sort().join('|');
 }
 export function namesParts(actors, max = NAMES_SHOWN) {
   const shown = actors.slice(0, max);
@@ -207,9 +219,9 @@ export function mergePeople(groups, apps, media) {
     const prev = out[out.length - 1];
     const key = sentenceKey(g, apps);
     const prevKey = prev ? (prev.merged ? prev.key : sentenceKey(prev, apps)) : null;
-    const picA = prev ? pictureOf(prev.merged ? prev.rows[0] : prev, media) : null;
-    const picB = key ? pictureOf(g, media) : null;
-    if (key && prevKey === key && !(picA && picB && picA !== picB)) {
+    const picA = prev ? pictureKey(prev.merged ? prev.rows[0] : prev, media) : null;
+    const picB = key ? pictureKey(g, media) : null;
+    if (key && prevKey === key && picA != null && picA === picB) {
       const m = prev.merged ? prev : {
         ...prev, merged: true, key, rows: [prev], actors: [prev.actor],
         events: [...prev.events], sources: [...prev.sources], base: prev.parts,
@@ -341,7 +353,7 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
     h(doc, 'div', { class: 'row' }, faces,
       h(doc, 'div', { class: 'body' },
         sentence(doc, it.parts, names),
-        subLine(doc, it, name, now, `${n} people`))),
+        subLine(doc, it, name, now, `${it.actors.length} people`))),
     mintPics(doc, it, apps, media, ctx),
     site ? h(doc, 'p', { class: 'quiet' }, link(doc, site, `open ${name}`, 'q', true)) : null,
     h(doc, 'p', { class: 'quiet more-mints-row' }, btn),

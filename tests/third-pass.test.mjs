@@ -6,8 +6,9 @@ import { readFileSync } from 'node:fs';
 import { buildFeed, overlayWritten } from '../site/home.mjs';
 import { groupFeed, mergePeople, namesParts, partsText } from '../site/feed.mjs';
 import { parseRoute, topUsers, rankBuilders, ordersOf, profileData } from '../site/views.mjs';
-import { orderFromLog, uniqueOrders, plainText, orderKind, INTAKE, TOPIC_REQUESTED, TOPIC_PAID, TEXT_MAX } from '../site/orders.mjs';
+import { orderFromLog, distinctOrders, plainText, orderKind, INTAKE, TOPIC_REQUESTED, TOPIC_PAID, TEXT_MAX } from '../site/orders.mjs';
 import { setupSearch } from '../site/search.mjs';
+import { setWalletOptions, onVerdicts, resetVerdicts, verdictOf } from '../site/wallets.mjs';
 
 const R = (f) => JSON.parse(readFileSync(new URL(`../site/${f}`, import.meta.url)));
 const apps = overlayWritten(R('apps.json'), R('written.json'));
@@ -73,17 +74,27 @@ test('Intake orders keep who, when, kind and the first 140 characters; never the
   assert.equal(orderKind('oracle.request@oracle-1', {}), 'oracle question');
 });
 
-test('the bundled intake.json has no amount or asset field and one order per transaction', () => {
+test('the bundled intake.json has no amount or asset field and one order per Intake event', () => {
   const snap = R('intake.json');
   assert.ok(snap.orders.length > 100);
   for (const o of snap.orders) for (const k of Object.keys(o)) assert.ok(['tx', 'block', 'i', 'time', 'payer', 'kind', 'text'].includes(k), k);
-  assert.equal(new Set(snap.orders.map((o) => o.tx)).size, snap.orders.length);
-  assert.equal(uniqueOrders(snap.orders).length, snap.orders.length);
+  // each event (transaction + log index) once; several orders may share one transaction
+  assert.equal(new Set(snap.orders.map((o) => `${o.tx}:${o.i}`)).size, snap.orders.length);
+  assert.equal(distinctOrders(snap.orders).length, snap.orders.length);
+  assert.equal(distinctOrders([...snap.orders, ...snap.orders.slice(0, 5)]).length, snap.orders.length); // a repeated read counts once
+  const multi = snap.orders.filter((o) => o.tx === '0x4f343f008a8f96e316460f49f5144fecece88931a15edb05582cc32561fc9958');
+  assert.deepEqual(multi.map((o) => o.i).sort(), [195, 202, 209]);
+  assert.equal(new Set(multi.map((o) => o.text)).size, 3);
 });
 
 test('builders: wallets ranked by jobs ordered in the period; contracts and apps never ranked', () => {
   const snap = R('intake.json');
-  const state = { apps, events: [], orders: snap.orders, orderContracts: new Set(snap.contracts), now: snap.toTime };
+  const state = { apps, events: [], orders: snap.orders, orderContracts: new Set(snap.contracts), orderPayers: new Set(snap.orders.map((o) => o.payer)), now: snap.toTime };
+  // the two Safes (getThreshold answers) are classified as wallets and ranked, like in Users and Top users
+  for (const safe of ['0x946406805023f1b268f3cc9190eb9ff91a566973', '0xf9c003d5a247bb5282b2d6df534ed51860b14210']) {
+    assert.ok(!snap.contracts.includes(safe), safe);
+    assert.ok(rankBuilders(state, 'all').some((r) => r.addr === safe), safe);
+  }
   const all = rankBuilders(state, 'all');
   assert.ok(all.length > 0);
   assert.ok(all.every((r) => !apps[r.addr] && !snap.contracts.includes(r.addr)));
@@ -93,13 +104,58 @@ test('builders: wallets ranked by jobs ordered in the period; contracts and apps
   assert.ok(ordersOf({ orders: snap.orders, apps }, '0xb9aae5df8205c0393e58782cd437bdeb94f1421d').length > 0);
 });
 
-test('top users: ten wallets per period, counted from now, wallets only', () => {
+// A stub mainnet: every address is a plain wallet except CODE (2,515 bytes of ordinary code,
+// no getThreshold/entryPoint) and SAFE (code, but getThreshold() answers 2).
+const CODE = '0x5ba1e12693dc8f9c48aad8770482f4739beed696';
+const SAFE = '0x946406805023f1b268f3cc9190eb9ff91a566973';
+function chainStub(calls) {
+  return async (_url, opts) => {
+    const q = JSON.parse(opts.body); calls.push(q.method);
+    const word = (n) => '0x' + n.toString(16).padStart(64, '0');
+    let result;
+    if (q.method === 'eth_getCode') result = [CODE, SAFE].includes(q.params[0]) ? '0x' + '60'.repeat(2515) : '0x';
+    else if (q.method === 'eth_call') {
+      if (q.params[0].to === SAFE && q.params[0].data === '0xe75235b8') result = word(2);
+      else return new Response(JSON.stringify({ jsonrpc: '2.0', id: q.id, error: { code: 3, message: 'execution reverted' } }));
+    }
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: q.id, result }));
+  };
+}
+async function settle(c, run) {
+  run(); // the first call asks about first-seen addresses and leaves them out meanwhile
+  await new Promise((done) => { onVerdicts(done); setTimeout(done, 2000); });
+  onVerdicts(null);
+  return run();
+}
+
+test('first-seen addresses are checked before they are ranked: contracts out, Safes in', async () => {
+  resetVerdicts();
+  const calls = []; setWalletOptions({ fetch: chainStub(calls), rpcUrl: 'http://stub' });
+  const now = 1796700000;
+  const feed = [CODE, CODE, SAFE].map((p, k) => ({ kind: 'event', app: SWARM, person: p, time: now - 60 * k, block: 99999999 }));
+  const c = { apps, now, events: [] };
+  assert.equal(topUsers(c, feed, 'week').length, 0); // unknown: not ranked yet
+  const ranked = await settle(c, () => topUsers(c, feed, 'week'));
+  assert.deepEqual(ranked.map((r) => r.addr), [SAFE]);
+  assert.equal(verdictOf(CODE), 'contract');
+  assert.ok(calls.includes('eth_getCode') && calls.includes('eth_call'));
+  // the same rule for a live Paid order from a first-seen contract payer
+  const st = { apps, events: [], orders: [{ tx: tx(9), i: 0, block: 99999999, time: now, payer: CODE }, { tx: tx(9), i: 1, block: 99999999, time: now, payer: SAFE }], now };
+  assert.deepEqual(rankBuilders(st, 'day').map((r) => r.addr), [SAFE]);
+  setWalletOptions({}); resetVerdicts();
+});
+
+test('top users: ten wallets per period, counted from now, wallets only', async () => {
+  resetVerdicts();
+  setWalletOptions({ fetch: chainStub([]), rpcUrl: 'http://stub' });
   const now = 1796700000;
   const feed = [];
   for (let i = 0; i < 12; i++) for (let k = 0; k <= i; k++) feed.push({ kind: 'event', app: SWARM, person: '0x' + (i + 10).toString(16).padStart(40, '0'), time: now - 3600, block: 5 });
   feed.push({ kind: 'event', app: SWARM, person: SWARM, time: now, block: 6 });
   feed.push({ kind: 'event', app: SWARM, person: A, time: now - 20 * 24 * 3600, block: 1 });
   const c = { apps, now };
+  await settle(c, () => topUsers(c, feed, 'all'));
+  setWalletOptions({});
   const week = topUsers(c, feed, 'week');
   assert.equal(week.length, 10);
   assert.equal(week[0].count, 12);

@@ -810,32 +810,40 @@ export async function start(root, win = globalThis) {
   };
 
   // ENS names for every wallet shown on the page being viewed (checked both ways, ens.mjs).
-  const askedNames = new Set(); let namesBusy = false;
+  // A lookup is in flight, settled (a verified name, or a confirmed "no name": ens.mjs caches
+  // both) or failed. A failed lookup is not remembered as settled: it is asked again on the next
+  // route visit (the failed set is cleared on hashchange), never in a loop within one visit.
+  const inflightNames = new Set(); const failedNames = new Set(); let namesBusy = false; let ensMod = null;
+  const settled = (a) => Boolean(ensMod && ensMod.isSettled(a));
   async function namesOnPage() {
     if (namesBusy || !win.document) return;
     const doc = win.document;
-    const want = [...new Set(Array.from(doc.querySelectorAll?.('[data-wallet]') || []).map((e) => e.getAttribute('data-wallet')))]
-      .filter((a) => isAddress(a) && !askedNames.has(a) && !(state.names && state.names[a]));
+    const onPage = () => [...new Set(Array.from(doc.querySelectorAll?.('[data-wallet]') || []).map((e) => e.getAttribute('data-wallet')))];
+    const want = onPage().filter((a) => isAddress(a) && !(state.names && state.names[a]) && !settled(a) && !inflightNames.has(a) && !failedNames.has(a));
     if (!want.length) return;
     namesBusy = true;
     try {
-      const mod = await import('./ens.mjs');
+      ensMod = ensMod || await import('./ens.mjs');
       for (let i = 0; i < want.length; i += 24) {
-        const batch = want.slice(i, i + 24);
-        batch.forEach((a) => askedNames.add(a));
-        const got = await mod.resolveNames(batch);
-        const fresh = Object.entries(got || {}).filter(([a, n]) => typeof n === 'string');
+        const batch = want.slice(i, i + 24).filter((a) => !settled(a));
+        batch.forEach((a) => inflightNames.add(a));
+        let got = {};
+        try { got = await ensMod.resolveNames(batch); } catch { /* every lookup in the batch failed */ }
+        batch.forEach((a) => { inflightNames.delete(a); if (!settled(a)) failedNames.add(a); });
+        const fresh = Object.entries(got || {}).filter(([, n]) => typeof n === 'string');
         if (!fresh.length) continue;
         state.names = { ...(state.names || {}), ...Object.fromEntries(fresh) };
         for (const [a] of fresh) {
+          const t = walletLabel(a, state.names);
           for (const el of doc.querySelectorAll(`[data-wallet="${a}"]`)) {
-            const t = walletLabel(a, state.names);
             if (el.textContent !== t) el.textContent = t;
           }
+          // the page heading is this wallet: its browser tab title follows the verified name
+          if (doc.querySelector?.(`h1[data-wallet="${a}"]`)) { try { doc.title = `${t} · appcaster`; } catch { /* no title */ } }
         }
       }
     } catch { /* names are optional: addresses stay shortened */ } finally { namesBusy = false; }
-    if (Array.from(win.document.querySelectorAll?.('[data-wallet]') || []).some((e) => !askedNames.has(e.getAttribute('data-wallet')))) namesOnPage();
+    if (onPage().some((a) => isAddress(a) && !(state.names && state.names[a]) && !settled(a) && !inflightNames.has(a) && !failedNames.has(a))) namesOnPage();
   }
 
   function resetLive() {
@@ -1000,14 +1008,44 @@ export async function start(root, win = globalThis) {
   setupSearch(win, () => state);
   // Jobs ordered from the swarm (Intake contract): only the profile "ordered" view and the people
   // page's "builders" use them; they never enter the home feed.
-  state.ordersStatus = 'loading';
-  import('./orders.mjs')
-    .then((m) => m.loadOrders(win.fetch ? { fetch: win.fetch.bind(win) } : {}))
-    .then((r) => { state.orders = r.orders; state.orderContracts = r.contracts; state.ordersStatus = r.live ? 'live' : 'snapshot'; })
-    .catch(() => { state.ordersStatus = 'error'; })
-    .finally(() => { if (ready && !isHome()) draw(); });
+  // The bundled snapshot is shown as soon as it loads; newer blocks are then read in consecutive
+  // windows from the block after its cutoff. state.ordersTo is always a contiguous cutoff:
+  // 'reading' (catching up), 'paused' (window budget used), 'partial' (a read failed),
+  // 'live' (read up to the chain head), 'error' (the snapshot itself failed).
+  const fetchOpt = win.fetch ? { fetch: win.fetch.bind(win) } : {};
+  import('./wallets.mjs').then((w) => w.setWalletOptions(fetchOpt)).catch(() => {});
+  let ordersMod = null; let ordersBusy = false;
+  const ordersRedraw = () => { if (ready && !isHome()) draw(); };
+  const catchUpOrders = async () => {
+    if (ordersBusy || !ordersMod || !Array.isArray(state.orders)) return;
+    ordersBusy = true; state.ordersStatus = 'reading'; ordersRedraw();
+    try {
+      const r = await ordersMod.readSince(state.ordersTo, (fresh, to) => {
+        if (fresh.length) state.orders = ordersMod.distinctOrders([...state.orders, ...fresh]);
+        state.ordersTo = to;
+        if (fresh.length) ordersRedraw();
+      }, fetchOpt);
+      state.ordersStatus = r.done ? 'live' : 'paused';
+    } catch { state.ordersStatus = 'partial'; }
+    ordersBusy = false; ordersRedraw();
+  };
+  const loadOrders = async () => {
+    if (ordersBusy) return;
+    if (!Array.isArray(state.orders)) {
+      state.ordersStatus = 'loading';
+      try {
+        ordersMod = ordersMod || await import('./orders.mjs');
+        const snap = await ordersMod.loadOrderSnapshot(fetchOpt);
+        state.orders = snap.orders; state.orderContracts = snap.contracts; state.orderPayers = snap.payers;
+        state.ordersTo = snap.toBlock;
+      } catch { state.ordersStatus = 'error'; ordersRedraw(); return; }
+    }
+    await catchUpOrders();
+  };
+  state.ordersRetry = () => { loadOrders(); };
+  loadOrders();
   win.addEventListener?.('hashchange', () => {
-    homeShown = STEP;
+    homeShown = STEP; failedNames.clear(); // a new route visit asks again for names that failed
     draw(); win.scrollTo?.(0, 0);
     // A route change moves focus to the new page's heading (or <main>), so keyboard and
     // screen-reader users start at the top of what changed. Live redraws never move focus.

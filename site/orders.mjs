@@ -16,7 +16,6 @@ export const TOPIC_REQUESTED = keccak256('Requested(bytes32,address,bytes32,byte
 export const TOPIC_PAID = keccak256('Paid(bytes32,address,address,uint256)');
 export const TEXT_MAX = 140; // characters of the ask shown
 export const WINDOW = 10000; // blocks per eth_getLogs
-export const LIVE_WINDOWS = 12; // the browser reads at most this many windows past the snapshot
 
 const lc = (a) => String(a ?? '').toLowerCase();
 const hexToBytes = (h) => { const s = h.replace(/^0x/, ''); const o = new Uint8Array(s.length / 2); for (let i = 0; i < o.length; i++) o[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16); return o; };
@@ -105,40 +104,67 @@ export async function readOrders(fromBlock, toBlock, { rpcUrl = DEFAULT_RPC, fet
   return out;
 }
 
-/** One order per transaction (a transaction is one job ordered), newest first. */
-export function uniqueOrders(list) {
-  const byTx = new Map();
+/** Event identity: a transaction can carry several Intake events, each its own order. */
+export const orderKey = (o) => `${lc(o?.tx)}:${Number(o?.i)}`;
+
+/**
+ * Every distinct Intake event once (a Requested request or a Paid quote is one order each),
+ * newest first. Repeated reads of the same event (same transaction and log index) count once.
+ */
+export function distinctOrders(list) {
+  const byKey = new Map();
   for (const o of list || []) {
-    if (!o || !o.tx) continue;
-    const prev = byTx.get(o.tx);
-    if (!prev || (!prev.kind && o.kind)) byTx.set(o.tx, o);
+    if (!o || !o.tx || !Number.isSafeInteger(Number(o.i))) continue;
+    const k = orderKey(o);
+    const prev = byKey.get(k);
+    if (!prev || (!prev.kind && o.kind) || (prev.time == null && o.time != null)) byKey.set(k, o);
   }
-  return [...byTx.values()].sort((a, b) => (b.block - a.block) || ((b.i ?? 0) - (a.i ?? 0)));
+  return [...byKey.values()].sort((a, b) => (b.block - a.block) || ((b.i ?? 0) - (a.i ?? 0)));
 }
 
 /**
- * The bundled snapshot (./intake.json) plus orders since it, read live from the chain.
- * Resolves {orders, contracts:Set, toBlock, live:boolean}. A failed live read keeps the snapshot.
+ * The bundled snapshot (./intake.json): {orders, contracts:Set, payers:Set, toBlock, toTime}.
+ * `payers` are the addresses classified when the snapshot was made (wallet or contract);
+ * `contracts` are those that are not wallets. Rendered as soon as it loads.
  */
-export async function loadOrders({ fetch: fetchImpl = globalThis.fetch, rpcUrl = DEFAULT_RPC, url = './intake.json' } = {}) {
+export async function loadOrderSnapshot({ fetch: fetchImpl = globalThis.fetch, url = './intake.json' } = {}) {
   const res = await fetchImpl(url);
   if (!res.ok) throw new Error(`intake.json: HTTP ${res.status}`);
   const snap = await res.json();
-  const orders = Array.isArray(snap.orders) ? snap.orders.slice() : [];
-  const contracts = new Set((snap.contracts || []).map(lc));
-  let toBlock = Number(snap.toBlock) || INTAKE_BLOCK; let live = false;
-  try {
-    const head = await getBlock('latest', { rpcUrl, fetch: fetchImpl });
-    const from = Math.max(toBlock + 1, head.number - LIVE_WINDOWS * WINDOW + 1);
-    if (from <= head.number) {
-      const fresh = await readOrders(from, head.number, { rpcUrl, fetch: fetchImpl });
-      const times = new Map();
-      for (const b of [...new Set(fresh.map((o) => o.block))].slice(-40)) {
-        try { times.set(b, (await getBlock(b, { rpcUrl, fetch: fetchImpl, retries: 1 })).time); } catch { /* time unknown */ }
+  const orders = distinctOrders(Array.isArray(snap.orders) ? snap.orders : []);
+  return {
+    orders,
+    contracts: new Set((snap.contracts || []).map(lc)),
+    payers: new Set(orders.map((o) => lc(o.payer))),
+    toBlock: Number(snap.toBlock) || INTAKE_BLOCK,
+    toTime: Number(snap.toTime) || null,
+  };
+}
+
+export const MAX_WINDOWS = 60; // windows read per pass before the read pauses (about 83 days of blocks)
+
+/**
+ * Read the orders after `cutoff` in consecutive windows, never skipping a block. After each
+ * window `onWindow(orders, toBlock)` reports the new orders and the new contiguous cutoff.
+ * Resolves {toBlock, done}: done when the head was reached, otherwise the read paused after
+ * MAX_WINDOWS. A failed read throws; the cutoff already reported stays valid.
+ */
+export async function readSince(cutoff, onWindow, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch, window = WINDOW, maxWindows = MAX_WINDOWS } = {}) {
+  const head = await getBlock('latest', { rpcUrl, fetch: fetchImpl });
+  let to = cutoff;
+  for (let k = 0; k < maxWindows && to < head.number; k++) {
+    const from = to + 1;
+    const end = Math.min(head.number, from + window - 1);
+    const fresh = await readOrders(from, end, { rpcUrl, fetch: fetchImpl, window });
+    // times: the block's own timestamp for the newest blocks, estimated from the head otherwise
+    const times = new Map();
+    if (head.number - end < 2 * window) {
+      for (const b of [...new Set(fresh.map((o) => o.block))].slice(-20)) {
+        try { times.set(b, (await getBlock(b, { rpcUrl, fetch: fetchImpl, retries: 1 })).time); } catch { /* estimated */ }
       }
-      for (const o of fresh) orders.push({ ...o, time: times.get(o.block) ?? (head.time - (head.number - o.block) * 12) });
     }
-    toBlock = head.number; live = true;
-  } catch { /* keep the snapshot */ }
-  return { orders: uniqueOrders(orders), contracts, toBlock, live };
+    to = end;
+    onWindow(fresh.map((o) => ({ ...o, time: times.get(o.block) ?? (head.time - (head.number - o.block) * 12) })), to);
+  }
+  return { toBlock: to, head: head.number, done: to >= head.number };
 }
