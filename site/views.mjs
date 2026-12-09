@@ -17,7 +17,7 @@ import {
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
   replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
 } from './home.mjs';
-import { groupFeed, mergePeople, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart } from './feed.mjs';
+import { groupFeed, mergePeople, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
 import { avatar } from './names.mjs';
 import { CONTRACT_BLOCK } from './contracts.mjs';
 import { verdictOf, requestVerdicts, onVerdicts } from './wallets.mjs';
@@ -133,6 +133,8 @@ export function rankableWallets(c) {
     return v === 'wallet';
   };
   ok.flush = () => { if (unknown.size) requestVerdicts([...unknown]); };
+  /** How many addresses this ranking needed are still unknown (checking, or asked again soon). */
+  ok.checking = () => unknown.size;
   return ok;
 }
 
@@ -181,6 +183,12 @@ function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge
   const start = legacyStart(items, groups, pageNo);
   const n = shownFor(key);
   const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), groups.slice(start, start + n), c.apps, c.media, c.names, c.now);
+  if (merge) {
+    // A lazy picture can make two neighbours equal: home.mjs asks regroup() after each one
+    // resolves and redraws when the grouping changed (place() keeps the unaffected rows).
+    ol.groupSig = groupsSig(groups);
+    ol.regroup = (media) => groupsSig(mergePeople(groupFeed(items, c.apps), c.apps, media));
+  }
   const back = start > 0 && base ? h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${pageNo} of the old list · `, link(doc, base, 'back to newest', 'q')) : null;
   return [back, ol, moreButton(doc, groups.length - start - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })];
 }
@@ -227,6 +235,8 @@ function place(root, sec) {
     return old;
   }
   const was = captureFocus(root);
+  // the same page redrawn: rows that did not change stay (pictures, open disclosures)
+  if (old && old !== sec && old.className === sec.className && old.getAttribute?.('aria-label') === sec.getAttribute?.('aria-label')) adoptRows(old, sec);
   root.replaceChildren(sec);
   restoreFocus(root, was, sec);
   return sec;
@@ -302,6 +312,11 @@ export function renderApp(root, state, addr, pageNo = 1) {
   return { found: true, items: d.feed.length, events: d.events, launches: d.launches };
 }
 
+// A ranking with `checking`: the number of first-seen addresses it left out while their
+// wallet check is pending (the page says so rather than claiming they are not there).
+function withChecking(list, ok) { list.checking = ok.checking(); return list; }
+const checkingText = (n) => `checking ${n === 1 ? 'one more address' : `${n} more addresses`} for wallets…`;
+
 // The ten wallets with the most events in an app, per period counted back from now.
 export const TOP_USERS = 10;
 export const TOP_PERIODS = [
@@ -325,7 +340,7 @@ export function topUsers(c, feed, period = 'week', max = TOP_USERS) {
     counts.set(who, r);
   }
   ok.flush();
-  return [...counts.values()].sort((x, y) => (y.count - x.count) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)).slice(0, max);
+  return withChecking([...counts.values()].sort((x, y) => (y.count - x.count) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)).slice(0, max), ok);
 }
 const topTab = new Map(); // app -> chosen period, kept across redraws
 function topUsersBox(doc, c, addr, feed) {
@@ -346,7 +361,8 @@ function topUsersBox(doc, c, addr, feed) {
         h(doc, 'span', { class: 'rank label' }, String(i + 1)), avatar(doc, r.addr),
         walletLink(doc, r.addr, c.names, 'name'),
         h(doc, 'span', { class: 'count label' }, plural(r.count, 'event')))))
-        : h(doc, 'p', { class: 'empty' }, `no wallets in the ${p.label}`));
+        : h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no wallets in the ${p.label}`),
+      ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null);
     box.appendChild(panel);
   }
   const select = (i, focus) => {
@@ -625,7 +641,7 @@ export function rankPeople(state, period = 'all') {
     map.set(who, r);
   }
   ok.flush();
-  return [...map.values()].sort((x, y) => (y.count - x.count) || ((y.last?.block ?? -1) - (x.last?.block ?? -1)) || (x.addr < y.addr ? -1 : 1));
+  return withChecking([...map.values()].sort((x, y) => (y.count - x.count) || ((y.last?.block ?? -1) - (x.last?.block ?? -1)) || (x.addr < y.addr ? -1 : 1)), ok);
 }
 
 // Builders: wallets ranked by the jobs they ordered from the swarm (Intake) in the period.
@@ -649,7 +665,7 @@ export function rankBuilders(state, period = 'all') {
     map.set(who, r);
   }
   ok.flush();
-  return [...map.values()].sort((x, y) => (y.count - x.count) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1));
+  return withChecking([...map.values()].sort((x, y) => (y.count - x.count) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)), ok);
 }
 
 function peopleHref(who, period) {
@@ -681,7 +697,8 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
     let list;
     if (!ranked) list = h(doc, 'div', null, h(doc, 'p', { class: 'empty' }, c.ordersStatus === 'error' ? 'could not read the orders right now' : 'reading orders…'),
       c.ordersStatus === 'error' ? retryOrders(doc, c) : null);
-    else if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, c.ordersStatus === 'live' ? `no one ordered a job in the ${p.label}` : `no orders in the ${p.label} up to block ${c.ordersTo ?? '?'}`);
+    else if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking)
+      : c.ordersStatus === 'live' ? `no one ordered a job in the ${p.label}` : `no orders in the ${p.label} up to block ${c.ordersTo ?? '?'}`);
     else {
       list = h(doc, 'ol', { class: 'people' });
       ranked.slice(0, n).forEach((r, i) => {
@@ -695,7 +712,8 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
       });
     }
     const more = ranked && ranked.length ? moreButton(doc, ranked.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }) : null;
-    place(root, page(doc, c, 'people-view', 'people', head, kindSwitch, periodTabs, ranked ? ordersNote(doc, c) : null, list, more));
+    const checking = ranked && ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null;
+    place(root, page(doc, c, 'people-view', 'people', head, kindSwitch, periodTabs, ranked ? ordersNote(doc, c) : null, list, checking, more));
     return { people: ranked ? ranked.length : null, shown: ranked ? Math.min(n, ranked.length) : 0, period: p.key, who };
   }
   const ranked = rankPeople(state, p.key);
@@ -706,7 +724,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
   const key = `people:${p.key}`;
   const n = shownFor(key);
   let list;
-  if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, `no one in the ${p.label}`);
+  if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no one in the ${p.label}`);
   else {
     list = h(doc, 'ol', { class: 'people' });
     ranked.slice(0, n).forEach((r, i) => {
@@ -726,7 +744,8 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
     });
   }
   const more = ranked.length ? moreButton(doc, ranked.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }) : null;
-  place(root, page(doc, c, 'people-view', 'people', head, kindSwitch, periodTabs, list, more));
+  const checking = ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null;
+  place(root, page(doc, c, 'people-view', 'people', head, kindSwitch, periodTabs, list, checking, more));
   return { people: ranked.length, shown: Math.min(n, ranked.length), period: p.key, who: 'users' };
 }
 

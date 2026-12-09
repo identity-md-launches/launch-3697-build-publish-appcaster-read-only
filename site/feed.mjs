@@ -418,6 +418,8 @@ export function fillList(doc, ol, list, apps, media, names, now, opts = {}) {
         const label = `${rest.length} more from ${appName(apps, it.app)}`;
         const btn = h(doc, 'button', { type: 'button', class: 'fold', 'aria-expanded': 'false' }, label);
         const holder = h(doc, 'li', { class: 'item fold-row', 'data-key': `fold:${groupKey(rest[0])}` }, btn);
+        holder.foldRows = hidden; // the run travels with its button (adoptRows)
+        for (const li of hidden) li.foldedIn = holder;
         // The button stays mounted (focus stays on it) and toggles the run open and shut.
         btn.addEventListener?.('click', () => {
           const open = btn.getAttribute('aria-expanded') === 'true';
@@ -435,8 +437,71 @@ export function fillList(doc, ol, list, apps, media, names, now, opts = {}) {
     ol.appendChild(groupItem(doc, it, apps, media, names, now, { loader: opts.mintLoader, onMedia: opts.onMedia, eager: nft && mints < eagerMints }));
     if (nft) mints++;
   }
+  // What each row showed when it was built, for adoptRows (a later redraw keeps rows that match)
+  const rows = Array.from(ol.childNodes || []).filter((li) => li && li.tagName !== undefined);
+  for (const li of rows) li.rowSig = `${li.className || ''}|${rowSig(li)}`;
+  for (const li of rows) if (!li.foldedIn) li.unitSig = [li, ...(li.foldRows || [])].map((x) => x.rowSig).join('\n');
   return ol;
 }
+
+/**
+ * A row's content as text: tags, attributes and text, but not what changes in place after it
+ * is built: the inside of a picture (the lazy loader fills it), a wallet's label (ENS names
+ * replace the short address in place) and "x ago" (it ages in place).
+ */
+export function rowSig(node, out = []) {
+  for (const k of Array.from(node?.childNodes || [])) {
+    if (k == null) continue;
+    if (k.tagName === undefined) { out.push(`"${k.data ?? k.textContent ?? ''}`); continue; }
+    if (/^figure$/i.test(k.tagName)) { out.push('<figure>'); continue; }
+    const attrs = k.attributes ? Array.from(k.attributes).map((a) => [a.name, a.value]) : Object.entries(k.attrs || {});
+    out.push(`<${k.tagName}.${k.className || ''}${attrs.filter(([n]) => n !== 'class').map(([n, v]) => ` ${n}=${v}`).join('')}>`);
+    if (k.getAttribute?.('data-time') == null && k.getAttribute?.('data-wallet') == null) rowSig(k, out);
+    out.push('>');
+  }
+  return out.join('');
+}
+
+function rowUnits(scope) {
+  const map = new Map(); const dup = new Set();
+  for (const ol of Array.from(scope?.querySelectorAll?.('ol.items') || [])) {
+    for (const li of Array.from(ol.childNodes || [])) {
+      if (!li || li.unitSig === undefined) continue; // folded rows travel with their button
+      const k = li.getAttribute?.('data-key');
+      if (!k) continue;
+      if (map.has(k)) dup.add(k);
+      map.set(k, li);
+    }
+  }
+  for (const k of dup) map.delete(k);
+  return map;
+}
+
+/**
+ * Before a redrawn feed replaces the drawn one: every new row (or run of folded rows) whose key
+ * and built content match a drawn one is swapped for the drawn element, which keeps its loaded
+ * pictures, open disclosures and focusable controls. Only rows that changed are new.
+ * Returns how many rows were kept.
+ */
+export function adoptRows(oldScope, newScope) {
+  if (!oldScope || !newScope || oldScope === newScope) return 0;
+  const olds = rowUnits(oldScope);
+  if (!olds.size) return 0;
+  let kept = 0;
+  for (const [k, li] of rowUnits(newScope)) {
+    const o = olds.get(k);
+    if (!o || o.unitSig !== li.unitSig) continue;
+    const fresh = [li, ...(li.foldRows || [])]; const drawn = [o, ...(o.foldRows || [])];
+    const parent = li.parentNode;
+    if (fresh.length !== drawn.length || !parent || typeof parent.replaceChild !== 'function') continue;
+    fresh.forEach((x, i) => parent.replaceChild(drawn[i], x));
+    kept++;
+  }
+  return kept;
+}
+
+/** The merged grouping of a feed as one string (which items show, merged or apart). */
+export function groupsSig(groups) { return (groups || []).map(groupKey).join('\n'); }
 
 /** A "show 50 more" button that calls more() and removes itself. */
 export function moreButton(doc, left, step, more) {

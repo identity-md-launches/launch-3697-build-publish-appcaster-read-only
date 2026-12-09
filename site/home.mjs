@@ -5,7 +5,7 @@
 import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
 import { displayName, mainContract, looksLikeEnsName } from './names.mjs';
 export { looksLikeEnsName };
-import { groupFeed, mergePeople, fillList, moreButton, groupKey, partsText, walletLink, legacyStart } from './feed.mjs';
+import { groupFeed, mergePeople, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 
 export { mintImageSrc, clampText };
@@ -575,8 +575,12 @@ export function renderHome(root, opts = {}) {
   sec.homeSig = JSON.stringify([start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
     (g.mints || []).map((e) => media[`mint:${String(e.app).toLowerCase()}:${mintId(e)}`] ? 1 : 0)])]);
   if (feed.length) {
-    sec.appendChild(fillList(doc, h(doc, 'ol', { class: 'items' }), list, apps, media, names, now,
-      { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints }));
+    const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), list, apps, media, names, now,
+      { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
+    // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
+    ol.groupSig = groupsSig(feed);
+    ol.regroup = (m) => groupsSig(mergePeople(groupFeed(items, apps), apps, m));
+    sec.appendChild(ol);
     const more = typeof opts.onMore === 'function' ? moreButton(doc, feed.length - start - list.length, STEP, opts.onMore) : null;
     if (more) sec.appendChild(more);
   } else {
@@ -661,6 +665,9 @@ function keepPlace(root, strip, sec, bar) {
     // Swap only the status line; the rows are never detached (detaching drops focus).
     replaceStatus(oldSec, bar);
     sec = oldSec;
+  } else if (oldSec) {
+    // Rows that did not change stay (loaded pictures, open toggles); only changed rows are new.
+    adoptRows(oldSec, sec);
   }
   // Replace only what changed, so a kept strip is never detached (that resets its scroll).
   if (kids.length === 2 && kids[0] === strip && kids[1] === sec) { /* nothing to place */ }
@@ -813,7 +820,10 @@ export async function start(root, win = globalThis) {
   // A lookup is in flight, settled (a verified name, or a confirmed "no name": ens.mjs caches
   // both) or failed. A failed lookup is not remembered as settled: it is asked again on the next
   // route visit (the failed set is cleared on hashchange), never in a loop within one visit.
+  // The visit is captured when a lookup starts: a failure that arrives after the visitor moved on
+  // (and maybe came back) marks nothing, so the current visit asks again.
   const inflightNames = new Set(); const failedNames = new Set(); let namesBusy = false; let ensMod = null;
+  let visit = 0;
   const settled = (a) => Boolean(ensMod && ensMod.isSettled(a));
   async function namesOnPage() {
     if (namesBusy || !win.document) return;
@@ -827,9 +837,10 @@ export async function start(root, win = globalThis) {
       for (let i = 0; i < want.length; i += 24) {
         const batch = want.slice(i, i + 24).filter((a) => !settled(a));
         batch.forEach((a) => inflightNames.add(a));
+        const startedIn = visit;
         let got = {};
         try { got = await ensMod.resolveNames(batch); } catch { /* every lookup in the batch failed */ }
-        batch.forEach((a) => { inflightNames.delete(a); if (!settled(a)) failedNames.add(a); });
+        batch.forEach((a) => { inflightNames.delete(a); if (!settled(a) && visit === startedIn) failedNames.add(a); });
         const fresh = Object.entries(got || {}).filter(([, n]) => typeof n === 'string');
         if (!fresh.length) continue;
         state.names = { ...(state.names || {}), ...Object.fromEntries(fresh) };
@@ -947,6 +958,21 @@ export async function start(root, win = globalThis) {
   }
   state.retry = refresh;
   state.loadHistory = loadHistory;
+  // A picture that resolves after the feed was grouped can make consecutive items equal (same
+  // app, sentence and full set of pictures): when the drawn grouping would change, redraw.
+  // The redraw keeps every unaffected row's element (adoptRows), so focus and open toggles stay.
+  let regroupTimer = null;
+  const regroupSoon = () => {
+    if (regroupTimer || typeof win.setTimeout !== 'function') return;
+    regroupTimer = win.setTimeout(() => {
+      regroupTimer = null;
+      if (!ready) return;
+      const lists = Array.from(root.querySelectorAll?.('ol.items') || []).filter((ol) => typeof ol.regroup === 'function');
+      let changed = false;
+      for (const ol of lists) { try { if (ol.regroup(state.media) !== ol.groupSig) { changed = true; break; } } catch { /* keep the drawn list */ } }
+      if (changed) draw();
+    }, 150);
+  };
   // Keep the existing lazy picture renderer/loader; no metadata fetch blocks paint.
   if (!defaultLoader && win.document) {
     const loadLive = typeof win.appcaster?.loadLive === 'function' ? win.appcaster.loadLive : () => import('./live.mjs');
@@ -957,7 +983,7 @@ export async function start(root, win = globalThis) {
         if (!mod || typeof mod.mintMedia !== 'function') return null;
         const f = typeof mod.timedFetch === 'function' ? mod.timedFetch(win.fetch?.bind(win) || globalThis.fetch, 20000) : undefined;
         const got = await mod.mintMedia(app, id, { fetch: f });
-        if (got && typeof got === 'object') state.media[`mint:${String(app).toLowerCase()}:${id}`] = got;
+        if (got && typeof got === 'object') { state.media[`mint:${String(app).toLowerCase()}:${id}`] = got; regroupSoon(); }
         return got;
       },
     }));
@@ -1045,7 +1071,7 @@ export async function start(root, win = globalThis) {
   state.ordersRetry = () => { loadOrders(); };
   loadOrders();
   win.addEventListener?.('hashchange', () => {
-    homeShown = STEP; failedNames.clear(); // a new route visit asks again for names that failed
+    homeShown = STEP; failedNames.clear(); visit++; // a new route visit asks again for names that failed
     draw(); win.scrollTo?.(0, 0);
     // A route change moves focus to the new page's heading (or <main>), so keyboard and
     // screen-reader users start at the top of what changed. Live redraws never move focus.

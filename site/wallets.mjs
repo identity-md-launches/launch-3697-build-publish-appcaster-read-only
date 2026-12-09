@@ -3,7 +3,8 @@
 // account (0xef0100…), a Safe (getThreshold() answers) or an ERC-4337 account (entryPoint()
 // answers) is a wallet; any other address with code is a contract and is never ranked as a
 // person. Read-only eth_getCode / eth_call against the latest block. Until an address has a
-// verdict it is left out of the rankings; a failed read is retried on a later request.
+// verdict it is left out of the rankings (the page says it is still checking); a failed read,
+// including a rate-limited one, is never a verdict and is retried after RETRY_MS.
 
 import { rpcCall, DEFAULT_RPC } from './chain.mjs';
 
@@ -31,19 +32,39 @@ export function setWalletOptions(o) { options = o && typeof o === 'object' ? o :
 /** 'wallet', 'contract', or null while unknown. */
 export function verdictOf(addr) { return verdicts.get(lc(addr)) ?? null; }
 
-/** Decide one address. A network failure throws; a call that reverts just does not answer. */
+/**
+ * True only for an answer that settles "this contract does not have that function": an EVM
+ * revert (JSON-RPC code 3, or a message saying the execution reverted / hit an invalid opcode).
+ * Rate limits (-32005, 429 text), timeouts, internal errors and transport failures are not
+ * verdicts: they leave the address unknown, to be asked again.
+ */
+export function isRevert(e) {
+  if (e?.status != null) return false; // an HTTP error is the provider's, not the contract's
+  if (e?.code === 3) return true; // EIP-1474 execution error: the call reverted
+  const msg = String(e?.message ?? '');
+  if (/rate.?limit|limit exceeded|too many|capacity|time.?out|timed out|unavailable|throttl|quota/i.test(msg)) return false;
+  if (e?.code === -32005) return false; // EIP-1474 limit exceeded
+  return /execution reverted|\brevert|invalid opcode|vm execution error/i.test(msg);
+}
+
+/**
+ * Decide one address. Throws while undecided: a network or provider failure (also a JSON-RPC
+ * rate-limit error) on any check that could still make it a wallet. 'contract' is returned only
+ * when both wallet checks concluded: each call reverted or answered nothing.
+ */
 export async function classifyAddress(addr, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch } = {}) {
   const code = lc(await rpcCall(rpcUrl, 'eth_getCode', [addr, 'latest'], fetchImpl));
   if (code === '0x' || code === '') return 'wallet';
   if (code.startsWith('0xef0100') && code.length === 2 + 46) return 'wallet';
+  let unsure = null;
   for (const data of [SEL_THRESHOLD, SEL_ENTRYPOINT]) {
     try {
       if (answers(await rpcCall(rpcUrl, 'eth_call', [{ to: addr, data }, 'latest'], fetchImpl))) return 'wallet';
     } catch (e) {
-      // a JSON-RPC error (revert, no such function) means "does not answer"; a transport failure is unknown
-      if (e?.code == null && !/revert/i.test(String(e?.message))) throw e;
+      if (!isRevert(e)) unsure = unsure || e; // try the other check; it may still prove a wallet
     }
   }
+  if (unsure) throw unsure;
   return 'contract';
 }
 
@@ -53,13 +74,29 @@ function pump() {
     running++;
     classifyAddress(a, options)
       .then((v) => { verdicts.set(a, v); failedAt.delete(a); fresh = true; })
-      .catch(() => { failedAt.set(a, Date.now()); /* unknown: asked again on a later request */ })
+      .catch(() => { failedAt.set(a, Date.now()); retrySoon(); /* unknown: asked again after RETRY_MS */ })
       .finally(() => {
         queued.delete(a); running--;
         if (!queue.length && !running && fresh) { fresh = false; try { listener?.(); } catch { /* redraw is best effort */ } }
         pump();
       });
   }
+}
+
+// After a failed check, redraw once RETRY_MS has passed: the page asks again for addresses it
+// still needs (requestVerdicts), so a rate-limited Safe comes back without a reload.
+let retryTimer = null;
+function retrySoon() {
+  if (retryTimer || typeof globalThis.setTimeout !== 'function') return;
+  retryTimer = globalThis.setTimeout(() => { retryTimer = null; try { listener?.(); } catch { /* best effort */ } }, RETRY_MS + 250);
+  retryTimer?.unref?.();
+}
+
+/** How many of these addresses have no verdict yet (being checked, or waiting to be asked again). */
+export function pendingOf(addrs) {
+  let n = 0;
+  for (const x of addrs || []) if (!verdicts.has(lc(x))) n++;
+  return n;
 }
 
 /** Ask for verdicts on addresses not decided yet (each at most once at a time). */
@@ -74,4 +111,4 @@ export function requestVerdicts(addrs) {
 }
 
 /** For tests: forget every verdict. */
-export function resetVerdicts() { verdicts.clear(); queued.clear(); failedAt.clear(); queue = []; fresh = false; }
+export function resetVerdicts() { if (retryTimer) { globalThis.clearTimeout?.(retryTimer); retryTimer = null; } verdicts.clear(); queued.clear(); failedAt.clear(); queue = []; fresh = false; }
