@@ -18,6 +18,11 @@ import { pictureCandidates, looksLikeEnsName } from './names.mjs';
 // Steps 5-6 never throw: a failed mint read leaves that mint without a picture, a missing or
 // failing ens.mjs leaves names out.
 
+import { INTAKE, TOPIC_REQUESTED as T_REQUESTED } from './orders.mjs';
+import { keccak256 } from './codec/keccak.mjs';
+import SWARM_SNAP from './swarm.json' with { type: 'json' };
+const T_COMPLETED = keccak256('Completed(bytes32,uint8,bytes32,string,bool)');
+const SWARM_SNAPSHOT_TO = Number(SWARM_SNAP?.toBlock) || 0;
 import { readEvents as chainReadEvents, getBlock as chainGetBlock, rpcCall, DEFAULT_RPC } from './chain.mjs';
 
 export const API = 'https://api.imd.fun';
@@ -487,6 +492,47 @@ export async function live(state = {}, opts = {}) {
     });
   }
 
+  // 4b. swarm deliveries after the snapshot: Intake Completed logs (tx -> request id) and the
+  //     Requested logs in the same blocks (request id -> the transaction that ordered it). Never throws.
+  const swarm = { completed: {}, requests: {} };
+  try {
+    let b = Math.max(num(state.swarmTo) ?? SWARM_SNAPSHOT_TO, 0) + 1;
+    while (b <= toBlock) {
+      const e = Math.min(toBlock, b + 9999);
+      const logs = await rpcCall(rpcUrl, 'eth_getLogs', [{ address: INTAKE, fromBlock: '0x' + b.toString(16), toBlock: '0x' + e.toString(16), topics: [[T_COMPLETED, T_REQUESTED]] }], f);
+      for (const l of Array.isArray(logs) ? logs : []) {
+        const rid = lower(l?.topics?.[1]); const tx = lower(l?.transactionHash);
+        if (!/^0x[0-9a-f]{64}$/.test(rid) || !/^0x[0-9a-f]{64}$/.test(tx)) continue;
+        if (lower(l.topics[0]) === T_COMPLETED) swarm.completed[tx] = rid; else swarm.requests[rid] = tx;
+      }
+      state.swarmTo = e; b = e + 1;
+    }
+  } catch { /* the rows stay person or app rows until the next read */ }
+
+  // 4c. who really acted: an address a new event names that has code (a helper such as multicall3)
+  //     is replaced by the wallet that sent the transaction. Bounded; never throws.
+  const senders = { contracts: [], senders: {} };
+  try {
+    const cand = new Map();
+    for (const ev of events) {
+      const addrs = [ev.person, ...Object.values(ev.args || {}).flat()].map(lower).filter((a) => ADDR.test(a) && a !== ZERO && !allApps[a]);
+      for (const a of addrs) { if (!cand.has(a)) cand.set(a, new Set()); cand.get(a).add(lower(ev.tx)); }
+    }
+    const checked = state.codeChecked instanceof Set ? state.codeChecked : (state.codeChecked = new Set());
+    const list = [...cand.keys()].filter((a) => !checked.has(a)).slice(0, 120);
+    await pool(list, 4, async (a) => {
+      const c = await rpcCall(rpcUrl, 'eth_getCode', [a, 'latest'], f);
+      checked.add(a);
+      if (typeof c === 'string' && c !== '0x' && !/^0xef0100/i.test(c)) senders.contracts.push(a); // EIP-7702 wallets stay wallets
+    });
+    const txs = [...new Set(senders.contracts.flatMap((a) => [...cand.get(a)]))].slice(0, 150);
+    await pool(txs, 4, async (t) => {
+      const tx = await rpcCall(rpcUrl, 'eth_getTransactionByHash', [t], f);
+      const from = lower(tx?.from);
+      if (ADDR.test(from)) senders.senders[t] = from;
+    });
+  } catch { /* names stay as read */ }
+
   // 5. pictures for new mints (never throws)
   const media = {};
   const have = state.media && typeof state.media === 'object' ? state.media : {};
@@ -506,7 +552,7 @@ export async function live(state = {}, opts = {}) {
   const names = await readNames(wallets, { rpcUrl, loadEns: opts.loadEns || defaultLoadEns });
 
   state.liveTo = toBlock;
-  return { apps, events, media, names, fromBlock, toBlock };
+  return { apps, events, media, names, fromBlock, toBlock, swarm, senders };
 }
 
 // ------------------------------------------------------------------ registration

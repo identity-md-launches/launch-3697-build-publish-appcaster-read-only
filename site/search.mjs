@@ -2,8 +2,8 @@
 // A wallet address, or an ENS name (resolved forwards, read-only), opens that profile.
 // Results and messages are text nodes only.
 
-import { appName, isAddress, launchGroups, ZERO, appIcon } from './home.mjs';
-import { launchTitle } from './names.mjs';
+import { isAddress, appGroups, ZERO, appIcon, swarmMark } from './home.mjs';
+import { launchTitle, avatar } from './names.mjs';
 
 const lc = (a) => String(a ?? '').toLowerCase();
 export const MAX_MATCHES = 8;
@@ -22,11 +22,27 @@ export function matchApps(apps, query, max = MAX_MATCHES) {
     if (hit < 0) return;
     seen.add(addr); out.push({ addr, name, score: hit * 10 + rank });
   };
-  for (const g of launchGroups(apps)) {
-    add(g.lead, launchTitle(apps, g.lead, g.launchNumber), apps[g.lead]?.siteUrl ? 0 : 1);
-    for (const c of g.contracts) add(c, appName(apps, c), 2);
+  // one result per app (all contracts of a launch, and redeploys with the same name, are one app)
+  const names = new Set();
+  for (const g of appGroups(apps)) {
+    const t = launchTitle(apps, g.lead, g.launchNumber);
+    if (names.has(lc(t))) continue;
+    names.add(lc(t));
+    add(g.lead, t, g.contracts.some((c) => apps[c]?.siteUrl) ? 0 : 1);
   }
   return out.sort((x, y) => x.score - y.score || (x.name < y.name ? -1 : 1)).slice(0, max);
+}
+/** Wallets whose ens name, already known to the site, contains the query: [{addr, name}]. */
+export function matchWallets(names, query, max = 4) {
+  const q = lc(query).trim();
+  if (!q || !names) return [];
+  const out = [];
+  for (const [a, n] of Object.entries(names)) {
+    if (typeof n !== 'string' || !/^0x[0-9a-f]{40}$/.test(a)) continue;
+    const i = lc(n).indexOf(q);
+    if (i >= 0) out.push({ addr: a, name: n, score: i === 0 ? 0 : 1 });
+  }
+  return out.sort((x, y) => x.score - y.score || x.name.length - y.name.length || (x.name < y.name ? -1 : 1)).slice(0, max);
 }
 
 export function setupSearch(win, getState, { loadEns = () => import('./ens.mjs') } = {}) {
@@ -42,13 +58,28 @@ export function setupSearch(win, getState, { loadEns = () => import('./ens.mjs')
   const current = () => seq;
   win.addEventListener?.('hashchange', () => { seq++; });
   const say = (t) => { note.textContent = t || ''; note.hidden = !t; };
+  // at 390 the field opens full width under the bar from the search icon; escape or a result closes it
+  const top = doc.querySelector?.('.top');
+  const toggle = doc.getElementById?.('search-toggle');
+  const setOpen = (on) => { top?.classList?.toggle('search-open', on); toggle?.setAttribute('aria-expanded', String(on)); };
+  toggle?.addEventListener('click', () => { const on = !top?.classList?.contains('search-open'); setOpen(on); if (on) input.focus(); else toggle.focus(); });
+  win.addEventListener?.('hashchange', () => setOpen(false));
+  const launch = doc.querySelector?.('.nav .launch');
+  if (launch && !launch.querySelector('.mark')) { const mk = swarmMark(doc, 'mark'); if (mk) launch.insertBefore(mk, launch.firstChild); }
   const close = () => { list.replaceChildren(); list.hidden = true; input.setAttribute('aria-expanded', 'false'); };
   const show = () => {
     const q = input.value.trim();
     say('');
-    if (!q || isAddress(q) || /\.eth$/i.test(q)) { close(); return; }
-    const found = matchApps(getState()?.apps || {}, q);
-    list.replaceChildren(...found.map((m) => {
+    if (!q || isAddress(q)) { close(); return; }
+    const found = /\.eth$/i.test(q) ? [] : matchApps(getState()?.apps || {}, q);
+    const people = matchWallets(getState()?.names || null, q);
+    list.replaceChildren(...people.map((m) => {
+      const a = doc.createElement('a');
+      a.href = `#/profile/${m.addr}`; a.className = 'match nm';
+      a.appendChild(avatar(doc, m.addr, 'mark avatar'));
+      const t = doc.createElement('span'); t.textContent = m.name; a.appendChild(t);
+      const li = doc.createElement('li'); li.appendChild(a); return li;
+    }), ...found.map((m) => {
       const a = doc.createElement('a');
       a.href = `#/app/${m.addr}`; a.className = 'match nm';
       // the app's 20px icon before its name (decorative: the name is the link's text)
@@ -59,14 +90,15 @@ export function setupSearch(win, getState, { loadEns = () => import('./ens.mjs')
       const t = doc.createElement('span'); t.textContent = m.name; a.appendChild(t);
       const li = doc.createElement('li'); li.appendChild(a); return li;
     }));
-    list.hidden = !found.length;
-    input.setAttribute('aria-expanded', String(Boolean(found.length)));
-    if (!found.length) say(/^\S+\.\S+$/u.test(q) ? 'submit to look up this ENS name' : `no app called "${q}"`);
+    const any = found.length + people.length;
+    list.hidden = !any;
+    input.setAttribute('aria-expanded', String(Boolean(any)));
+    if (!any) say(/^\S+\.\S+$/u.test(q) ? 'submit to look up this ENS name' : `no app called "${q}"`);
   };
   input.addEventListener('input', () => { seq++; show(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' && !list.hidden) { e.preventDefault(); list.querySelector('a')?.focus(); }
-    if (e.key === 'Escape') { seq++; input.value = ''; close(); say(''); } // dismissing a search drops its pending lookup
+    if (e.key === 'Escape') { seq++; input.value = ''; close(); say(''); if (top?.classList?.contains('search-open')) { setOpen(false); toggle?.focus(); } } // dismissing a search drops its pending lookup
   });
   list.addEventListener('keydown', (e) => {
     const links = Array.from(list.querySelectorAll('a'));
@@ -75,7 +107,7 @@ export function setupSearch(win, getState, { loadEns = () => import('./ens.mjs')
     if (e.key === 'ArrowUp') { e.preventDefault(); if (i <= 0) input.focus(); else links[i - 1].focus(); }
     if (e.key === 'Escape') { close(); input.focus(); }
   });
-  list.addEventListener('click', (e) => { if (e.target?.closest?.('a')) { close(); input.value = ''; } });
+  list.addEventListener('click', (e) => { if (e.target?.closest?.('a')) { close(); input.value = ''; setOpen(false); } });
   doc.addEventListener('click', (e) => { if (!form.contains(e.target)) close(); });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();

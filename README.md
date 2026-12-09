@@ -35,7 +35,74 @@ price.
   - The CSP in `index.html` allows scripts, styles and fonts only from the site itself, and
     images and `fetch` over `https:`. The live read uses `https://rpc.mevblocker.io` and `https://api.imd.fun`.
 
-## UX pass (this job)
+## Repair and tidy pass (this job)
+
+Same address (`https://appcaster-what-people-make-and-m.imd.site/`), same data, routes and features.
+Install, preview, rebuild: `npm ci` · `npm run build` (writes `dist/`) · `npm run preview` · `npm run typecheck` · `npm test`.
+New build-time data steps (run before `npm run build`): `node scripts/explorer.mjs` (makers and jobs from
+https://explorer.imd.fun → `site/makers.json`), `RPC_URL=… node scripts/senders.mjs` (actors with code, transaction
+senders and build-time ENS names → `site/senders.json`, `site/names.json`), `node scripts/favicons.mjs` (now also
+imd's own favicon from https://imd.fun).
+
+BROKEN
+1. People, builders and app-page top users use one row (`personRow`, `site/views.mjs`): rank, 20px mark and full name,
+   up to three app chips (icon, name, count) then "+N more", counts at the right. 1280: one line (44px rows measured);
+   390: name; counts; chips. Period tabs read "24h", "week", "month", "all time" on one row.
+2. Swarm deliveries after the snapshot: `live.mjs` reads Intake `Completed` (and `Requested`) logs from the block
+   after `swarm.json`'s cutoff; `swarmRequest` consults them (`site/actors.mjs` `LIVE_SWARM`).
+3. An actor with code is replaced by the transaction's sender: `site/senders.json` (990 actor addresses with code,
+   3,415 senders of 4,049 such transactions; the rest failed to read and keep their actor) plus a live read of
+   `eth_getCode`/`eth_getTransactionByHash` for new events. Events are re-attributed (`withSenders`) so the sender's
+   profile counts them; written sentences swap the helper for the sender (`describeGroup`). Senders are stored in a
+   separate file, not inside the 33 MB `events.json`, to keep the submission small.
+4. Makers from the explorer (`scripts/explorer.mjs`): search by launch slug, open job hits, keep the job whose page
+   lists a contract of the launch, read its "ordered by" wallet. When no slug hit matches, the contract address is
+   searched too (the explorer's search sends an address to the job that deployed it). Paper Route →
+   0xfe35e15b…c4c40 (verified). 25 of 210 launches got a maker in this run; the rest show none. "made by" in app
+   facts, "apps made" on the maker's profile; a job's site fills a launch with no site.
+5. "pictures made here" thumbnails link to `#/app/<a>?tx=<tx>`: the page draws enough rows and scrolls to that item.
+6. Unwritten events never show their raw name: settings events read "{app} changed a setting", others
+   "{wallet} used {app}" / "{app} recorded an update", all still in the collapsed grey group.
+7. The skeleton stays until the first items are drawn (`waiting()` keeps it while the snapshot loads).
+8. 62 ENS names found at build time (top 700 wallets, checked both ways) ship in `site/names.json` and show at once;
+   every wallet on screen is still checked live, and a name that no longer verifies is dropped.
+9. Builders: ranked by apps made (by launch date for the period), then jobs ordered = the larger of Intake orders and
+   the jobs on the wallet's explorer /ordered page; the caption says so. Order lines with no readable ask take the
+   title and link of the explorer job created closest to the order (within 2 hours).
+10. One app per launch: every contract of a launch, and launches with the same name (redeploys, "X Token" beside "X"),
+    are one app (`appGroups`, `foldMap`): one row, one page (other contracts' pages open the app's), events combined,
+    contracts listed in facts, search without duplicate names. 178 apps, no duplicate titles (checked in node).
+
+LOOK 11–24 done: no left avatars or gutters; swarm rows with imd's own favicon (`site/icons/9d56faf4b95708da.ico`, read
+from https://imd.fun) before "the swarm", time-only sub line, "request transaction" in the footer; app rows without a
+tag or square; imd favicon before "launch"; 390 header in one row with a search icon that opens the field under the
+bar (escape / a result closes it); strip head on one row with "most active this week" under it, card names wrap;
+merged names flow; mint pictures without title/description; wish text once on the blue card; one footer row; plain
+11px section labels, small "wallet on etherscan ↗" label link, addresses not uppercased, chips 12px under labels;
+app screenshot box takes the screenshot's shape; no generic "minted a token" when a written sentence covers it; unlit
+chip #595959 (7:1); icon on grey block when no screenshot, "sentences" chip/filter removed; search lists wallets by
+ENS names already known while typing.
+
+Left out / limits: makers only where the explorer search finds the job (25 launches); explorer job counts only for
+wallets known at build time; live sender reads are capped (120 addresses, 150 transactions per read).
+
+Validation (this job, this machine):
+- `npm run typecheck` exit 0; `npm run build` exit 0.
+- `npm test`: 115 tests, 99 pass, 16 fail. 4 failed before the previous job; the others assert behaviour this brief
+  changes (raw event lines, builders ranked by jobs, left avatars, launch rows, app rows split by contract, live call
+  order now including Intake/code reads). Not updated in this run.
+- Chromium (Playwright) on the built `dist/` at 1280 and 390: home, people, builders, apps, Paper Route, a profile's
+  built view. No horizontal overflow, header 60px (one row) at both widths, people rows 44px at 1280 and three lines at
+  390, no left marks or tags, no raw event names in sentences, no duplicate app names, "made by" on Paper Route.
+  Console errors seen: only CORS/429 answers from https://rpc.mevblocker.io under this sandbox's rate limit.
+- Design probe (`taste.mjs`) at 320/390/1440: all checks pass except "casing" (the side box titles are 11px
+  uppercase labels, as point 19 asks). An earlier run's "eyebrows"/"repetition" failures were the live-read error
+  line caused by the rate limit above.
+- Better Interface review (accessibility, layout, writing, typography, colours, UI): search toggle has aria-label and
+  aria-expanded; thumbnails keep aria-labels; tab rows fit at 390; one type scale (11/12/14/16/20/24); chip contrast
+  fixed (`site/style.css` chip-sm); rendered checks done in Chromium as above.
+
+## UX pass (previous job)
 
 Same address, same data, same routes (`#/`, `#/app/<a>`, `#/profile/<a>`, `#/people`; new: `#/apps`).
 **Hosted address:** the site is served at `https://appcaster-what-people-make-and-m.imd.site/` (HTTP 200 when

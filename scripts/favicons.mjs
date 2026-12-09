@@ -14,6 +14,7 @@ for (const [k, a] of Object.entries(apps)) {
   const s = written[k]?.siteUrl || a.siteUrl;
   if (typeof s === 'string' && /^https:\/\//.test(s)) sites.add(s.replace(/\/+$/, ''));
 }
+sites.add('https://imd.fun'); // imd's own favicon: the swarm's mark and the launch link
 const TYPES = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/gif': 'gif' };
 const out = {};
 await mkdir(resolve(root, 'site/icons'), { recursive: true });

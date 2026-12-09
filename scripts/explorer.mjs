@@ -1,0 +1,96 @@
+// Build-time: who made each app, read from the imd explorer (https://explorer.imd.fun).
+// For every launch: search /api/search?q={launch slug}, open each job hit, keep the first job whose
+// page lists one of the launch's contract addresses, and read its "ordered by" link
+// (/wallet/{address}/ordered). That wallet is the launch's maker. The same page gives the app's site
+// when the catalogue has none. No matching job: no maker (nothing is guessed).
+// Then, for every maker and every Intake payer, the wallet's /wallet/{address}/ordered page gives the
+// jobs the explorer credits to it (id, title, time). Writes site/makers.json.
+import { readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
+const root = resolve(import.meta.dirname, '..');
+const BASE = 'https://explorer.imd.fun';
+const apps = JSON.parse(await readFile(resolve(root, 'site/apps.json'), 'utf8'));
+const intake = JSON.parse(await readFile(resolve(root, 'site/intake.json'), 'utf8'));
+const ADDR = /^0x[0-9a-f]{40}$/;
+
+async function get(url, tries = 3) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { 'user-agent': 'appcaster-build' } });
+      if (r.ok) return await r.text();
+      if (r.status === 404) return null;
+    } catch { /* retry */ }
+    await new Promise((s) => setTimeout(s, 1000 * (i + 1)));
+  }
+  return null;
+}
+async function pool(items, n, fn) {
+  const out = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } }));
+  return out;
+}
+const unescape = (s) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'");
+
+// launches: launchNumber -> {slug, contracts}
+const launches = new Map();
+for (const [addr, a] of Object.entries(apps)) {
+  const n = a.launchNumber; if (n == null) continue;
+  if (!launches.has(n)) launches.set(n, { n, slug: a.launchSlug, contracts: [] });
+  launches.get(n).contracts.push(addr.toLowerCase());
+}
+
+const pageCache = new Map();
+const jobPage = (href) => { if (!pageCache.has(href)) pageCache.set(href, get(BASE + href)); return pageCache.get(href); };
+
+const out = { source: BASE, readAt: new Date().toISOString(), launches: {}, wallets: {} };
+await pool([...launches.values()], 6, async (L) => {
+  // the launch slug first (as the brief says); when no job hit of it lists a contract of the launch,
+  // the contract addresses themselves (the explorer's search sends an address to the job that made it)
+  const queries = [L.slug, ...L.contracts].filter(Boolean);
+  const tried = new Set();
+  for (const q of queries) {
+  const s = await get(`${BASE}/api/search?q=${encodeURIComponent(q)}`);
+  let hits = [];
+  try { hits = (JSON.parse(s)?.groups || []).filter((g) => g.key === 'jobs' || g.key === 'go').flatMap((g) => g.hits || []); } catch { /* no hits */ }
+  for (const hit of hits.slice(0, 12)) {
+    if (tried.has(hit.href)) continue;
+    tried.add(hit.href);
+    if (!/^\/jobs\/[0-9a-f-]{36}$/.test(hit.href || '')) continue;
+    const html = await jobPage(hit.href);
+    if (!html) continue;
+    const low = html.toLowerCase();
+    if (!L.contracts.some((c) => low.includes(c))) continue;
+    const i = html.indexOf('feed-payer');
+    const m = i >= 0 ? /\/wallet\/(0x[0-9a-fA-F]{40})\/ordered/.exec(html.slice(i, i + 3000)) : null;
+    if (!m) continue;
+    const sites = {};
+    for (const x of html.matchAll(/https:\/\/[a-z0-9-]+\.imd\.site\/?(?=["<\s\\])/g)) { const k = x[0].replace(/\/$/, ''); sites[k] = (sites[k] || 0) + 1; }
+    const site = Object.entries(sites).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    out.launches[L.n] = { maker: m[1].toLowerCase(), job: hit.href.slice(6), title: hit.title, site };
+    console.log(L.n, L.slug, '->', m[1].toLowerCase(), site || '', 'via', q === L.slug ? 'slug' : 'address');
+    return;
+  }
+  }
+  console.log(L.n, L.slug, 'no matching job');
+});
+
+// jobs each builder ordered, as the explorer lists them
+const wallets = new Set(Object.values(out.launches).map((x) => x.maker));
+for (const o of intake.orders || []) if (ADDR.test(String(o.payer).toLowerCase())) wallets.add(String(o.payer).toLowerCase());
+await pool([...wallets], 6, async (w) => {
+  const html = await get(`${BASE}/wallet/${w}/ordered`);
+  if (!html) return;
+  const parts = html.split('class="feed-title"').slice(1);
+  const jobs = [];
+  for (const p of parts) {
+    const m = /^\s*href="\/jobs\/([0-9a-f-]{36})">([^<]{0,300})<\/a>/.exec(p);
+    if (!m) continue;
+    const t = /dateTime="([^"]+)"/.exec(p);
+    const at = t ? Math.floor(Date.parse(t[1]) / 1000) : null;
+    if (!jobs.some((j) => j.id === m[1])) jobs.push({ id: m[1], title: unescape(m[2]).trim(), at: Number.isFinite(at) ? at : null });
+  }
+  if (jobs.length) out.wallets[w] = jobs;
+});
+console.log('launches with a maker:', Object.keys(out.launches).length, 'of', launches.size, '· wallets:', Object.keys(out.wallets).length);
+await writeFile(resolve(root, 'site/makers.json'), JSON.stringify(out) + '\n');

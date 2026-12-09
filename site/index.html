@@ -34,8 +34,9 @@
       <a href="#/people" data-nav="people">people</a>
       <a href="https://imd.fun" class="launch" target="_blank" rel="noopener noreferrer">launch ↗</a>
     </nav>
+    <button type="button" class="search-toggle" id="search-toggle" aria-label="search" aria-controls="search" aria-expanded="false"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12.5 12.5 17 17" stroke="currentColor" stroke-width="2"/></svg></button>
     <form id="search" class="search" role="search" autocomplete="off">
-      <label for="q" class="sr-only">search apps, or open a wallet by address or ens name</label>
+      <label for="q" class="sr-only">search apps and wallets, or open a wallet by address or ens name</label>
       <input id="q" name="q" type="search" placeholder="search apps, addresses or ENS" enterkeyhint="search"
         spellcheck="false" autocapitalize="off" aria-controls="search-results" aria-expanded="false" aria-autocomplete="list">
       <ul id="search-results" class="results" aria-label="matching apps" hidden></ul>
@@ -44,7 +45,7 @@
   </div>
 </header>
 <main id="home" class="wrap home" tabindex="-1">
-  <section class="strip"><div class="strip-in"><h2 class="strip-title">apps to play with · most active this week</h2><ul class="cards skel-cards" aria-hidden="true"><li class="card skel"></li><li class="card skel"></li><li class="card skel"></li><li class="card skel"></li></ul></div></section>
+  <section class="strip"><div class="strip-in"><div class="strip-head"><h2 class="strip-title">apps to play with</h2></div><p class="how">most active this week</p><ul class="cards skel-cards" aria-hidden="true"><li class="card skel"></li><li class="card skel"></li><li class="card skel"></li><li class="card skel"></li></ul></div></section>
   <section class="feed"><h1 class="feed-title">what people make and mint in imd apps</h1><ol class="items skel-items" aria-label="loading the feed"><li class="item skel"></li><li class="item skel"></li><li class="item skel"></li></ol><noscript><p class="empty">appcaster needs JavaScript to read the snapshot.</p></noscript></section>
 </main>
 <footer class="wrap foot">

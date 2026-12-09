@@ -17,7 +17,7 @@ import {
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
   replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
   appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
-  hasPicture, resultPic, swarmRequest, availableFilters,
+  hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS,
 } from './home.mjs';
 import { walletName, appNameMark } from './feed.mjs';
 import { launchTitle } from './names.mjs';
@@ -54,7 +54,7 @@ export function parseRoute(hash) {
   const q = parseQuery(qi >= 0 ? raw.slice(qi + 1) : '');
   const pageNo = /^[1-9]\d{0,6}$/.test(q.page || '') ? Number(q.page) : 1;
   let m = s.match(/^\/app\/(0x[0-9a-fA-F]{40})$/);
-  if (m) return { page: 'app', addr: m[1].toLowerCase(), pageNo };
+  if (m) return { page: 'app', addr: m[1].toLowerCase(), pageNo, tx: /^0x[0-9a-fA-F]{64}$/.test(q.tx || '') ? q.tx.toLowerCase() : null };
   m = s.match(/^\/profile\/(0x[0-9a-fA-F]{40})$/);
   if (m) {
     const r = { page: 'profile', addr: m[1].toLowerCase(), pageNo };
@@ -62,7 +62,7 @@ export function parseRoute(hash) {
     r.view = q.view === 'apps' ? 'apps' : q.view === 'built' || q.view === 'ordered' ? 'built' : 'latest';
     return r;
   }
-  if (s === '/apps') return { page: 'apps', sort: ['active', 'new', 'az'].includes(q.sort) ? q.sort : 'active', filter: ['all', 'site', 'sentences'].includes(q.filter) ? q.filter : 'all' };
+  if (s === '/apps') return { page: 'apps', sort: ['active', 'new', 'az'].includes(q.sort) ? q.sort : 'active', filter: q.filter === 'site' ? 'site' : 'all' };
   if (s === '/people') return { page: 'people', pageNo, period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week', who: q.who === 'builders' ? 'builders' : 'users' };
   if (/^\/(app|profile)\//.test(s)) return { page: 'bad', what: s.startsWith('/app/') ? 'app' : 'wallet' };
   return null;
@@ -77,6 +77,8 @@ const personOf = attributedPerson;
 // Maker credit only for the two apps the goal names, and only to their maker.
 export function makerOf(app) {
   if (!app || typeof app !== 'object') return null;
+  // the wallet that ordered the job that made it, read from the explorer (scripts/explorer.mjs)
+  if (typeof app.madeBy === 'string' && ADDR_LC.test(app.madeBy)) return app.madeBy;
   const name = typeof app.name === 'string' ? app.name.trim().toLowerCase() : '';
   if (!MADE_BY_KNOWN.has(name)) return null;
   if (app.maker != null && lc(app.maker) !== KNOWN_MAKER) return null;
@@ -265,16 +267,15 @@ export function appData(state, addr) {
   const a = lc(addr);
   const app = c.apps[a] || null;
   const own = c.events.filter((e) => lc(e?.app) === a);
-  // The launch row is the whole launch's: named after its main contract (a helper's page,
-  // e.g. FinalistArtC, still says "new app: Brand Genesis NFT" and links to it).
-  const n = num(app?.launchNumber);
-  const launch = app ? Object.fromEntries(Object.entries(c.apps).filter(([k, v]) => lc(k) === a || (n != null && num(v?.launchNumber) === n))) : {};
+  // one app per launch: every contract of the folded app (all its launches) is in its history
+  const group = appGroups(c.apps).find((g) => g.lead === a);
+  const launch = app ? Object.fromEntries((group ? group.contracts : [a]).map((k) => [k, c.apps[k]]).filter(([, v]) => v)) : {};
   const feed = buildFeed(launch, own);
   const events = feed.filter((i) => i.kind === 'event');
   const people = new Set(events.map(personOf).filter((p) => isWallet(c.apps, p)));
   return {
-    app, feed, events: events.length, launches: feed.length - events.length,
-    mints: events.filter(isMint).length, people: people.size, maker: makerOf(app),
+    app, feed, events: events.length, launches: feed.length - events.length, contracts: group ? group.contracts : [a],
+    mints: events.filter(isMint).length, people: people.size, maker: makerOf(app) || (group ? group.contracts.map((k) => makerOf(c.apps[k])).find(Boolean) : null) || null,
   };
 }
 
@@ -323,12 +324,15 @@ export function formText(t) {
 
 /** Each written sentence form of an app (its event templates) with its count this week. */
 export function sentenceForms(c, addr, feed) {
-  const tpl = c.apps[addr]?.templates || {};
+  const tplOf = (e) => c.apps[srcOf(e)]?.templates?.[e.event] || null;
+  const tpl = {};
   const counts = new Map();
+  const written = new Set(feed.filter((e) => e.kind === 'event' && !isMint(e) && tplOf(e)).map((e) => lc(e.tx)));
   for (const e of feed) {
     if (e.kind !== 'event' || (num(e.time) ?? 0) < c.now - WEEK_S) continue;
-    const key = isMint(e) ? '#mint' : e.event;
-    if (!isMint(e) && !tpl[e.event]) continue;
+    if (isMint(e) && written.has(lc(e.tx))) continue; // "opened a door and took its picture" already says it
+    const key = isMint(e) ? '#mint' : `${srcOf(e)}:${e.event}`;
+    if (!isMint(e)) { if (!tplOf(e)) continue; tpl[key] = tplOf(e); }
     counts.set(key, (counts.get(key) || 0) + 1);
   }
   // Two events can share one form ("made a wish"): one row, counts summed.
@@ -342,9 +346,10 @@ export function sentenceForms(c, addr, feed) {
   return [...merged.values()].sort((x, y) => y.n - x.n).slice(0, 8);
 }
 
-export function renderApp(root, state, addr, pageNo = 1) {
+export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   const doc = root.ownerDocument;
   const c = ctx(state);
+  const addr = leadOf(c.apps, addr0); // one app per launch: a helper contract opens its app's page
   const app = c.apps[addr];
   if (!app) {
     setTitle(doc, shortAddr(addr));
@@ -358,11 +363,22 @@ export function renderApp(root, state, addr, pageNo = 1) {
           link(doc, '#/', 'home', 'btn')))));
     return { found: false };
   }
-  const name = appName(c.apps, addr);
+  const name = launchTitle(c.apps, addr, appGroups(c.apps).find((g) => g.lead === addr)?.launchNumber ?? app.launchNumber);
   setTitle(doc, name);
   const d = appData(state, addr);
-  const src = previewOf(addr, app, c.media);
-  const site = safeUrl(app.siteUrl);
+  // a picture's thumbnail opens its item: draw enough rows to include it, then scroll to it
+  if (tx) {
+    const at = mergePeople(groupFeed(d.feed, c.apps), c.apps, c.media).findIndex((g) => (g.sources || []).some((s) => lc(s.tx) === tx) || lc(g.tx) === tx);
+    const key0 = `app:${addr}:${pageNo}:all`;
+    if (at >= shownFor(key0)) shownBy.set(key0, Math.ceil((at + 1) / STEP) * STEP);
+    appFilter.set(addr, 'all');
+    globalThis.setTimeout?.(() => {
+      const li = root.querySelector?.(`li[data-tx="${tx}"]`);
+      if (li) { li.scrollIntoView?.({ block: 'start' }); li.classList?.add('flash'); li.setAttribute('tabindex', '-1'); li.focus?.({ preventScroll: true }); }
+    }, 60);
+  }
+  const src = d.contracts.map((x) => previewOf(x, c.apps[x], c.media)).find(Boolean) || null;
+  const site = safeUrl(app.siteUrl) || d.contracts.map((x) => safeUrl(c.apps[x]?.siteUrl)).find(Boolean) || null;
   const source = safeUrl(app.sourceRepoUrl);
   const line = cleanDesc(app.description, name, app.name, app.launchSlug);
   const week = d.feed.filter((e) => e.kind === 'event' && (num(e.time) ?? 0) >= c.now - WEEK_S).length;
@@ -372,8 +388,9 @@ export function renderApp(root, state, addr, pageNo = 1) {
     d.mints ? plural(d.mints, 'mint') : null,
     plural(d.people, 'wallet'),
   ].filter(Boolean).join(' · ');
-  const head = h(doc, 'div', { class: `head app-head${src ? '' : ' no-shot'}` },
-    src ? h(doc, 'figure', { class: 'shot-lg' }, img(doc, src, `screenshot of ${name}`)) : null,
+  const head = h(doc, 'div', { class: 'head app-head' },
+    src ? h(doc, 'figure', { class: 'shot-lg' }, img(doc, src, `screenshot of ${name}`))
+      : h(doc, 'div', { class: 'shot-lg shot-icon', 'aria-hidden': 'true' }, appIcon(doc, c.apps, addr, 'mark-xl')),
     h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title nm' }, appIcon(doc, c.apps, addr, 'mark mark-lg'), h(doc, 'span', null, name)),
       line ? h(doc, 'p', { class: 'line' }, line) : null,
@@ -382,6 +399,7 @@ export function renderApp(root, state, addr, pageNo = 1) {
         site ? link(doc, site, 'open site', 'btn primary', true) : null,
         link(doc, etherscanAddr(addr), 'contract', 'btn', true),
         source ? link(doc, source, 'source', 'btn', true) : null)));
+  void txUrl;
   // only the filters that would show something; one that empties (a picture read as text) falls back
   const grouped = d.events ? mergePeople(groupFeed(d.feed, c.apps), c.apps, c.media) : [];
   const offered = availableFilters(APP_FILTERS, grouped, (g, k) => byFilter([g], k, c.media).length > 0);
@@ -406,16 +424,16 @@ export function renderApp(root, state, addr, pageNo = 1) {
     const r = e.kind === 'event' && swarmRequest(e.tx) ? resultPic(e.tx) : null;
     if (r && !seen.has(r.src)) {
       seen.add(r.src);
-      pics.push(h(doc, 'li', null, h(doc, 'a', { href: txUrl(e.tx) || `#/app/${addr}`, target: '_blank', rel: 'noopener noreferrer', class: 'thumb', 'aria-label': `${r.name} the swarm made for ${name}` }, img(doc, r.src, ''))));
+      pics.push(h(doc, 'li', null, h(doc, 'a', { href: `#/app/${addr}?tx=${lc(e.tx)}`, class: 'thumb', 'aria-label': `${r.name} the swarm made for ${name}, in the feed` }, img(doc, r.src, ''))));
       continue;
     }
     if (e.kind !== 'event' || !isMint(e)) continue;
-    const m = c.media[`mint:${addr}:${mintId(e)}`];
+    const m = c.media[`mint:${srcOf(e)}:${mintId(e)}`];
     const u = m && typeof m.src === 'string' ? safeUrl(m.src, { relative: true }) : null;
     if (!u || seen.has(u)) continue;
     seen.add(u);
     // a click opens that item: the transaction that made it
-    pics.push(h(doc, 'li', null, h(doc, 'a', { href: txUrl(e.tx) || `#/app/${addr}`, target: '_blank', rel: 'noopener noreferrer', class: 'thumb', 'aria-label': `${name} #${mintId(e)}` }, img(doc, u, ''))));
+    pics.push(h(doc, 'li', null, h(doc, 'a', { href: `#/app/${addr}?tx=${lc(e.tx)}`, class: 'thumb', 'aria-label': `${name} #${mintId(e)}, in the feed` }, img(doc, u, ''))));
   }
   if (pics.length) side.appendChild(h(doc, 'section', { class: 'box', 'aria-labelledby': 'pics-h' },
     h(doc, 'h2', { class: 'box-title', id: 'pics-h' }, 'pictures made here'), h(doc, 'ul', { class: 'thumbs' }, ...pics)));
@@ -423,12 +441,14 @@ export function renderApp(root, state, addr, pageNo = 1) {
   side.appendChild(h(doc, 'section', { class: 'box', 'aria-labelledby': 'facts-h' },
     h(doc, 'h2', { class: 'box-title', id: 'facts-h' }, 'facts'),
     h(doc, 'dl', { class: 'facts' },
-      h(doc, 'dt', null, 'contract'), h(doc, 'dd', null, link(doc, etherscanAddr(addr), shortAddr(addr), 'q', true)),
+      d.maker ? h(doc, 'dt', null, 'made by') : null,
+      d.maker ? h(doc, 'dd', null, walletName(doc, d.maker, c.names, 'q')) : null,
+      h(doc, 'dt', null, d.contracts.length > 1 ? 'contracts' : 'contract'),
+      h(doc, 'dd', { class: 'contract-list' }, ...d.contracts.map((x) => h(doc, 'span', { class: 'contract-fact' }, link(doc, etherscanAddr(x), shortAddr(x), 'q addr', true), d.contracts.length > 1 ? h(doc, 'span', { class: 'label-plain' }, ` ${appName(c.apps, x)}`) : null))),
       h(doc, 'dt', null, 'chain'), h(doc, 'dd', null, 'Ethereum'),
       launched != null || ln != null ? h(doc, 'dt', null, 'launched') : null,
       launched != null || ln != null ? h(doc, 'dd', null, [launched != null ? new Date(launched * 1000).toISOString().slice(0, 10) : null, ln != null ? `launch #${ln}` : null].filter(Boolean).join(' · ')) : null,
-      d.maker ? h(doc, 'dt', null, 'maker') : null,
-      d.maker ? h(doc, 'dd', null, walletName(doc, d.maker, c.names, 'q')) : null)));
+      null)));
   place(root, page(doc, c, 'app-view', name, head, h(doc, 'div', { class: 'cols' }, main, side)));
   return { found: true, items: d.feed.length, events: d.events, launches: d.launches };
 }
@@ -439,7 +459,7 @@ export function appRows(c) {
   const ranked = rankApps(c.apps, c.events, c.now);
   const byLead = new Map(ranked.map((r) => [r.addr, r]));
   const rows = [];
-  for (const g of launchGroups(c.apps)) {
+  for (const g of appGroups(c.apps)) {
     const r = byLead.get(g.lead);
     const app = r ? r.app : c.apps[g.lead];
     const recent = r ? r.recent : c.events.reduce((n, e) => n + (g.contracts.includes(lc(e?.app)) && (num(e.time) ?? 0) >= c.now - WEEK_S && !HIDDEN_EV.includes(e.event) ? 1 : 0), 0);
@@ -456,7 +476,6 @@ export function renderApps(root, state, sort = 'active', filter = 'all') {
   let rows = appRows(c);
   const total = rows.length;
   if (filter === 'site') rows = rows.filter((r) => r.site);
-  if (filter === 'sentences') rows = rows.filter((r) => r.sentences);
   const by = { active: (x, y) => (y.recent - x.recent) || (y.n - x.n), new: (x, y) => (y.n - x.n),
     az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
   rows.sort(by[sort] || by.active);
@@ -473,7 +492,7 @@ export function renderApps(root, state, sort = 'active', filter = 'all') {
       h(doc, 'p', { class: 'label counts' }, `${plural(total, 'app')} on Ethereum · ${plural(rows.filter((r) => r.recent).length, 'app')} active this week`))),
     h(doc, 'div', { class: 'chip-rows' },
       tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter)),
-      tabs('show', [['all', 'all'], ['site', 'with a site'], ['sentences', 'with sentences']], filter, (k) => href(sort, k))),
+      tabs('show', [['all', 'all'], ['site', 'with a site']], filter, (k) => href(sort, k))),
     rows.length ? list : h(doc, 'p', { class: 'empty' }, 'no apps like that'),
     moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })));
   return { apps: rows.length, total, sort, filter };
@@ -483,13 +502,13 @@ export function appRow(doc, c, r) {
   const src = [r.addr, ...(r.contracts || [])].map((x) => previewOf(x, c.apps[x], c.media)).find(Boolean) || null;
   const line = cleanDesc(r.app?.description, r.name, r.app?.name, r.app?.launchSlug);
   return h(doc, 'li', { class: 'app-row' },
-    src ? h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, '')) : null,
+    src ? h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, ''))
+      : h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm shot-icon', tabindex: '-1', 'aria-hidden': 'true' }, appIcon(doc, c.apps, r.addr, 'mark-lg')),
     h(doc, 'div', { class: 'app-row-body' },
       h(doc, 'a', { href: `#/app/${r.addr}`, class: 'name nm' }, appIcon(doc, c.apps, r.addr), h(doc, 'span', null, r.name)),
       line ? h(doc, 'p', { class: 'line' }, line) : null,
       h(doc, 'p', { class: 'chips-sm' },
-        h(doc, 'span', { class: `chip-sm${r.site ? ' lit' : ''}` }, 'site'),
-        h(doc, 'span', { class: `chip-sm${r.sentences ? ' lit' : ''}` }, 'sentences'))),
+        h(doc, 'span', { class: `chip-sm${r.site ? ' lit' : ''}` }, r.site ? 'site' : 'no site'))),
     h(doc, 'span', { class: 'count label' }, r.recent ? `${r.recent} this week` : 'quiet this week'));
 }
 
@@ -516,8 +535,9 @@ export function topUsers(c, feed, period = 'week', max = TOP_USERS) {
     if (!ok(who)) continue;
     const t = num(e.time);
     if (since != null && (t == null || t < since)) continue;
-    const r = counts.get(who) || { addr: who, count: 0, last: -1 };
+    const r = counts.get(who) || { addr: who, count: 0, mints: 0, last: -1 };
     r.count++; r.last = Math.max(r.last, num(e.block) ?? -1);
+    if (isMint(e)) r.mints++;
     counts.set(who, r);
   }
   ok.flush();
@@ -538,9 +558,7 @@ function topUsersBox(doc, c, addr, feed) {
     btns.push(b); tabs.appendChild(b);
     const ranked = topUsers(c, feed, p.key);
     const panel = h(doc, 'div', { class: 'top-panel', role: 'tabpanel', id: id(`p-${p.key}`), 'aria-labelledby': id(`t-${p.key}`), hidden: on ? null : '' },
-      ranked.length ? h(doc, 'ol', { class: 'top-list' }, ...ranked.map((r, i) => h(doc, 'li', { class: 'top-row' },
-        h(doc, 'span', { class: 'rank label' }, String(i + 1)), walletName(doc, r.addr, c.names, 'name'),
-        h(doc, 'span', { class: 'count label' }, plural(r.count, 'event')))))
+      ranked.length ? h(doc, 'ol', { class: 'people people-sm' }, ...ranked.map((r, i) => personRow(doc, c, r, i, null, `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)))
         : h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no wallets in the ${p.label}`),
       ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null);
     box.appendChild(panel);
@@ -572,9 +590,7 @@ function topUsersBox(doc, c, addr, feed) {
 export function profileData(state, addr) {
   const c = ctx(state);
   const who = lc(addr);
-  const made = Object.entries(c.apps)
-    .filter(([a, app]) => isAddress(a) && makerOf(app) === who)
-    .map(([a]) => lc(a));
+  const made = appGroups(c.apps).filter((g) => g.contracts.some((k) => makerOf(c.apps[k]) === who)).map((g) => g.lead);
   const did = visibleEvents(c.events).filter((e) => personOf(e) === who);
   // One transaction is one item in both views: group the wallet's history by transaction
   // first, then give each transaction to one app, the app of its written sentence or mint
@@ -618,7 +634,7 @@ function orderedView(doc, c, addr, made, ordered) {
     const week = c.now - 7 * 24 * 3600;
     out.push(h(doc, 'h2', { class: 'section-title' }, 'apps made'),
       h(doc, 'ul', { class: 'made-cards' }, ...made.map((a) => appCard(doc, {
-        addr: a, app: c.apps[a],
+        addr: a, app: c.apps[a], name: launchTitle(c.apps, a, num(c.apps[a]?.launchNumber)),
         recent: c.events.filter((e) => lc(e?.app) === a && (num(e.time) ?? 0) >= week && !HIDDEN_EV.includes(e.event)).length,
       }, c.media))));
   }
@@ -668,11 +684,27 @@ function retryOrders(doc, c) {
 export function orderItem(doc, o, c) {
   const t = txUrl(o.tx);
   const ask = typeof o.text === 'string' && o.text ? o.text.slice(0, 140) : null;
+  // no readable ask: the title and job link from the wallet's ordered page on the explorer
+  const ex = ask ? null : explorerJob(o);
   return h(doc, 'li', { class: 'job', 'data-key': `order:${lc(o.tx)}:${num(o.i) ?? 0}` },
     h(doc, 'span', { class: 'tag' }, o.kind || 'job'),
     h(doc, 'span', { class: 'label', 'data-time': num(o.time), title: `block ${o.block}` }, timeText(o.time, c.now)),
-    ask ? h(doc, 'span', { class: 'ask' }, ask) : null,
-    t ? link(doc, t, 'tx', 'q', true) : null);
+    ask ? h(doc, 'span', { class: 'ask' }, ask) : ex ? link(doc, `${EXPLORER}/jobs/${ex.id}`, ex.title, 'ask', true) : null,
+    t ? link(doc, t, 'transaction', 'q', true) : null);
+}
+export const EXPLORER = 'https://explorer.imd.fun';
+/** The explorer's job for an order: same wallet, the job created closest to the order (within 2 hours). */
+export function explorerJob(o) {
+  const jobs = MAKERS?.wallets?.[lc(o?.payer)];
+  const t = num(o?.time);
+  if (!Array.isArray(jobs) || t == null) return null;
+  let best = null;
+  for (const j of jobs) {
+    if (num(j.at) == null || !/^[0-9a-f-]{36}$/.test(String(j.id)) || !j.title) continue;
+    const d = Math.abs(j.at - t);
+    if (d <= 7200 && (!best || d < best.d)) best = { ...j, d };
+  }
+  return best;
 }
 
 function groupLabel(g) {
@@ -700,12 +732,12 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     avatar(doc, addr, 'avatar avatar-lg'),
     h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title', 'data-wallet': isWallet(c.apps, addr) ? lc(addr) : null }, label),
-      label !== shortAddr(addr) ? h(doc, 'p', { class: 'label' }, shortAddr(addr)) : null,
+      label !== shortAddr(addr) ? h(doc, 'p', { class: 'label addr' }, shortAddr(addr)) : null,
       isApp ? h(doc, 'p', { class: 'label' }, 'this address is the app ', link(doc, `#/app/${addr}`, appName(c.apps, addr), 'name')) : null,
       zero ? h(doc, 'p', { class: 'label' }, 'the zero address is not a wallet: it stands for "nobody" in mints and burns') : null,
       contract ? h(doc, 'p', { class: 'label' }, 'this address is a contract (a token or protocol), not a person') : null,
       h(doc, 'p', { class: 'label counts' }, facts),
-      kind ? h(doc, 'div', { class: 'links' }, link(doc, etherscanAddr(addr), kind, 'btn', true)) : null));
+      kind ? h(doc, 'p', { class: 'label-links' }, link(doc, etherscanAddr(addr), `${kind} on etherscan ↗`, 'q', true)) : null));
   const base = `#/profile/${addr}`;
 
   // one app's full history for this person, paged
@@ -794,10 +826,10 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
 // ---------- people ----------
 
 export const PERIODS = [
-  { key: 'day', label: 'last 24 hours', secs: 24 * 3600 },
-  { key: 'week', label: 'last week', secs: 7 * 24 * 3600 },
-  { key: 'month', label: 'last month', secs: 30 * 24 * 3600 },
-  { key: 'all', label: 'all time', secs: null },
+  { key: 'day', label: 'last 24 hours', tab: '24h', secs: 24 * 3600 },
+  { key: 'week', label: 'last week', tab: 'week', secs: 7 * 24 * 3600 },
+  { key: 'month', label: 'last month', tab: 'month', secs: 30 * 24 * 3600 },
+  { key: 'all', label: 'all time', tab: 'all time', secs: null },
 ];
 
 // Wallets only (never the zero address, a listed app contract or a known token/protocol
@@ -827,28 +859,63 @@ export function rankPeople(state, period = 'all') {
   return withChecking([...map.values()].sort((x, y) => (y.count - x.count) || ((y.last?.block ?? -1) - (x.last?.block ?? -1)) || (x.addr < y.addr ? -1 : 1)), ok);
 }
 
-// Builders: wallets ranked by the jobs they ordered from the swarm (Intake) in the period.
-// Wallets only: never an app contract, a known contract or a payer that is a contract (Safes and
-// other smart wallets stay wallets; first-seen payers are checked live first). No amounts.
+// Builders: wallets ranked by the apps they made (the explorer's "ordered by" wallet of the job that
+// made each app, scripts/explorer.mjs; counted by launch date for the period), then by the jobs they
+// ordered: the larger of the Intake orders read from the chain and the jobs the explorer lists on the
+// wallet's /ordered page, both in the period. Wallets only; no amounts.
 export function rankBuilders(state, period = 'all') {
   const c = ctx(state);
-  if (!c.orders) return null;
   const p = PERIODS.find((x) => x.key === period) || PERIODS[3];
   const since = p.secs == null ? null : c.now - p.secs;
+  const inP = (t) => since == null || (t != null && t >= since);
   const map = new Map();
   const ok = rankableWallets(c);
-  for (const o of c.orders) {
+  const row = (who) => map.get(who) || (map.set(who, { addr: who, made: [], orders: 0, explorer: 0, kinds: new Map(), last: -1 }), map.get(who));
+  for (const g of appGroups(c.apps)) {
+    const maker = g.contracts.map((k) => makerOf(c.apps[k])).find(Boolean);
+    if (!maker || !ok(maker)) continue;
+    const t = Math.max(...g.contracts.map((k) => num(c.apps[k]?.launchTime) ?? -1));
+    if (!inP(t >= 0 ? t : null)) continue;
+    const r = row(maker); r.made.push(g.lead); r.last = Math.max(r.last, t);
+  }
+  for (const o of c.orders || []) {
     const who = lc(o?.payer);
     if (!ok(who)) continue;
     const t = num(o.time);
-    if (since != null && (t == null || t < since)) continue;
-    const r = map.get(who) || { addr: who, count: 0, kinds: new Map(), last: -1 };
-    r.count++; r.last = Math.max(r.last, num(o.block) ?? -1);
+    if (!inP(t)) continue;
+    const r = row(who); r.orders++; r.last = Math.max(r.last, t ?? -1);
     if (o.kind) r.kinds.set(o.kind, (r.kinds.get(o.kind) || 0) + 1);
-    map.set(who, r);
+  }
+  for (const [w, jobs] of Object.entries(MAKERS?.wallets || {})) {
+    if (!Array.isArray(jobs) || !ok(lc(w))) continue;
+    const n = jobs.filter((j) => inP(num(j.at))).length;
+    if (!n) continue;
+    const r = row(lc(w)); r.explorer = n; r.last = Math.max(r.last, ...jobs.map((j) => num(j.at) ?? -1));
   }
   ok.flush();
-  return withChecking([...map.values()].sort((x, y) => (y.count - x.count) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)), ok);
+  const list = [...map.values()].map((r) => ({ ...r, jobs: Math.max(r.orders, r.explorer), count: Math.max(r.orders, r.explorer) }))
+    .filter((r) => r.made.length || r.jobs);
+  return withChecking(list.sort((x, y) => (y.made.length - x.made.length) || (y.jobs - x.jobs) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)), ok);
+}
+/** "2 apps · 11 jobs" */
+export function builderCount(r) {
+  return [r.made?.length ? plural(r.made.length, 'app') : null, r.jobs ? plural(r.jobs, 'job') : null].filter(Boolean).join(' · ') || '0 jobs';
+}
+
+/**
+ * One ranked person: rank, name (20px mark), up to three small chips (icon, name, count) then
+ * "+N more", and the counts at the right. 1280: one line. 390: name; counts; chips.
+ */
+export function personRow(doc, c, r, i, chips, countText) {
+  const list = chips || [];
+  const box = h(doc, 'span', { class: 'chips-app' }, ...list.slice(0, 3).map(([a, k]) => h(doc, 'a', { href: `#/app/${a}`, class: 'chip-app', title: appName(c.apps, a) },
+    appIcon(doc, c.apps, a), h(doc, 'span', { class: 'chip-name' }, appName(c.apps, a)), k != null ? h(doc, 'span', { class: 'chip-n' }, String(k)) : null)),
+  list.length > 3 ? h(doc, 'span', { class: 'chip-more' }, `+${list.length - 3} more`) : null);
+  return h(doc, 'li', { class: 'person' },
+    h(doc, 'span', { class: 'rank' }, String(i + 1)),
+    h(doc, 'span', { class: 'person-name' }, walletName(doc, r.addr, c.names, 'name')),
+    list.length ? box : h(doc, 'span', { class: 'chips-app' }),
+    h(doc, 'span', { class: 'count' }, countText));
 }
 
 function peopleHref(who, period) {
@@ -866,15 +933,13 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
       class: `tab${k === who ? ' on' : ''}`, 'aria-current': k === who ? 'page' : null }, text)));
   const periodTabs = h(doc, 'nav', { class: 'tabs', 'aria-label': 'period' },
     ...PERIODS.map((x) => h(doc, 'a', { href: peopleHref(who, x.key),
-      class: `tab${x.key === p.key ? ' on' : ''}`, 'aria-current': x.key === p.key ? 'page' : null }, x.label)));
+      class: `tab${x.key === p.key ? ' on' : ''}`, 'aria-current': x.key === p.key ? 'page' : null }, x.tab)));
   if (who === 'builders') {
     const ranked = rankBuilders(state, p.key);
     const head = h(doc, 'div', { class: 'head' },
       h(doc, 'div', { class: 'head-body' },
         h(doc, 'h1', { class: 'title' }, 'people'),
-        h(doc, 'p', { class: 'label counts' }, ranked
-          ? `${plural(ranked.length, 'wallet')} ordered jobs from the swarm in the ${p.label === 'all time' ? 'intake’s whole history' : p.label} · ranked by jobs ordered`
-          : 'reading jobs ordered from the swarm…')));
+        h(doc, 'p', { class: 'caption' }, `${plural(ranked.length, 'builder')} in the ${p.label} · ranked by apps made (by launch date), then by jobs ordered from the swarm`)));
     const key = `builders:${p.key}`;
     const n = shownFor(key);
     let list;
@@ -883,15 +948,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
     else if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking)
       : c.ordersStatus === 'live' ? `no one ordered a job in the ${p.label}` : `no orders in the ${p.label} up to block ${c.ordersTo ?? '?'}`);
     else {
-      list = h(doc, 'ol', { class: 'people' });
-      ranked.slice(0, n).forEach((r, i) => {
-        const kinds = [...r.kinds.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1)).slice(0, 3);
-        list.appendChild(h(doc, 'li', { class: 'person' },
-          h(doc, 'span', { class: 'rank label' }, String(i + 1)),
-          h(doc, 'div', { class: 'person-body' }, walletName(doc, r.addr, c.names, 'name'),
-            kinds.length ? h(doc, 'p', { class: 'apps-line' }, kinds.map(([k, v]) => `${k} ${v}`).join(' · ')) : null),
-          h(doc, 'span', { class: 'count label' }, plural(r.count, 'job'))));
-      });
+      list = h(doc, 'ol', { class: 'people' }, ...ranked.slice(0, n).map((r, i) => personRow(doc, c, r, i, r.made.map((a) => [a, null]), builderCount(r))));
     }
     const more = ranked && ranked.length ? moreButton(doc, ranked.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }) : null;
     const checking = ranked && ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null;
@@ -902,27 +959,14 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
   const head = h(doc, 'div', { class: 'head' },
     h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'people'),
-      h(doc, 'p', { class: 'label counts' }, `${plural(ranked.length, 'wallet')} active in the ${p.label === 'all time' ? 'snapshot and since' : p.label} · ranked by events in that time`)));
+      h(doc, 'p', { class: 'caption' }, `${plural(ranked.length, 'wallet')} active in the ${p.label === 'all time' ? 'snapshot and since' : p.label} · ranked by events in that time`)));
   const key = `people:${p.key}`;
   const n = shownFor(key);
   let list;
   if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no one in the ${p.label}`);
   else {
-    list = h(doc, 'ol', { class: 'people' });
-    ranked.slice(0, n).forEach((r, i) => {
-      const top = [...r.apps.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1)).slice(0, 3);
-      const appsLine = h(doc, 'p', { class: 'apps-line' });
-      top.forEach(([a, k], j) => {
-        if (j) appsLine.appendChild(doc.createTextNode(' · '));
-        appsLine.appendChild(appNameMark(doc, c.apps, a, appName(c.apps, a), 'name'));
-        appsLine.appendChild(doc.createTextNode(` ${k}`));
-      });
-      if (r.apps.size > 3) appsLine.appendChild(doc.createTextNode(` · +${r.apps.size - 3} more`));
-      list.appendChild(h(doc, 'li', { class: 'person' },
-        h(doc, 'span', { class: 'rank label' }, String(i + 1)),
-        h(doc, 'div', { class: 'person-body' }, walletName(doc, r.addr, c.names, 'name'), appsLine),
-        h(doc, 'span', { class: 'count label' }, `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)));
-    });
+    list = h(doc, 'ol', { class: 'people' }, ...ranked.slice(0, n).map((r, i) => personRow(doc, c, r, i,
+      [...r.apps.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1)), `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)));
   }
   const more = ranked.length ? moreButton(doc, ranked.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }) : null;
   const checking = ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null;
@@ -936,7 +980,7 @@ export function route(hash, root, state) {
   const r = parseRoute(hash);
   if (!r || !root) return false;
   const doc = root.ownerDocument;
-  if (r.page === 'app') renderApp(root, state, r.addr, r.pageNo);
+  if (r.page === 'app') renderApp(root, state, r.addr, r.pageNo, r.tx);
   else if (r.page === 'profile') renderProfile(root, state, r.addr, r.pageNo, r.app || null, r.view);
   else if (r.page === 'people') renderPeople(root, state, r.period, r.who);
   else if (r.page === 'apps') renderApps(root, state, r.sort, r.filter);
@@ -955,7 +999,7 @@ export function register(win = globalThis) {
   if (!win) return null;
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   ns.route = route;
-  ns.views = { renderApps, appRows, renderApp, renderProfile, renderPeople, rankPeople, rankBuilders, topUsers, ordersOf, profileData, appData, parseRoute, attributedPerson, makerOf, pageOf };
+  ns.views = { builderCount, renderApps, appRows, renderApp, renderProfile, renderPeople, rankPeople, rankBuilders, topUsers, ordersOf, profileData, appData, parseRoute, attributedPerson, makerOf, pageOf };
   if (typeof ns.redraw === 'function') { try { ns.redraw(); } catch { /* home redraws on its own */ } }
   return ns;
 }

@@ -1,0 +1,74 @@
+// Build-time: who really acted, and their names.
+// 1. Every address the snapshot names as an event's actor (ev.person) that is not an app contract is
+//    asked for code (eth_getCode). An actor with code is a helper contract (multicall3, a router…),
+//    not a person.
+// 2. For every transaction whose actor has code, the transaction's sender (eth_getTransactionByHash
+//    .from) is stored: that wallet is shown and counted instead.
+// 3. ENS names (Universal Resolver, both ways, site/ens.mjs) of the wallets the site ranks highest
+//    are stored, so lists show names at once; the browser refreshes them live after.
+// Writes site/senders.json and site/names.json. RPC_URL (default https://rpc.mevblocker.io).
+import { readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { resolveNames } from '../site/ens.mjs';
+
+const root = resolve(import.meta.dirname, '..');
+const RPC = process.env.RPC_URL || 'https://rpc.mevblocker.io';
+const snap = JSON.parse(await readFile(resolve(root, 'site/events.json'), 'utf8'));
+const apps = JSON.parse(await readFile(resolve(root, 'site/apps.json'), 'utf8'));
+const ZERO = '0x' + '0'.repeat(40);
+const lc = (s) => String(s ?? '').toLowerCase();
+let calls = 0;
+
+async function batch(reqs) {
+  calls += reqs.length;
+  for (let t = 0; t < 4; t++) {
+    try {
+      const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(reqs.map((q, i) => ({ jsonrpc: '2.0', id: i, ...q }))), signal: AbortSignal.timeout(60000) });
+      const j = await r.json();
+      if (Array.isArray(j)) { const out = []; for (const x of j) out[x.id] = x.result; return out; }
+    } catch { /* retry */ }
+    await new Promise((s) => setTimeout(s, 1500 * (t + 1)));
+  }
+  throw new Error('rpc batch failed');
+}
+
+const actors = new Set();
+for (const e of snap.events) { const p = lc(e.person); if (/^0x[0-9a-f]{40}$/.test(p) && p !== ZERO && !apps[p]) actors.add(p); }
+const list = [...actors];
+const code = new Set();
+for (let i = 0; i < list.length; i += 100) {
+  const part = list.slice(i, i + 100);
+  const res = await batch(part.map((a) => ({ method: 'eth_getCode', params: [a, 'latest'] })));
+  part.forEach((a, k) => { const c = res[k]; if (typeof c === 'string' && c !== '0x' && !/^0xef0100/i.test(c)) code.add(a); }); // EIP-7702 wallets stay wallets
+}
+console.log('actors', list.length, 'with code', code.size);
+const txs = [...new Set(snap.events.filter((e) => code.has(lc(e.person))).map((e) => lc(e.tx)))];
+const senders = {};
+for (let i = 0; i < txs.length; i += 100) {
+  const part = txs.slice(i, i + 100);
+  const res = await batch(part.map((t) => ({ method: 'eth_getTransactionByHash', params: [t] })));
+  part.forEach((t, k) => { const f = lc(res[k]?.from); if (/^0x[0-9a-f]{40}$/.test(f)) senders[t] = f; });
+}
+console.log('transactions with a contract actor', txs.length, 'senders', Object.keys(senders).length);
+await writeFile(resolve(root, 'site/senders.json'), JSON.stringify({ toBlock: snap.toBlock, rpc: 'https://rpc.mevblocker.io',
+  contracts: [...code].sort(), senders }) + '\n');
+
+// names: wallets by events (actors replaced by senders), the most active first
+const count = new Map();
+for (const e of snap.events) {
+  let p = lc(e.person);
+  if (code.has(p)) p = senders[lc(e.tx)] || null;
+  if (!p || apps[p] || p === ZERO) continue;
+  count.set(p, (count.get(p) || 0) + 1);
+}
+try { const intake = JSON.parse(await readFile(resolve(root, 'site/intake.json'), 'utf8')); for (const o of intake.orders || []) count.set(lc(o.payer), (count.get(lc(o.payer)) || 0) + 5); } catch { /* none */ }
+try { const m = JSON.parse(await readFile(resolve(root, 'site/makers.json'), 'utf8')); for (const v of Object.values(m.launches || {})) count.set(v.maker, (count.get(v.maker) || 0) + 1000); } catch { /* none */ }
+const MAX = Number(process.env.MAX_NAMES || 900);
+const want = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, MAX).map(([a]) => a);
+const names = {};
+for (let i = 0; i < want.length; i += 40) {
+  try { Object.assign(names, Object.fromEntries(Object.entries(await resolveNames(want.slice(i, i + 40), { rpcUrl: RPC })).filter(([, n]) => typeof n === 'string'))); } catch { /* skip batch */ }
+}
+console.log('names asked', want.length, 'found', Object.keys(names).length, 'rpc batch calls', calls);
+await writeFile(resolve(root, 'site/names.json'), JSON.stringify({ readAt: new Date().toISOString(), names }) + '\n');

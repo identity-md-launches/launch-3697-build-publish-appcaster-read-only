@@ -11,6 +11,7 @@ import {
 import { clampText } from './mint-picture.mjs';
 import { avatar, launchTitle } from './names.mjs';
 import { CONTRACTS } from './contracts.mjs';
+import { CODE, realActor, srcOf } from './actors.mjs';
 
 const lc = (a) => String(a ?? '').toLowerCase();
 
@@ -23,7 +24,7 @@ export function isKnownContract(a) { return CONTRACTS.has(lc(a)); }
  */
 export function isWallet(apps, a) {
   const s = lc(a);
-  return isAddress(s) && s !== ZERO && !(apps && apps[s]) && !CONTRACTS.has(s);
+  return isAddress(s) && s !== ZERO && !(apps && apps[s]) && !CONTRACTS.has(s) && !CODE.has(s);
 }
 
 function argPart(v, apps) {
@@ -70,7 +71,7 @@ export const partsText = (parts, names) => parts.map((p) => (typeof p === 'strin
 /** The written sentence of an event (not a mint), as parts, or null. */
 export function writtenParts(ev, apps) {
   if (isMint(ev)) return null;
-  return templateParts(apps?.[lc(ev.app)]?.templates?.[ev.event], ev, apps);
+  return templateParts(apps?.[srcOf(ev)]?.templates?.[ev.event], ev, apps);
 }
 
 const mintTo = (ev) => lc(ev?.args?.to);
@@ -138,7 +139,7 @@ export function describeGroup(g, apps) {
   const seen = new Set(); const mints = [];
   for (const e of evs) {
     if (!isMint(e)) continue;
-    const k = `${lc(e.app)}:${mintId(e) ?? ''}:${mintTo(e)}`;
+    const k = `${srcOf(e)}:${mintId(e) ?? ''}:${mintTo(e)}`;
     if (seen.has(k)) continue;
     seen.add(k); mints.push(e);
   }
@@ -148,6 +149,11 @@ export function describeGroup(g, apps) {
   g.app = lc(written?.ev.app ?? mints[0]?.app ?? evs[0].app);
   let parts = written?.parts ?? null;
   let actor = parts ? (parts.find((p) => typeof p === 'object')?.wallet ?? null) : null;
+  // a helper contract (multicall3, a router) is never the one who acted: the transaction's sender is
+  if (parts && actor && CODE.has(actor)) {
+    const s = realActor(actor, g.tx);
+    if (s !== actor) { const was = actor; parts = parts.map((p) => (p && typeof p === 'object' && p.wallet === was ? { wallet: s } : p)); actor = s; }
+  }
   const recipients = [...new Set(mints.map(mintTo).filter((a) => isWallet(apps, a)))];
   if (!parts && mints.length) {
     const ids = [...new Set(mints.map((e) => mintId(e)).filter((x) => x != null))];
@@ -162,15 +168,14 @@ export function describeGroup(g, apps) {
   g.request = swarmRequest(g.tx);
   g.who = g.request ? 'swarm' : actor && isWallet(apps, actor) ? 'person' : 'app';
   if (parts) { g.said = true; g.parts = parts; g.actor = actor; return g; }
-  // No written sentence: one grey line. The app itself is never a person.
+  // No written sentence: one plain grey line, never the raw event name. The app itself is never a person.
   const app = appName(apps, g.app);
-  const names = [...new Set(evs.map((e) => String(e.event || 'event')))];
-  const shown = names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
   const who = evs.map((e) => lc(e.person)).find((a) => isWallet(apps, a)) ?? null;
   g.said = false; g.actor = who;
   if (g.who !== 'swarm') g.who = who ? 'person' : 'app';
   const appPart = { app: g.app, name: app };
-  g.parts = who ? [{ wallet: who }, `: ${shown} in `, appPart] : [appPart, `: ${shown}`];
+  g.settings = evs.every((e) => isSetting(e.event));
+  g.parts = g.settings ? [appPart, ' changed a setting'] : who ? [{ wallet: who }, ' used ', appPart] : [appPart, ' recorded an update'];
   return g;
 }
 
@@ -184,6 +189,9 @@ export function describeGroup(g, apps) {
  * Profile pages do not call this: nothing is merged across people there.
  */
 export const NAMES_SHOWN = 3;
+/** Settings and admin events: "{app} changed a setting". */
+export const SETTING_RE = /(?:Set|Setting|Settings|Configured|Config|Updated|Changed|Paused|Unpaused|Pause|Enabled|Disabled|Upgraded|Initialized|Ownership\w*|Role\w*|Admin\w*|Allowlist\w*|Whitelist\w*)$|^(?:Ownership|Role|Admin|Pause|Unpause)/;
+export const isSetting = (name) => SETTING_RE.test(String(name || ''));
 function sentenceKey(g, apps) {
   if (!g || g.kind !== 'tx' || !g.said || !g.actor || !isWallet(apps, g.actor) || g.others) return null;
   if (!g.parts.some((p) => p && typeof p === 'object' && p.wallet === g.actor)) return null;
@@ -201,7 +209,7 @@ export function pictureKey(g, media) {
   if (!mints.length) return '';
   const srcs = new Set();
   for (const e of mints) {
-    const m = media?.[`mint:${lc(e.app)}:${mintId(e)}`];
+    const m = media?.[`mint:${srcOf(e)}:${mintId(e)}`];
     if (!(m && typeof m === 'object' && typeof m.src === 'string' && m.src)) return null;
     srcs.add(m.src);
   }
@@ -312,7 +320,14 @@ function sentence(doc, parts, names, cls = 'sentence', view = null, apps = null)
   for (const part of omitParts(parts, view)) {
     if (typeof part === 'string') {
       if (Array.from(part).length > 280) p.appendChild(clampText(doc, 'span', 'long', part));
-      else p.appendChild(doc.createTextNode(part));
+      else {
+        // imd's own favicon, 20px, directly before "the swarm"
+        const bits = part.split(/(the swarm)/);
+        for (const b of bits) {
+          if (b === 'the swarm') { const mk = swarmMark(doc, 'mark'); p.appendChild(mk ? h(doc, 'span', { class: 'nm swarm-nm' }, mk, h(doc, 'span', null, b)) : doc.createTextNode(b)); }
+          else if (b) p.appendChild(doc.createTextNode(b));
+        }
+      }
     } else if (part.wallet) p.appendChild(walletName(doc, part.wallet, names));
     else p.appendChild(appNameMark(doc, apps, part.app, part.name));
   }
@@ -320,40 +335,42 @@ function sentence(doc, parts, names, cls = 'sentence', view = null, apps = null)
 }
 const mentionsApp = (parts, app) => (parts || []).some((p) => p && typeof p === 'object' && !p.wallet && lc(p.app) === lc(app));
 
-/** The row's mark: the wallet's block avatar, the swarm's mark or the app's icon. */
-function rowMark(doc, it, apps) {
-  if (it.who === 'swarm') return swarmMark(doc, 'avatar row-mark');
-  if (it.who === 'person' && it.actor) return avatar(doc, it.actor, 'avatar row-mark');
-  return appIcon(doc, apps, it.app, 'avatar row-mark');
-}
-function whoTag(doc, it) {
-  if (it.who === 'swarm') return h(doc, 'span', { class: 'tag swarm-tag' }, 'swarm');
-  if (it.who === 'app') return h(doc, 'span', { class: 'tag' }, 'app');
-  return null;
-}
 
 // The line under a sentence: the kind tag, the app (only when neither the sentence nor the page
 // names it), the time and, for swarm work, the job the app ordered.
 function subLine(doc, it, name, now, extra, view = null, apps = null) {
-  const showApp = !(view && lc(view.app) === lc(it.app)) && !mentionsApp(it.parts, it.app);
-  const job = it.who === 'swarm' ? jobUrl(it.request) : null;
+  // a swarm row's line is only the time
+  const swarm = it.who === 'swarm';
+  const showApp = !swarm && !(view && lc(view.app) === lc(it.app)) && !mentionsApp(it.parts, it.app);
   const bits = [
     showApp ? appNameMark(doc, apps, it.app, name) : null,
     h(doc, 'span', { 'data-time': num(it.time), title: it.block != null ? `block ${it.block}` : 'block unknown' }, timeText(it.time, now)),
-    extra || null,
-    job ? link(doc, job, 'the job', 'q', true) : null,
+    swarm ? null : extra || null,
   ].filter(Boolean);
-  const p = h(doc, 'p', { class: 'sub' }, whoTag(doc, it));
+  const p = h(doc, 'p', { class: 'sub' });
   bits.forEach((b, i) => { if (i) p.appendChild(doc.createTextNode(' · ')); p.appendChild(typeof b === 'string' ? doc.createTextNode(b) : b); });
   return p;
 }
 
-function quietLinks(doc, site, name, tx) {
+/** The item's footer row: open {app} · transaction · request transaction (swarm) · extra controls. */
+function quietLinks(doc, site, name, tx, request = null, ...extra) {
   const t = txUrl(tx);
-  if (!site && !t) return null;
+  const r = request ? jobUrl(request) : null;
+  if (!site && !t && !r && !extra.some(Boolean)) return null;
   return h(doc, 'p', { class: 'quiet' },
     site ? link(doc, site, `open ${name}`, 'q', true) : null,
-    t ? link(doc, t, 'transaction', 'q', true) : null);
+    t ? link(doc, t, 'transaction', 'q', true) : null,
+    r ? link(doc, r, 'request transaction', 'q', true) : null, ...extra);
+}
+/** A wish: the sentence up to the wish, then the wish's own text on the light blue card. */
+function splitWish(parts) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    if (typeof p !== 'string') continue;
+    const m = /^([^:]*):\s+([\s\S]+)$/.exec(p);
+    if (m && i > 0) return { parts: [...parts.slice(0, i), m[1]].filter((x) => x !== ''), text: [m[2], ...parts.slice(i + 1).map((x) => (typeof x === 'string' ? x : ''))].join('') };
+  }
+  return null;
 }
 
 /** One feed item (a launch or a transaction group). ctx: {loader?, onMedia?, eager?}. */
@@ -367,7 +384,7 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
     // events the deployment transaction logged, kept inside this one item
     const act = it.activity || null;
     return h(doc, 'li', { class: 'item launch', 'data-key': groupKey(it) },
-      h(doc, 'div', { class: 'row' }, appIcon(doc, apps, it.app, 'avatar row-mark'),
+      h(doc, 'div', { class: 'row' },
         h(doc, 'div', { class: 'body' },
           h(doc, 'p', { class: 'sentence' }, 'new app: ', appNameMark(doc, apps, it.app, title, 'who')),
           subLine(doc, { ...it, parts: [{ app: it.app }], who: 'launch' }, name, now, Array.isArray(it.contracts) && it.contracts.length > 1 ? `${it.contracts.length} contracts` : null, view, apps),
@@ -383,14 +400,15 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   }
   if (it.merged) return mergedItem(doc, it, apps, media, names, now, ctx, name, site);
   const wish = /wish/i.test(String(it.events?.map((e) => e.event).join(' '))) || /made a wish/.test(partsText(it.parts, null));
-  return h(doc, 'li', { class: `item who-${it.who || 'person'}${wish ? ' wish' : ''}`, 'data-key': groupKey(it) },
+  const w = wish ? splitWish(it.parts) : null;
+  return h(doc, 'li', { class: `item who-${it.who || 'person'}${w ? ' wish' : ''}`, 'data-key': groupKey(it), 'data-tx': lc(it.tx) },
     h(doc, 'div', { class: 'row' },
-      rowMark(doc, it, apps),
       h(doc, 'div', { class: 'body' },
-        sentence(doc, it.parts, names, 'sentence', view, apps),
+        sentence(doc, w ? w.parts : it.parts, names, 'sentence', view, apps),
         subLine(doc, it, name, now, it.others ? `also minted for ${it.others} more ${it.others === 1 ? 'wallet' : 'wallets'}` : null, view, apps))),
+    w ? clampText(doc, 'p', 'wish-card', w.text) : null,
     mintPics(doc, it, apps, media, ctx) || resultFigure(doc, it, name),
-    quietLinks(doc, view && lc(view.app) === lc(it.app) ? null : site, name, it.tx));
+    quietLinks(doc, view && lc(view.app) === lc(it.app) ? null : site, name, it.tx, it.who === 'swarm' ? it.request : null));
 }
 
 /**
@@ -412,7 +430,6 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
   const n = it.rows.length;
   const rows = h(doc, 'ol', { class: 'merged-rows', hidden: '' },
     ...it.rows.map((r) => h(doc, 'li', { class: 'merged-row' },
-      avatar(doc, r.actor, 'avatar avatar-sm'),
       h(doc, 'p', { class: 'sub' }, walletName(doc, r.actor, names), ' · ',
         h(doc, 'span', { 'data-time': num(r.time) }, timeText(r.time, now)),
         txUrl(r.tx) ? ' · ' : null, txUrl(r.tx) ? link(doc, txUrl(r.tx), 'transaction', 'q', true) : null))));
@@ -424,16 +441,13 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
     btn.setAttribute('aria-expanded', String(!open));
     btn.textContent = open ? label : `hide the ${n} separate transactions`;
   });
-  const faces = h(doc, 'span', { class: 'avatars', 'aria-hidden': 'true' },
-    ...it.actors.slice(0, NAMES_SHOWN).map((a) => avatar(doc, a)));
-  return h(doc, 'li', { class: `item merged who-${it.who || 'person'}`, 'data-key': groupKey(it) },
-    h(doc, 'div', { class: 'row' }, faces,
+  return h(doc, 'li', { class: `item merged who-${it.who || 'person'}`, 'data-key': groupKey(it), 'data-tx': lc(it.tx) },
+    h(doc, 'div', { class: 'row' },
       h(doc, 'div', { class: 'body' },
         sentence(doc, it.parts, names, 'sentence', ctx.view || null, apps),
         subLine(doc, it, name, now, `${it.actors.length} wallets`, ctx.view || null, apps))),
     mintPics(doc, it, apps, media, ctx) || resultFigure(doc, it, name),
-    site ? h(doc, 'p', { class: 'quiet' }, link(doc, site, `open ${name}`, 'q', true)) : null,
-    h(doc, 'p', { class: 'quiet more-mints-row' }, btn),
+    h(doc, 'p', { class: 'quiet' }, site && !(ctx.view && lc(ctx.view.app) === lc(it.app)) ? link(doc, site, `open ${name}`, 'q', true) : null, btn),
     rows);
 }
 

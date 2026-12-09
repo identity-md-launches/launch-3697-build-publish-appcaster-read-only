@@ -136,3 +136,24 @@ scrolls sideways except the app strip (checked at 390 and 1280; the probe also c
   grid and are centred at 600px; the app view (`.home > .view.app-view`) is 944px wide (600 + 24 + 320) so its
   head spans both columns and its feed keeps 600px beside the 320px side. Below 720px the search moves to its own row under the logo and nav,
   app heads stack, app rows hide their weekly count; below 380px the wordmark hides and the mark stays.
+
+
+## Repair and tidy pass (current source)
+
+- **Feed items**: no left avatar or gutter; the sentence starts at the item's left edge. Names in sentences are inline
+  (`.sentence .nm`), mark 20px at `vertical-align:-4px`, so merged names wrap between names. Swarm rows: 4px light blue
+  left edge, imd's favicon (20px) before "the swarm", sub line = time only. Footer row `.quiet`: open {app} ·
+  transaction · request transaction · show the N separate transactions, all 12px mono grey, no underline. Wishes:
+  sentence, then `.wish-card` (#BFE3FF, 16px sans).
+- **Labels**: section titles are 11px uppercase mono grey (`.section-title`, `.box-title`); other `.label` text is
+  lowercase; addresses never uppercased (`.addr`). Captions `.caption` 12px mono grey. Chips start 12px under a label.
+- **People rows** (`.person`): grid `24px max-content 1fr auto` (rank, name, chips, count) at ≥720px; at <720px
+  `20px 1fr` with areas name / count / chips. App chips `.chip-app`: 16px icon, name, count, #dcdcdc line.
+  Side-box variant `.people-sm`: rank, name, count.
+- **No screenshot**: `.shot-icon` grey block (#ececec, #1f1f1f in the dark strip), 16:10, app icon 56px (`.mark-xl`).
+  App page `.shot-lg`: no padding, the box follows the image's height.
+- **Header**: ≥720px unchanged. <720px: one row, logo + "appcaster", nav apps / people / launch ↗ at 12px mono,
+  then a 44px search icon button; the search form opens full width under the bar (`.top.search-open`). ≤360px the
+  word "appcaster" hides. imd's favicon (16px) sits before "launch".
+- **Strip**: title, arrows and "all N apps →" in one row; "most active this week" 12px grey under it; card names wrap.
+- **Colours** added: chip-sm text #595959 on white (7:1), flash outline #4a90c8. Type scale unchanged: 11/12/14/16/20/24.
