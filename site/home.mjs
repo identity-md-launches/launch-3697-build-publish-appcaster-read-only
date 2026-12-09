@@ -1050,13 +1050,15 @@ export async function start(root, win = globalThis) {
     state.now = clock();
     updateStatus();
   };
-  const waiting = (text) => {
+  const waiting = (text, retry = false) => {
     const doc = root.ownerDocument;
     // the skeleton stays until the first items are drawn (index.html draws it before any script runs)
     if (!state.loaded && !state.historyError && root.querySelector?.('.skel-items')) return;
+    // a route file that could not be read: "try again" reads it again (state.retryRoute)
+    const again = retry ? h(doc, 'div', { class: 'more-row' }, (() => { const b = h(doc, 'button', { type: 'button', class: 'show-more', 'data-retry-route': '' }, 'try again'); b.addEventListener?.('click', () => { state.retryRoute(); draw(); }); return b; })()) : null;
     root.replaceChildren(h(doc, 'section', { class: 'feed', 'aria-label': 'history' },
-      statusBar(doc, state.status, refresh), h(doc, 'p', { class: 'empty' }, text),
-      state.historyError ? link(doc, '#/', 'home', 'btn') : h(doc, 'ol', { class: 'items skel-items', 'aria-hidden': 'true' }, h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' }))));
+      statusBar(doc, state.status, refresh), h(doc, 'p', { class: 'empty' }, text), again,
+      state.historyError ? link(doc, '#/', 'home', 'btn') : retry ? null : h(doc, 'ol', { class: 'items skel-items', 'aria-hidden': 'true' }, h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' }))));
   };
   let homeShown = STEP; let homeFilter = 'all';
   const draw = () => { drawPage(); markNav(); namesOnPage(); };
@@ -1072,7 +1074,7 @@ export async function start(root, win = globalThis) {
     if (!state.loaded) { waiting(state.historyError ? 'snapshot unavailable' : 'loading snapshot…'); return; }
     {
       const need = routeFile();
-      if (need && !need.ready) { loadRoute(need.rel); waiting(pre.failed.has(need.rel) ? 'could not load this page · try again' : 'loading this page…'); return; }
+      if (need && !need.ready) { loadRoute(need.rel); if (pre.failed.has(need.rel)) waiting('could not load this page', true); else waiting('loading this page…'); return; }
     }
     const hash = String(win.location?.hash || '');
     const route = cur().route;
@@ -1184,7 +1186,8 @@ export async function start(root, win = globalThis) {
   function loadNextPage() { const n = nextHomePage(); return n == null ? Promise.resolve(false) : loadPage(n); }
   // the next older page an app or wallet still needs (listed in its own file), or null
   const olderOf = (view) => {
-    const d = view?.app ? pre.app[leadOf(state.apps, String(view.app).toLowerCase())] : view?.wallet ? pre.wallet[String(view.wallet).toLowerCase()] : null;
+    // a wallet's view (also one app's history for that wallet) reads the wallet's own list of pages
+    const d = view?.wallet ? pre.wallet[String(view.wallet).toLowerCase()] : view?.app ? pre.app[leadOf(state.apps, String(view.app).toLowerCase())] : null;
     return (d?.older || []).find((n) => !pre.pages.has(n)) ?? null;
   };
   state.olderOf = olderOf;
@@ -1218,13 +1221,18 @@ export async function start(root, win = globalThis) {
     if (/^wallet\/[0-9a-f]{2}\.json$/.test(rel)) {
       // the group file holds every wallet of its group; the routed one is taken from it. A wallet with
       // nothing in the snapshot has no entry: its page shows what the live read finds
+      // A group that could not be read, or a malformed entry for this wallet, is a load error (the route
+      // stays not ready, the page offers "try again", which reads the group again), never an empty profile
       const who = /^#\/profile\/(0x[0-9a-f]{40})/.exec(String(win.location?.hash || '').toLowerCase())?.[1];
-      const own = who && walletGroup(who) === rel ? d?.[who] : null;
-      const entry = own && Array.isArray(own.events) && (!snapshot || sameCutoff(own, snapshot)) ? own : null;
-      if (who && walletGroup(who) === rel) pre.wallet[who] = entry || { stats: null, events: [], older: [] };
+      const mine = Boolean(who && walletGroup(who) === rel);
+      const fail = () => { pre.failed.add(rel); pre.flights.delete(rel); if (ready) draw(); };
+      if (!d || typeof d !== 'object' || Array.isArray(d)) { fail(); return; }
+      const own = mine ? d[who] : null;
+      if (own != null && !(typeof own === 'object' && Array.isArray(own.events) && (!snapshot || sameCutoff(own, snapshot)))) { fail(); return; }
       pre.failed.delete(rel);
-      if (!entry) { if (ready) draw(); return; }
-      d = entry;
+      if (mine) pre.wallet[who] = own || { stats: null, events: [], older: [] };
+      if (!own) { if (ready) draw(); return; }
+      d = own;
     } else if ((m = /^jobs\/(0x[0-9a-f]{40})\.json$/.exec(rel))) {
       pre.jobs[m[1]] = d || { jobs: [] }; pre.failed.delete(rel); if (ready) draw(); return;
     } else if (!d) { if (ready) draw(); return; }

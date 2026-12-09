@@ -172,5 +172,14 @@ scrolls sideways except the app strip (checked at 390 and 1280; the probe also c
 No token, type, component or responsive change: `site/style.css`, `site/index.html` and the view code are as above,
 and every page renders the same text as the previous build at 390 and 1280. The data a profile loads changed:
 `data/wallet/{xx}.json`, one of 256 group files keyed by the full lowercase address (`walletGroup` in
-`site/home.mjs`). Loading states are unchanged: the skeleton while the group file loads, then, for a wallet with no entry or a group
-file that cannot be read, the empty profile with the live read, as a missing wallet file gave before.
+`site/home.mjs`). Loading states: the skeleton while the group file loads. A wallet with no entry in a group that was
+read gives the empty profile with the live read, as a missing wallet file did before.
+
+Revision 8 states, no new tokens or classes:
+- **Group file not read**: the waiting section reads "could not load this page" with a `.show-more` "try again"
+  button (in a `.more-row`, `data-retry-route`, no skeleton). The button reads the group again.
+- **Events on history pages only**: the wallet's events are counted in the snapshot but none is loaded (the 500 KB
+  group cap moved them).
+  - Latest and `?app=`: `.empty` "older activity not loaded yet" and the `.show-more` "show older" button.
+  - By app: the group body has the same text and a `.q` "all events in {app}" link.
+  - The by-app tab shows whenever the snapshot counts list an app.

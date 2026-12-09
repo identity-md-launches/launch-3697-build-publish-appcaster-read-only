@@ -49,8 +49,9 @@ wallet (`dist/data/wallet/`, 3,773 files). Nothing a visitor sees changed; only 
   this snapshot no group reaches the cap (0 wallets trimmed); `tests/tenth-pass.test.mjs` runs the split with a
   300 KB cap to check the trimming, that every trimmed event is on a listed page, and that no group passes the cap.
 - **A profile reads one group file** (`site/home.mjs`, `walletGroup`, `routeFile`, `loadRoute`): `#/profile/0xb9aa…`
-  reads `data/wallet/b9.json` and takes its entry (checked against the snapshot cutoff); a wallet with no entry shows
-  what the live read finds, as before. A second profile in the same group reuses the file already read.
+  reads `data/wallet/b9.json` and takes its entry (checked against the snapshot cutoff); a wallet with no entry in a
+  group that was read shows what the live read finds, as before. A group that cannot be read (or a malformed entry)
+  is a load error with "try again" (revision 8 below). A second profile in the same group reuses the file already read.
 - **File limit in the build** (`scripts/count-files.mjs`, run by `vite.config.ts` after the split): counts every file
   in `dist/` and fails the build above **4,000** (the host's limit is 5,000). `node scripts/count-files.mjs dist`
   prints the count per folder. `package.json` is unchanged; the check runs as part of `npm run build`.
@@ -86,7 +87,8 @@ the old export referenced it either).
 
 - `npm ci`: installed from the lockfile, exit 0.
 - `npm run typecheck`: exit 0.
-- `npm test`: **133 tests, 133 pass, 0 fail**: the 128 earlier tests plus 5 new ones in `tests/tenth-pass.test.mjs`.
+- `npm test`: **136 tests, 136 pass, 0 fail** (after revision 8): the 128 earlier tests, 5 added by the file-count
+  pass and 3 by revision 8, all in `tests/tenth-pass.test.mjs`.
   No earlier test read `data/wallet/{address}.json`, so none needed changing for the grouping. One earlier test
   failed after `npm ci` before any change: `tests/media.test.mjs` "end to end…" expects an `image_data` svg to become
   a text card, but `npm ci` installs sharp, which rasterises a self-contained svg. That test now passes `sharp: null`,
@@ -123,9 +125,8 @@ The change is in data loading only, with no markup, style or copy change, so the
 regressions rather than new findings. Accessibility: same DOM, headings and focus order. The page text is identical
 to the hosted build. Layout: no horizontal overflow at 390 or 1280 on any of the five pages. Writing: no copy
 changed. Typography and colours: `site/style.css` is unchanged, and the probe passes type-sizes, type-faces and
-contrast. UI: loading and error states are unchanged: a wallet with no entry, or a group file that cannot be read, gives
-the empty profile with the live read, as a missing wallet file did before. No new findings. The
-existing `casing` finding is above.
+contrast. UI: a wallet with no entry gives the empty profile with the live read, as a missing wallet file did before. Revision 8
+(below) fixed two loading and error states the review found. The existing `casing` finding is above.
 
 ### Limits and hosting
 
@@ -136,6 +137,54 @@ existing `casing` finding is above.
 - **Hosting**: this job does not publish. The IMD plane pins the committed `dist/` (1,770 files) to IPFS after the job
   and names it `appcaster-what-people-make-and-m.identitymd.eth`, the same name as before. No publishing command was
   run. Whether the live site shows a "Hosted" row can only be seen after that step.
+
+## Revision 8: findings from the review of the file-count pass (this job)
+
+Both findings were reproduced first, then fixed in `site/views.mjs` and `site/home.mjs`. The fix only touches the two
+broken states. Every page the committed snapshot draws normally looks the same (the same browser run gives the same
+results on the five pages above).
+
+- **[high] a wallet trimmed to zero kept events could not open its history** (`a2f95787…`). Reproduced in node and
+  Chromium: `split({ groupMax: 300000 })` keeps 0 of the 21 events of `0x0055faf2…25e4` and lists pages
+  17, 19, 23, 26, 34, 44, 45, 47, 196, 204 and 205. The profile said "21 events" and then "nothing made or done in this
+  snapshot", with no "show older" button and no by-app tab. Fix:
+  - `itemsList` checks `olderOf(view)` before its empty return. While the wallet's listed pages are unread, it says
+    "older activity not loaded yet" and shows "show older". The empty-snapshot text comes back only once those pages
+    are read.
+  - The by-app tab shows when the snapshot's counts list groups, not only when events are loaded.
+  - In by app, a group whose count is larger than its loaded events (with history left to read) says "older activity
+    not loaded yet" and links "all events in {app}".
+  - `olderOf` now uses the wallet's own page list for a view that has both a wallet and an app, so
+    `?app=…` on a profile reads that wallet's pages, not the app's.
+- **[medium] a failed group download was stored as an empty profile** (`f8096dc6…`). Reproduced in Chromium with
+  HTTP 503 on `data/wallet/00.json`: `0x00100530…4caa` showed "0 events". After the file was restored, "try again"
+  and going to People and back never asked for it again. Fix: `loadRoute` now installs the empty profile only when a
+  valid group was read and has no key for the wallet. A failed read, or a malformed entry, keeps the failure marker
+  and drops the cached request. The route waits with "could not load this page" and a "try again" button, which calls
+  `state.retryRoute`, reads the group again and draws the real entry.
+- **Tests** (`tests/tenth-pass.test.mjs`, 3 new, all 3 fail on the previous source):
+  - `renderProfile` is drawn into a small DOM from the 300 KB cap split.
+  - Latest view: the "21 events" heading, "older activity not loaded yet", and a "show older" button whose click reads
+    page 17. The by-app tab is present. Once every listed page is read, the honest empty text comes back.
+  - By app: "all events in Swarm Peg". One app's history (`?app=`): "show older" reads the wallet's page 17.
+  - The load-error path: a source check.
+- **Browser** (Playwright Chromium headless shell on the built `dist/`, 390×844 and 1280×900, external reads blocked,
+  34 of 34 checks pass at the two widths together):
+  - Cap fixture served in place of `dist/data`: "show older" brings in page 17 and a row on the first click. Reading
+    to the end gives 13 grouped rows with no button left.
+  - `?view=apps` links "all events in Swarm Peg". `?app=0x04d3…5065` reaches 2 Swarm Peg rows after 7 "show older"
+    clicks, through the wallet's pages 17 … 45, with no app file read.
+  - 503 then 200: "could not load this page" → "try again" → "1 event", 1 row, a second request for `wallet/00.json`.
+    It still shows after going to People and back.
+  - The five pages of the table above give the same results: no `events.json`, home data 316,239 B, one group file per
+    profile, no overflow, no page errors.
+  - This machine's Chromium needed a fontconfig file (`FONTCONFIG_FILE`) to lay out wider than 390 px. That is a
+    setting on this machine, not a change to the site.
+- **Limitation**: on `?app=` for a wallet whose events for that app sit on later pages, each "show older" click reads
+  one more of the wallet's pages, so reaching them can take several clicks. With the committed snapshot no group
+  reaches the cap and no wallet is trimmed, so this only happens if the data grows.
+- `npm run typecheck` exit 0. `npm test` 136/136. `npm run build` exit 0, 1,770 files in dist. The design probe gives
+  the same 15 of 16 result as above (`casing`).
 
 ## Speed: measured before and after (previous job)
 

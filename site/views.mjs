@@ -195,9 +195,13 @@ function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge
   // merge: several people doing the same thing show once (home and app pages; never a profile)
   let groups = merge ? mergePeople(groupFeed(items, c.apps), c.apps, c.media) : groupFeed(items, c.apps);
   groups = byFilter(groups, filter, c.media);
-  if (!groups.length) return [h(doc, 'p', { class: 'empty' }, emptyText)];
-  const start = legacyStart(items, groups, pageNo);
   const n = shownFor(key);
+  // the next older history page this app or wallet still needs (asked before the empty check: a
+  // wallet whose group file kept none of its events still has them on its listed history pages)
+  const hasOlder = Boolean(view && c.olderOf && c.olderOf(view) != null);
+  const olderButton = () => h(doc, 'div', { class: 'more-row' }, (() => { const b = h(doc, 'button', { type: 'button', class: 'show-more' }, 'show older'); b.addEventListener?.('click', () => { shownBy.set(key, n + STEP); c.loadOlder(view); }); return b; })());
+  if (!groups.length) return hasOlder ? [h(doc, 'p', { class: 'empty' }, 'older activity not loaded yet'), olderButton()] : [h(doc, 'p', { class: 'empty' }, emptyText)];
+  const start = legacyStart(items, groups, pageNo);
   const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), groups.slice(start, start + n), c.apps, c.media, c.names, c.now, { view });
   if (merge) {
     // A lazy picture can make two neighbours equal: home.mjs asks regroup() after each one
@@ -208,9 +212,7 @@ function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge
   const back = start > 0 && base ? h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${pageNo} of the old list · `, link(doc, base, 'back to newest', 'q')) : null;
   const left = groups.length - start - n;
   // the loaded rows ran out: the next older page this app or wallet needs, fetched on this click
-  const older = left <= 0 && view && c.olderOf && c.olderOf(view) != null
-    ? h(doc, 'div', { class: 'more-row' }, (() => { const b = h(doc, 'button', { type: 'button', class: 'show-more' }, 'show older'); b.addEventListener?.('click', () => { shownBy.set(key, n + STEP); c.loadOlder(view); }); return b; })())
-    : null;
+  const older = left <= 0 && hasOlder ? olderButton() : null;
   return [back, ol, older || moreButton(doc, left, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })];
 }
 
@@ -897,7 +899,8 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const tab = (key, text, href) => h(doc, 'a', { href, class: `tab${view === key ? ' on' : ''}`, 'aria-current': view === key ? 'page' : null }, text);
   const ordered = ordersOf(c, addr);
   const toggle = h(doc, 'nav', { class: 'tabs', 'aria-label': 'profile view' },
-    tab('latest', 'latest', base), did.length ? tab('apps', 'by app', `${base}?view=apps`) : null,
+    // by app from the snapshot's counts too: a wallet whose group kept none of its events still has apps
+    tab('latest', 'latest', base), did.length || groups.some((g) => g.count) ? tab('apps', 'by app', `${base}?view=apps`) : null,
     (ordered && ordered.length) || made.length || jobsOf(c, addr).length ? tab('built', 'built', `${base}?view=built`) : null);
   if (view === 'built') {
     place(root, page(doc, c, 'profile-view', label, head, toggle, ...orderedView(doc, c, addr, made, ordered)));
@@ -930,9 +933,12 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
       if (built) return; built = true;
       const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), grouped.slice(0, GROUP_ROWS), c.apps, c.media, c.names, c.now, { view: { wallet: addr, app: g.app } });
       const rest = grouped.length - GROUP_ROWS;
-      body.appendChild(g.feed.length ? ol : h(doc, 'p', { class: 'empty' }, 'nothing yet'));
+      // events counted in the snapshot but not loaded (moved to the wallet's history pages by the group cap)
+      const unread = g.count > (g.events?.length ?? 0) && Boolean(c.olderOf && c.olderOf({ wallet: addr, app: g.app }) != null);
+      body.appendChild(g.feed.length ? ol : h(doc, 'p', { class: 'empty' }, unread ? 'older activity not loaded yet' : 'nothing yet'));
       body.appendChild(h(doc, 'p', { class: 'quiet group-links' },
-        rest > 0 ? link(doc, `${base}?app=${g.app}`, `all ${grouped.length} in ${name}`, 'q') : null,
+        unread ? link(doc, `${base}?app=${g.app}`, `all events in ${name}`, 'q')
+          : rest > 0 ? link(doc, `${base}?app=${g.app}`, `all ${grouped.length} in ${name}`, 'q') : null,
         link(doc, `#/app/${g.app}`, `${name} app page`, 'q')));
     };
     if (open) { build(); shown += Math.min(GROUP_ROWS, grouped.length); }

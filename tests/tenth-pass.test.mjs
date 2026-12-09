@@ -104,3 +104,86 @@ test('the export stays under the file limit; the build step fails above 4000', a
   assert.equal((await checkFileCount(dir, 4)).total, 4);
   await assert.rejects(checkFileCount(dir, 3), /holds 4 files; the build allows at most 3/);
 });
+
+// ---- review: a wallet the group cap trims to zero kept events still reaches its history pages ----
+import { overlayWritten, overlayMakers, foldSites } from '../site/home.mjs';
+import { renderProfile } from '../site/views.mjs';
+
+// a small DOM: enough for renderProfile to build and place a page, and for a test to read it
+class El {
+  constructor(doc, tag) { this.ownerDocument = doc; this.tagName = tag.toUpperCase(); this.childNodes = []; this.attrs = new Map(); this.className = ''; this.parentNode = null; this.on = {}; }
+  get attributes() { return [...this.attrs].map(([name, value]) => ({ name, value })); }
+  get firstChild() { return this.childNodes[0] || null; }
+  get textContent() { return this.childNodes.map((k) => k.textContent).join(''); }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); } getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  removeAttribute(k) { this.attrs.delete(k); } hasAttribute(k) { return this.attrs.has(k); }
+  addEventListener(t, f) { (this.on[t] ||= []).push(f); } click() { for (const f of this.on.click || []) f({ preventDefault() {} }); }
+  appendChild(k) { k.parentNode?.removeChild?.(k); k.parentNode = this; this.childNodes.push(k); return k; }
+  removeChild(k) { this.childNodes = this.childNodes.filter((x) => x !== k); k.parentNode = null; return k; }
+  insertBefore(k, ref) { k.parentNode?.removeChild?.(k); const i = ref ? this.childNodes.indexOf(ref) : -1; k.parentNode = this; if (i < 0) this.childNodes.push(k); else this.childNodes.splice(i, 0, k); return k; }
+  replaceChild(n, o) { const i = this.childNodes.indexOf(o); if (i >= 0) { n.parentNode?.removeChild?.(n); this.childNodes[i] = n; n.parentNode = this; o.parentNode = null; } return o; }
+  replaceChildren(...ks) { for (const k of this.childNodes) k.parentNode = null; this.childNodes = []; for (const k of ks) if (k != null) this.appendChild(typeof k === 'string' ? this.ownerDocument.createTextNode(k) : k); }
+  all(pred, out = []) { for (const k of this.childNodes) if (k instanceof El) { if (pred(k)) out.push(k); k.all(pred, out); } return out; }
+  querySelector() { return null; } querySelectorAll() { return []; } contains(x) { return x === this || this.all((k) => k === x).length > 0; } focus() {}
+}
+function domDoc() {
+  const doc = { title: '', activeElement: null, createElement: (t) => new El(doc, t), createElementNS: (_ns, t) => new El(doc, t), createTextNode: (data) => ({ data, textContent: data, nodeType: 3 }) };
+  return doc;
+}
+const SITE = (f) => readJson(path.join(process.cwd(), 'site', f));
+const ZERO = '0x0055faf2379f2462137f909065a1829af29825e4';
+const SWARM_PEG = '0x04d3acf2ddfa87418ba1b2ab99a1301f33135065';
+async function zeroKeptState() {
+  const out = await mkdtemp(path.join(tmpdir(), 'split-zero-'));
+  await split({ out, groupMax: 300_000 });
+  const entry = (await readJson(path.join(out, 'wallet/00.json')))[ZERO];
+  const apps = foldSites(overlayMakers(overlayWritten(await SITE('apps.json'), await SITE('written.json'))));
+  const pre = { wallet: { [ZERO]: entry }, app: {}, jobs: {}, pages: new Set([0]) };
+  const asked = [];
+  const olderOf = (view) => (view?.wallet ? pre.wallet[String(view.wallet).toLowerCase()] : null)?.older?.find((n) => !pre.pages.has(n)) ?? null;
+  const state = { apps, events: [], media: {}, names: null, pre, snapTo: entry.toBlock ?? null, olderOf,
+    loadOlder: (view) => { const n = olderOf(view); asked.push(n); return Promise.resolve(n != null); } };
+  return { out, entry, state, asked };
+}
+const draw = (state, ...args) => { const doc = domDoc(); const root = doc.createElement('main'); renderProfile(root, state, ZERO, 1, ...args); return root; };
+
+test('a wallet trimmed to zero kept events: latest view offers "show older", never the empty-snapshot claim', async () => {
+  const { entry, state, asked } = await zeroKeptState();
+  assert.equal(entry.events.length, 0, 'the 300 KB cap keeps none of this wallet\'s events');
+  assert.ok(entry.total > 0 && entry.older.length > 0);
+  const root = draw(state, null, 'latest');
+  const t = root.textContent;
+  assert.match(t, new RegExp(`${entry.total} events`));
+  assert.doesNotMatch(t, /nothing made or done in this snapshot/);
+  assert.match(t, /older activity not loaded yet/);
+  const btn = root.all((k) => k.tagName === 'BUTTON' && k.textContent === 'show older');
+  assert.equal(btn.length, 1);
+  btn[0].click();
+  assert.deepEqual(asked, [entry.older[0]], 'the click reads the first listed history page');
+  assert.equal(root.all((k) => k.tagName === 'A' && /by app/.test(k.textContent)).length, 1, 'by-app tab from the snapshot counts');
+  // once every listed page is read and nothing matched, the honest empty text returns
+  for (const n of entry.older) state.pre.pages.add(n);
+  assert.match(draw(state, null, 'latest').textContent, /nothing made or done in this snapshot/);
+});
+
+test('a wallet trimmed to zero kept events: by app links each unread group, one app\'s history offers "show older"', async () => {
+  const { entry, state, asked } = await zeroKeptState();
+  const apps = draw(state, null, 'apps').textContent;
+  assert.match(apps, /all events in Swarm Peg/);
+  assert.match(apps, /older activity not loaded yet/);
+  assert.doesNotMatch(apps, /nothing yet/);
+  const one = draw(state, SWARM_PEG, 'latest');
+  assert.doesNotMatch(one.textContent, /nothing in Swarm Peg in this snapshot/);
+  const btn = one.all((k) => k.tagName === 'BUTTON' && k.textContent === 'show older');
+  assert.equal(btn.length, 1);
+  btn[0].click();
+  assert.deepEqual(asked, [entry.older[0]], 'the wallet\'s own history pages, not the app file');
+});
+
+test('a group file that fails to load is a load error with "try again", never an empty profile', async () => {
+  const src = await readFile(path.join(process.cwd(), 'site/home.mjs'), 'utf8');
+  assert.match(src, /if \(!d \|\| typeof d !== 'object' \|\| Array\.isArray\(d\)\) \{ fail\(\); return; \}/);
+  assert.match(src, /const fail = \(\) => \{ pre\.failed\.add\(rel\); pre\.flights\.delete\(rel\);/);
+  assert.match(src, /waiting\('could not load this page', true\)/);
+  assert.match(src, /'data-retry-route': ''[^\n]*state\.retryRoute\(\)/);
+});
