@@ -1,0 +1,116 @@
+// Build-time: each listed site's own favicon, read from its page (<link rel="icon">, else /favicon.ico),
+// and a real screenshot for sites that have none (Playwright, when PLAYWRIGHT points at its package).
+// Writes site/media/favicons/{sha256-12}.{ext} (identical icons share one file) and
+// site/site-icons.json: { icons: { "<host>": "media/favicons/<file>" }, shots: { "<host>": "media/sites/<file>" } }.
+// A site without an icon is left out: the page draws a letter tile.
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+
+const root = resolve(import.meta.dirname, '..');
+const src = JSON.parse(await readFile(resolve(root, 'site/sites.json'), 'utf8'));
+const outFile = resolve(root, 'site/site-icons.json');
+const prev = existsSync(outFile) ? JSON.parse(await readFile(outFile, 'utf8')) : { icons: {}, shots: {} };
+const TYPES = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/gif': 'gif' };
+const hosts = new Map();
+for (const s of src.sites || []) if (s?.host && s.url) hosts.set(s.host, s);
+for (const l of Object.values(src.appSites || {})) if (l?.host && !hosts.has(l.host)) hosts.set(l.host, { host: l.host, url: `https://${l.host}` });
+await mkdir(resolve(root, 'site/media/favicons'), { recursive: true });
+const icons = { ...(prev.icons || {}) };
+const shots = { ...(prev.shots || {}) };
+const MAX = 64 * 1024;
+
+async function iconOf(site) {
+  const r = await fetch(site.url.replace(/\/+$/, '') + '/', { redirect: 'follow', signal: AbortSignal.timeout(12000) });
+  if (!r.ok) return null;
+  const html = (await r.text()).slice(0, 200000);
+  const links = [...html.matchAll(/<link\b[^>]*>/gi)].map((m) => m[0]);
+  const icon = links.find((l) => /\brel\s*=\s*["']?(?:shortcut\s+)?icon\b/i.test(l) && /\bhref\s*=/i.test(l))
+    || links.find((l) => /\brel\s*=\s*["']?apple-touch-icon/i.test(l) && /\bhref\s*=/i.test(l));
+  const href = icon ? (/\bhref\s*=\s*["']([^"']+)["']/i.exec(icon)?.[1] ?? /\bhref\s*=\s*([^\s>]+)/i.exec(icon)?.[1]) : '/favicon.ico';
+  if (!href) return null;
+  let bytes; let type;
+  if (/^data:/i.test(href)) {
+    const m = /^data:([^;,]+)(;base64)?,(.*)$/is.exec(href);
+    if (!m) return null;
+    type = m[1].toLowerCase();
+    bytes = m[2] ? Buffer.from(m[3], 'base64') : Buffer.from(decodeURIComponent(m[3]));
+  } else {
+    const url = new URL(href, r.url);
+    if (url.protocol !== 'https:') return null;
+    const f = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(12000) });
+    if (!f.ok) return null;
+    type = String(f.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    bytes = Buffer.from(await f.arrayBuffer());
+    if (!TYPES[type]) { const ext = /\.(svg|png|ico|webp|jpe?g|gif)(?:$|\?)/i.exec(url.pathname)?.[1]?.toLowerCase(); type = ext ? Object.keys(TYPES).find((k) => TYPES[k] === ext.replace('jpeg', 'jpg')) : type; }
+  }
+  const ext = TYPES[type];
+  if (!ext || !bytes.length || bytes.length > MAX) return null;
+  if (ext === 'svg' && /<script|on\w+\s*=|javascript:/i.test(bytes.toString('utf8'))) return null; // a plain picture only
+  const name = `${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${ext}`;
+  const file = resolve(root, 'site/media/favicons', name);
+  if (!existsSync(file)) await writeFile(file, bytes);
+  return `media/favicons/${name}`;
+}
+
+const list = [...hosts.values()].filter((s) => !icons[s.host]);
+let ok = 0; let fail = 0; let i = 0;
+async function worker() {
+  while (i < list.length) {
+    const s = list[i++];
+    try { const p = await iconOf(s); if (p) { icons[s.host] = p; ok++; } else fail++; } catch { fail++; }
+  }
+}
+await Promise.all(Array.from({ length: 12 }, worker));
+console.log(`favicons: ${ok} read, ${fail} without one, ${Object.keys(icons).length} known of ${hosts.size} sites`);
+
+// real screenshots for sites in the feed that have none (the "imd christmas tree" case)
+// the feed's site rows without a screenshot (from the last build's data/swarm-feed.json), or SHOT_HOSTS
+let want = (process.env.SHOT_HOSTS || '').split(',').filter(Boolean);
+const feedFile = resolve(root, 'dist/data/swarm-feed.json');
+if (!want.length && existsSync(feedFile)) {
+  const rows = JSON.parse(await readFile(feedFile, 'utf8')).rows || [];
+  want = [...new Set(rows.filter((r) => r.host && !r.thumb).map((r) => r.host))];
+}
+want = want.filter((h) => !shots[h]);
+if (want.length && process.env.PLAYWRIGHT) {
+  try {
+    const { chromium } = await import(process.env.PLAYWRIGHT);
+    const sharp = (await import('sharp')).default;
+    const browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await mkdir(resolve(root, 'site/media/sites'), { recursive: true });
+    for (const host of want) {
+      try {
+        await page.goto(`https://${host}/`, { waitUntil: 'load', timeout: 30000 });
+        await page.waitForTimeout(2500);
+        const png = await page.screenshot({ type: 'png' });
+        const webp = await sharp(png).resize(320).webp({ quality: 72 }).toBuffer();
+        const name = `${createHash('sha256').update(webp).digest('hex').slice(0, 16)}.webp`;
+        await writeFile(resolve(root, 'site/media/sites', name), webp);
+        shots[host] = `media/sites/${name}`;
+        console.log('screenshot', host, name, webp.length);
+      } catch (e) { console.log('screenshot failed', host, String(e.message || e).slice(0, 120)); }
+    }
+    await browser.close();
+  } catch (e) { console.log('no browser for screenshots:', String(e.message || e).slice(0, 200)); }
+}
+// a raster icon is shown at 20px: keep a 40px webp copy (2x), so 700 icons stay small
+{
+  const sharp = (await import('sharp')).default;
+  const { unlink } = await import('node:fs/promises');
+  const used = new Set();
+  for (const [host, p] of Object.entries(icons)) {
+    if (!/\.(png|jpg|gif|webp)$/.test(p) || /-40\.webp$/.test(p)) { used.add(p); continue; }
+    try {
+      const buf = await sharp(await readFile(resolve(root, 'site', p)), { animated: false }).resize(40, 40, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp({ quality: 80 }).toBuffer();
+      const name = `media/favicons/${createHash('sha256').update(buf).digest('hex').slice(0, 12)}-40.webp`;
+      if (!existsSync(resolve(root, 'site', name))) await writeFile(resolve(root, 'site', name), buf);
+      icons[host] = name; used.add(name);
+    } catch { delete icons[host]; }
+  }
+  const { readdir } = await import('node:fs/promises');
+  for (const f of await readdir(resolve(root, 'site/media/favicons'))) if (!used.has(`media/favicons/${f}`)) await unlink(resolve(root, 'site/media/favicons', f));
+}
+await writeFile(outFile, JSON.stringify({ readAt: new Date().toISOString(), icons, shots }, null, 0) + '\n');

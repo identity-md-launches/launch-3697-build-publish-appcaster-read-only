@@ -39,6 +39,9 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     const A = await import('../site/actors.mjs');
     const O = await import('../site/orders.mjs');
     const rd = async (f) => JSON.parse(await readFile(path.join(site, f), 'utf8'));
+    // the swarm snapshot and the known contracts: data the page reads beside home.json (data/known.json)
+    const [swarm0, contracts0] = await Promise.all([rd('swarm.json'), rd('contracts.json')]);
+    H.setKnown({ swarm: swarm0, contracts: contracts0.contracts });
     const [snap0, catalogue0, written, media, senders, abis, jobs0] = await Promise.all(
       ['events.json', 'apps.json', 'written.json', 'media.json', 'senders.json', 'abis.json', 'jobs.json'].map(rd));
     const jobsBy = Object.fromEntries(Object.entries(jobs0?.wallets || {}).map(([k, v]) => [lc(k), v]));
@@ -62,11 +65,13 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     const pageOf = new Map(); // event index (in sorted) -> page number (0 = home)
     sorted.forEach((e, i) => pageOf.set(i, Math.floor(i / PAGE_SIZE)));
     const pages = Math.ceil(sorted.length / PAGE_SIZE);
+    // the stored width and height of each cached picture, so a row reserves its picture's space before it loads
+    const dims = await mediaDims(media, site);
     const mediaFor = (evs) => {
       const m = {};
       for (const e of evs) {
         const k = `mint:${lc(e.contract || e.app)}:${e.tokenId}`;
-        if (e.tokenId != null && media[k]) m[k] = media[k];
+        if (e.tokenId != null && media[k]) { const d = dims.get(media[k].src); m[k] = d ? { ...media[k], w: d[0], h: d[1] } : media[k]; }
       }
       return m;
     };
@@ -136,7 +141,10 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     // sites (scripts/sites.mjs, site/sites.json): an app's linked site and its screenshot, then the
     // sites list and the feed's site and swarm work rows, grouped in two files
     const sitesIn = await rd('sites.json').catch(() => null);
-    const sw = sitesIn ? swarmData(sitesIn, slim, appMedia) : null;
+    const iconsIn = await rd('site-icons.json').catch(() => ({}));
+    const titles = new Map();
+    for (const l of Object.values(jobs0?.wallets || {})) for (const j of Array.isArray(l) ? l : []) if (j?.id && j.title) titles.set(j.id, String(j.title));
+    const sw = sitesIn ? swarmData(sitesIn, slim, appMedia, { icons: iconsIn.icons || {}, shots: iconsIn.shots || {}, titles }) : null;
     const cat = { apps: slim, media: appMedia, ordersTo: ordersSnap.toBlock, jobWallets };
     if (sw) {
       await put('sites.json', sw.list); await put('swarm-feed.json', sw.feed);
@@ -145,6 +153,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     }
     for (const w of jobWallets) await put(`jobs/${w}.json`, { ...meta, wallet: w, jobs: jobsBy[w] });
     await put('catalogue.json', cat);
+    await put('known.json', { swarm: swarm0, contracts: contracts0.contracts });
 
     const home = sorted.slice(0, PAGE_SIZE);
     await put('home.json', { ...meta, activity, catalogue: cat, events: home, media: mediaFor(home),
@@ -275,8 +284,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
  *                         batched per orderer, kind and day (newest 200 rows)
  * Apps linked to a site get its url (when they had none) and its small screenshot (when they had none) in the catalogue.
  */
-export function swarmData(src, apps, media) {
+export function swarmData(src, apps, media, extra = {}) {
   const thumbs = src.thumbs || {};
+  const icons = extra.icons || {}; const shots = extra.shots || {}; const titles = extra.titles || new Map();
   const leads = new Map();
   for (const [a, x] of Object.entries(apps)) if (x?.launchNumber != null && !leads.has(String(x.launchNumber))) leads.set(String(x.launchNumber), a);
   const appHosts = new Set();
@@ -296,23 +306,25 @@ export function swarmData(src, apps, media) {
     // first: the first publication when every version was read; otherwise the oldest version read
     // a long sentence in the explorer's name column (a job's status line) is not a name: the host's label is
     const name = !s.name || s.name.length > 48 || /^the export|;/.test(s.name) ? s.host.split('.')[0].replace(/-what-people-make-and-m$/, '') : s.name;
+    // versions: [job, time, small screenshot or 0, job title or 0] (titles of jobs read from the explorer)
     return { host: s.host, url: s.url, name, maker: s.maker, by: vs[0]?.by || null, first: vs[0]?.at ?? s.at, last: Math.max(s.at ?? 0, ...vs.map((v) => v.at)),
-      n, walked: vs.length >= n, versions: vs.map((v) => [v.job, v.at, v.shot && thumbs[v.shot] ? thumbs[v.shot] : 0]),
-      thumb: s.shot ? thumbs[s.shot] || null : null, shot: s.shot || null };
+      n, walked: vs.length >= n, versions: vs.map((v) => [v.job, v.at, v.shot && thumbs[v.shot] ? thumbs[v.shot] : 0, titles.get(v.job)?.slice(0, 120) || 0]),
+      thumb: (s.shot ? thumbs[s.shot] || null : null) || shots[s.host] || null, shot: s.shot || null, icon: icons[s.host] || null };
   }).sort((a, b) => (b.last ?? 0) - (a.last ?? 0));
+  markHidden(sites);
   const rows = [];
   for (const s of sites) {
-    const base = { host: s.host, name: s.name, url: s.url };
+    const base = { host: s.host, name: s.name, url: s.url, ...(s.icon ? { icon: s.icon } : {}), ...(s.hide ? { hide: 1 } : {}) };
     const vs = s.versions;
     // the first publication only when the version list reaches it
     const first = s.walked ? vs[0] : null;
-    if (first) rows.push({ ...base, id: `new:${s.host}`, k: 'new', t: first[1], maker: s.by || s.maker, thumb: first[2] || (vs.length === 1 ? s.thumb : null), job: first[0], n: 1 });
+    if (first) rows.push({ ...base, id: `new:${s.host}`, k: 'new', t: first[1], maker: s.by || s.maker, thumb: first[2] || (vs.length === 1 ? s.thumb : null) || shots[s.host] || null, job: first[0], n: 1 });
     const byDay = new Map();
     for (const v of first ? vs.slice(1) : vs) { const d = day(v[1]); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(v); }
     const lastDay = day(s.last);
     for (const [d, ds] of byDay) {
       const v = ds[ds.length - 1];
-      rows.push({ ...base, id: `upd:${s.host}:${d}`, k: 'upd', t: v[1], n: ds.length, thumb: v[2] || (d === lastDay ? s.thumb : null), job: v[0] });
+      rows.push({ ...base, id: `upd:${s.host}:${d}`, k: 'upd', t: v[1], n: ds.length, thumb: v[2] || (d === lastDay ? s.thumb : null) || shots[s.host] || null, job: v[0] });
     }
     // versions the lists did not reach: the newest update's day is known, its count is not (n: 0)
     if (!s.walked && !byDay.has(lastDay)) rows.push({ ...base, id: `upd:${s.host}:${lastDay}`, k: 'upd', t: s.last, n: 0, thumb: s.thumb });
@@ -335,6 +347,48 @@ export function swarmData(src, apps, media) {
   };
 }
 const FEED_ROWS = 200;
+
+/**
+ * Sites hidden by default on the apps page and in the "new sites" box (behind "show all"):
+ * one version and a label or address with "test" or "preview" or a random id (fr-e09dc114), and older
+ * copies when several sites share a label (the one with the most versions stays, then the newest).
+ */
+export const RANDOM_ID = /(?:^|[-.])(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-f])[0-9a-f]{6,}(?:[-.]|$)/i;
+export function hideReason(s) {
+  if ((s.n || 1) > 1) return null;
+  const label = `${s.name || ''} ${String(s.host || '').split('.')[0]}`.toLowerCase();
+  if (/test|preview/.test(label)) return 'test';
+  if (RANDOM_ID.test(String(s.host || '').split('.')[0])) return 'random';
+  return null;
+}
+export function markHidden(sites) {
+  const byLabel = new Map();
+  for (const s of sites) {
+    if (hideReason(s)) s.hide = 1;
+    const k = String(s.name || '').trim().toLowerCase();
+    if (!k) continue;
+    if (!byLabel.has(k)) byLabel.set(k, []);
+    byLabel.get(k).push(s);
+  }
+  for (const list of byLabel.values()) {
+    if (list.length < 2) continue;
+    const keep = [...list].sort((a, b) => (b.n || 1) - (a.n || 1) || (b.last ?? 0) - (a.last ?? 0))[0];
+    for (const s of list) if (s !== keep) s.hide = 1;
+  }
+  return sites;
+}
+
+/** [width, height] of every cached picture under site/ (sharp reads the header only). */
+async function mediaDims(media, site) {
+  const out = new Map();
+  let sharp = null;
+  try { sharp = (await import('sharp')).default; } catch { return out; }
+  const srcs = new Set(Object.values(media || {}).map((m) => m && m.src).filter((x) => typeof x === 'string' && /^media\/[\w./-]+$/.test(x)));
+  await Promise.all([...srcs].map(async (src) => {
+    try { const m = await sharp(path.join(site, src)).metadata(); if (m.width && m.height) out.set(src, [m.width, m.height]); } catch { /* not a local picture */ }
+  }));
+  return out;
+}
 /** { wallet: [first-publication times] } for hosted sites linked to no app (the builders' site counts). */
 export function siteMakersOf(src) {
   const appHosts = new Set(Object.values(src.appSites || {}).map((l) => l.host));

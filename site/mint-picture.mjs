@@ -130,6 +130,8 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   if (!list.length) list.push(src);
   const img = doc.createElement('img');
   img.setAttribute('alt', label || 'minted picture');
+  // the stored size (scripts/split.mjs): the row reserves the picture's space before it loads
+  if (m && Number(m.w) > 0 && Number(m.h) > 0) { img.setAttribute('width', String(m.w)); img.setAttribute('height', String(m.h)); }
   img.setAttribute('loading', eager ? 'eager' : 'lazy');
   img.setAttribute('decoding', 'async');
   img.setAttribute('referrerpolicy', 'no-referrer');

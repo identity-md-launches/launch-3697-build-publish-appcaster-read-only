@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <rect width="40" height="40" rx="10" fill="#030708"/>
+  <g transform="rotate(-35 20 20)" fill="none">
+    <ellipse cx="20" cy="20" rx="15" ry="9" stroke="#e6cd90" stroke-width="2.5"/>
+    <path d="M5 20a15 9 0 0 0 30 0" stroke="#faf4e9" stroke-width="3"/>
+  </g>
+</svg>

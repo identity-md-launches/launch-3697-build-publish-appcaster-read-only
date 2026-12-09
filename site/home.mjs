@@ -6,11 +6,11 @@ import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampT
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
-import { groupFeed, mergePeople, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
+import { groupFeed, mergePeople, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 import { addLiveSites } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
-import SWARM from './swarm.json' with { type: 'json' };
+import { setContracts } from './contracts.mjs';
 import RESULTS from './results.json' with { type: 'json' };
 import MAKERS from './makers.json' with { type: 'json' };
 import NAMES from './names.json' with { type: 'json' };
@@ -62,7 +62,14 @@ export function swarmRequest(tx) {
 }
 /** The transaction that ordered request `id` (the job, on the explorer), or null. */
 export function jobUrl(id) { return id ? txUrl(SWARM?.requests?.[id] ?? LIVE_SWARM.requests.get(String(id).toLowerCase())) : null; }
-export const SWARM_TO = Number(SWARM?.toBlock) || 0;
+export let SWARM_TO = 0;
+// the swarm snapshot (site/swarm.json: Intake completions, tx <-> request id) is data, read beside
+// home.json from data/known.json, not part of the page script
+let SWARM = {};
+export function setSwarm(d) { SWARM = d && typeof d === 'object' ? d : {}; SWARM_TO = Number(SWARM.toBlock) || 0; }
+export const swarmSnap = () => SWARM;
+/** data/known.json: {swarm, contracts}. */
+export function setKnown(d) { if (d && typeof d === 'object') { setSwarm(d.swarm); setContracts(d.contracts); } }
 /**
  * The picture a swarm job made, delivered in transaction `tx` (scripts/results.mjs reads the
  * job's result and keeps its first image file): {src, name} or null. Never invented.
@@ -742,11 +749,12 @@ export function renderHome(root, opts = {}) {
   // Home names the tab again after an app, profile or people page renamed it.
   try { if (doc && 'title' in doc) doc.title = HOME_TITLE; } catch { /* no title */ }
 
-  const ranked = rankApps(apps, events, now, opts.activity).filter((r) => safeUrl(r.app.siteUrl));
+  // the top strip: only apps with a site and a screenshot, most active this week first, at most 8 cards
+  const ranked = rankApps(apps, events, now, opts.activity).filter((r) => safeUrl(r.app.siteUrl) && previewOf(r.addr, r.app, media)).slice(0, STRIP_MAX);
   const total = appGroups(apps).length;
   let strip = appStrip(doc, ranked, media, total);
   const items = opts.feedItems || buildFeed(apps, events);
-  const all = withSwarmRows(mergePeople(foldPictures(groupFeed(items, apps), media), apps, media), opts.swarmRows);
+  const all = withSwarmRows(mergePeople(groupFeed(items, apps), apps), opts.swarmRows, apps);
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
   const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0);
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
@@ -754,7 +762,7 @@ export function renderHome(root, opts = {}) {
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
   // A legacy "#/?page=N" link starts at the group that held that old page's first row.
   const start = legacyStart(items, feed, opts.startPage);
-  const list = feed.slice(start, start + shown);
+  const list = placePictures(feed.slice(start, start + shown), feed, media);
   let sec = h(doc, 'section', { class: 'feed', 'aria-labelledby': 'feed-title' });
   const bar = statusBar(doc, opts.status, opts.onRetry);
   if (bar) sec.appendChild(bar);
@@ -775,7 +783,7 @@ export function renderHome(root, opts = {}) {
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
     // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
     ol.groupSig = groupsSig(feed);
-    ol.regroup = (m) => groupsSig(filterFeed(withSwarmRows(mergePeople(foldPictures(groupFeed(items, apps), m), apps, m), opts.swarmRows), filter, apps, m));
+    ol.regroup = (m) => groupsSig(filterFeed(withSwarmRows(mergePeople(groupFeed(items, apps), apps), opts.swarmRows, apps), filter, apps, m));
     sec.appendChild(ol);
     const left = feed.length - start - list.length;
     // "show 50 more" counts the rows still hidden as drawn (grouped); "show older" always reads the next page
@@ -795,11 +803,26 @@ export function renderHome(root, opts = {}) {
  * Site and swarm work rows (data/swarm-feed.json and the live sites read) placed among the feed's
  * groups by time. A row older than the oldest drawn group waits for "show older".
  */
-export function withSwarmRows(groups, rows) {
+export const STRIP_MAX = 8;
+/** appcaster's own site: a row about it is never shown in the feed. */
+export const isOwnSite = (r) => /^appcaster(?:-|\.)/.test(String(r?.host || '')) || String(r?.name || '').trim().toLowerCase() === 'appcaster';
+/**
+ * A "the swarm made a picture" work row is dropped when the same job's result was delivered to an app
+ * and already has its "the swarm painted…" row: the orderer is an app's contract and a swarm delivery
+ * of that app lies within a day of it.
+ */
+export function deliveredWork(r, groups, apps) {
+  if (!r || r.k !== 'pic') return false;
+  const o = String(r.orderer || '').toLowerCase();
+  if (!o || !apps || !apps[o]) return false;
+  const lead = leadOf(apps, o);
+  return (groups || []).some((g) => g && g.kind === 'tx' && g.who === 'swarm' && (g.app === o || g.app === lead) && Math.abs((num(g.time) ?? 0) - (num(r.t) ?? 0)) <= 86400);
+}
+export function withSwarmRows(groups, rows, apps = null) {
   if (!Array.isArray(rows) || !rows.length) return groups;
   const timed = (groups || []).map((g) => num(g?.time)).filter((t) => t != null);
   const oldest = timed.length ? Math.min(...timed) : -Infinity;
-  const rs = rows.filter((r) => num(r.t) != null && num(r.t) >= oldest).sort((a, b) => b.t - a.t).map((r) => ({ ...r, kind: 'swarmrow', time: r.t }));
+  const rs = rows.filter((r) => num(r.t) != null && num(r.t) >= oldest && !isOwnSite(r) && !deliveredWork(r, groups, apps)).sort((a, b) => b.t - a.t).map((r) => ({ ...r, kind: 'swarmrow', time: r.t }));
   const out = []; let i = 0;
   for (const g of groups || []) {
     const t = num(g?.time);
@@ -827,10 +850,12 @@ export async function loadOlderSwarm(state, fetchImpl = globalThis.fetch) {
 }
 /** The site and swarm work rows, read after the first items are drawn; then one live sites call. */
 export async function loadSwarmRows(state, draw, fetchImpl = globalThis.fetch) {
-  try {
-    const r = await fetchImpl('./data/swarm-feed.json');
-    if (r.ok) { const d = await r.json(); state.swarmRows = Array.isArray(d.rows) ? d.rows : []; state.swarmMeta = d; draw(); }
-  } catch { return; }
+  if (!Array.isArray(state.swarmRows)) {
+    try {
+      const r = await fetchImpl('./data/swarm-feed.json');
+      if (r.ok) { const d = await r.json(); state.swarmRows = Array.isArray(d.rows) ? d.rows : []; state.swarmMeta = d; draw(); }
+    } catch { return; }
+  }
   try {
     // the live sites read: its supersededBy chains go into the sites catalogue (apps page, site pages)
     // and into the feed as a first publication and per-day update rows, merged with the built ones
@@ -884,22 +909,25 @@ export function filterChips(doc, list, on, onPick, label) {
 let sideWho = 'users';
 /** "most active this week" (users / builders, top 5) and "new apps" (newest 4). */
 export function homeSide(doc, state, apps, media, names, now) {
-  const views = globalThis.appcaster?.views;
+  const views = globalThis.appcaster?.views || null;
   const aside = h(doc, 'aside', { class: 'side', 'aria-label': 'more on appcaster' });
-  if (views && state && Array.isArray(state.events)) {
+  const sideData = state?.pre?.home?.side;
+  if ((views || sideData) && state && Array.isArray(state.events)) {
     const box = h(doc, 'section', { class: 'box', 'aria-labelledby': 'side-active' }, h(doc, 'h2', { class: 'box-title', id: 'side-active' }, 'most active this week'));
     const sw = filterChips(doc, [{ key: 'users', label: 'top users' }, { key: 'builders', label: 'builders' }], sideWho,
       (k) => { sideWho = k; globalThis.appcaster?.redraw?.(); }, 'who');
+    // the apps, site and profile pages load as their own chunk (views.mjs): home uses the built lists
+    const v = views || { rankBuilders: () => sideData.builders, rankPeople: () => sideData.users, builderCount: builderText };
     box.appendChild(sw);
     const side = state.pre?.home?.side;
     const ranked = sideWho === 'builders'
-      ? (state.pre?.people || Array.isArray(state.orders) || !side ? views.rankBuilders(state, 'week') : side.builders)
-      : (state.pre?.people || !side ? views.rankPeople(state, 'week') : side.users);
+      ? (state.pre?.people || Array.isArray(state.orders) || !side ? v.rankBuilders(state, 'week') : side.builders)
+      : (state.pre?.people || !side ? v.rankPeople(state, 'week') : side.users);
     if (ranked && ranked.length) {
       box.appendChild(h(doc, 'ol', { class: 'top-list' }, ...ranked.slice(0, 5).map((r, i) => h(doc, 'li', { class: 'top-row' },
         h(doc, 'span', { class: 'rank label' }, String(i + 1)),
         h(doc, 'span', { class: 'nm' }, avatarMark(doc, r.addr), walletLink(doc, r.addr, names, 'name')),
-        h(doc, 'span', { class: 'count label' }, sideWho === 'builders' ? views.builderCount(r) : `${r.count} ${r.count === 1 ? 'event' : 'events'}`)))));
+        h(doc, 'span', { class: 'count label' }, sideWho === 'builders' ? v.builderCount(r) : `${r.count} ${r.count === 1 ? 'event' : 'events'}`)))));
     } else box.appendChild(h(doc, 'p', { class: 'empty' }, ranked ? 'no one yet this week' : 'reading…'));
     box.appendChild(link(doc, sideWho === 'builders' ? '#/people?who=builders' : '#/people', 'all people →', 'box-link'));
     aside.appendChild(box);
@@ -914,8 +942,28 @@ export function homeSide(doc, state, apps, media, names, now) {
         h(doc, 'span', { class: 'count label', 'data-time': t >= 0 ? t : null }, timeText(t >= 0 ? t : null, now))))),
       link(doc, '#/apps', 'all apps →', 'box-link')));
   }
+  // "new sites": the newest 4 newly published sites (updates never enter), hidden ones left out
+  const fresh = newSites(state?.swarmRows, 4);
+  if (fresh.length) {
+    aside.appendChild(h(doc, 'section', { class: 'box', 'aria-labelledby': 'side-sites' },
+      h(doc, 'h2', { class: 'box-title', id: 'side-sites' }, 'new sites'),
+      h(doc, 'ul', { class: 'top-list' }, ...fresh.map((r) => h(doc, 'li', { class: 'top-row' },
+        siteName(doc, r),
+        h(doc, 'span', { class: 'count label', 'data-time': num(r.t) }, timeText(num(r.t), now))))),
+      link(doc, '#/apps?filter=sites', 'all sites →', 'box-link')));
+  }
   aside.sideSig = viewText(aside);
   return aside;
+}
+/** "2 apps · 3 sites · 11 jobs" (the same words as the people page, without loading it). */
+export function builderText(r) {
+  const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  return [r.made?.length ? pl(r.made.length, 'app') : null, r.sites ? pl(r.sites, 'site') : null, r.jobs ? pl(r.jobs, 'job') : null].filter(Boolean).join(' · ') || '0 jobs';
+}
+/** The newest newly published sites from the feed's site rows: not updates, not hidden, not appcaster. */
+export function newSites(rows, max = 4) {
+  return (Array.isArray(rows) ? rows : []).filter((r) => r && r.k === 'new' && r.host && !r.hide && !isOwnSite(r))
+    .sort((a, b) => (num(b.t) ?? 0) - (num(a.t) ?? 0)).slice(0, max);
 }
 function viewText(node) { return `${node.textContent}|${Array.from(node.querySelectorAll?.('a') || []).map((a) => a.getAttribute('href')).join(',')}`; }
 function placeSide(root, aside) {
@@ -1120,6 +1168,13 @@ export async function start(root, win = globalThis) {
   let catalogue = {}; let catalogueLoaded = false; let baseEvents = []; let newerEvents = []; let newerApps = {};
   let preview = null; let snapshot = null; let metadata = null; let asOf = 0;
   let epoch = 0; let refreshNeeded = false; let liveStatus = null; let ordersCut = null;
+  // the swarm snapshot and the known contracts, read in parallel with home.json
+  const knownFlight = (typeof win.fetch === 'function' ? Promise.resolve().then(() => win.fetch('./data/known.json')) : Promise.reject(new Error('no fetch')))
+    .then((r) => (r && r.ok ? r.json() : null)).then((d) => setKnown(d)).catch(() => {});
+  // the site and swarm work rows are read with home.json too, so the first draw already holds them
+  // (a later insert would push every row below it down the page)
+  const swarmFlight = (typeof win.fetch === 'function' ? Promise.resolve().then(() => win.fetch('./data/swarm-feed.json')) : Promise.reject(new Error('no fetch')))
+    .then((r) => (r && r.ok ? r.json() : null)).then((d) => { if (d && Array.isArray(d.rows)) { state.swarmRows = d.rows; state.swarmMeta = d; } }).catch(() => {});
   const clock = () => Math.floor((typeof win.Date?.now === 'function' ? win.Date.now() : Date.now()) / 1000);
 
   const homePage = () => {
@@ -1158,6 +1213,8 @@ export async function start(root, win = globalThis) {
       state.historyError ? link(doc, '#/', 'home', 'btn') : retry ? null : h(doc, 'ol', { class: 'items skel-items', 'aria-hidden': 'true' }, h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' }))));
   };
   let homeShown = STEP; let homeFilter = 'all';
+  let viewsFlight = null;
+  const loadViews = () => (viewsFlight ||= import('./views.mjs').then((m) => m, (e) => { viewsFlight = null; throw e; }));
   const draw = () => { drawPage(); markNav(); namesOnPage(); };
   const markNav = () => {
     const hsh = String(win.location?.hash || '');
@@ -1175,6 +1232,12 @@ export async function start(root, win = globalThis) {
     }
     const hash = String(win.location?.hash || '');
     const route = cur().route;
+    if (!isHome() && typeof route !== 'function') {
+      // the apps, site, profile and people pages are a separate chunk, loaded on first visit
+      loadViews().then(() => draw(), () => waiting('could not load this page', true));
+      waiting('loading this page…');
+      return;
+    }
     if (!isHome() && typeof route === 'function') {
       try { if (route(hash, root, state) === true) return; } catch (e) { if (globalThis.APPCASTER_DEBUG) throw e; /* fall back to home */ }
     }
@@ -1508,7 +1571,8 @@ export async function start(root, win = globalThis) {
   // as soon as the catalogue says which app a contract belongs to
   // home.json carries the catalogue (written.json already laid over), so the home page reads that one file
   let cat = null;
-  if (isHome()) cat = (await getData('home.json'))?.catalogue || null;
+  if (isHome()) cat = (await Promise.all([getData('home.json'), knownFlight, swarmFlight]))[0]?.catalogue || null;
+  else await knownFlight;
   if (!cat) cat = await getJson(['./data/catalogue.json']);
   catalogueLoaded = Boolean(cat?.apps && typeof cat.apps === 'object' && !Array.isArray(cat.apps));
   catalogue = catalogueLoaded ? cat.apps : {};
@@ -1595,6 +1659,8 @@ export async function start(root, win = globalThis) {
   if (state.loaded && await restoreLive().catch(() => false)) draw();
   // sites and other swarm work: after the first items are on screen, before the chain catch-up
   loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch);
+  // the live reader is its own chunk too, read after the first items are drawn
+  if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { /* the snapshot stays */ } }
   if (state.loaded && typeof cur().live === 'function') await refresh();
   return state;
 }

@@ -20,9 +20,9 @@ import { pictureCandidates, looksLikeEnsName } from './names.mjs';
 
 import { INTAKE, TOPIC_REQUESTED as T_REQUESTED } from './orders.mjs';
 import { keccak256 } from './codec/keccak.mjs';
-import SWARM_SNAP from './swarm.json' with { type: 'json' };
+import { swarmSnap } from './home.mjs';
 const T_COMPLETED = keccak256('Completed(bytes32,uint8,bytes32,string,bool)');
-const SWARM_SNAPSHOT_TO = Number(SWARM_SNAP?.toBlock) || 0;
+
 import { readEvents as chainReadEvents, getBlock as chainGetBlock, rpcCall, DEFAULT_RPC, setRpcBatching, rpcStats } from './chain.mjs';
 
 export const API = 'https://api.imd.fun';
@@ -564,7 +564,7 @@ export async function live(state = {}, opts = {}) {
     return true;
   };
   try {
-    let b = Math.max(num(state.swarmTo) ?? SWARM_SNAPSHOT_TO, 0) + 1;
+    let b = Math.max(num(state.swarmTo) ?? (Number(swarmSnap()?.toBlock) || 0), 0) + 1;
     while (b <= toBlock) {
       const e = Math.min(toBlock, b + 9999);
       if (!(await readIntake(b, e))) break;
@@ -579,7 +579,7 @@ export async function live(state = {}, opts = {}) {
   const results = {};
   const pending = {};
   try {
-    const done = (tx) => swarm.completed[tx] || SWARM_SNAP?.completed?.[tx] || (state.pendingResults && state.pendingResults[tx]);
+    const done = (tx) => swarm.completed[tx] || swarmSnap()?.completed?.[tx] || (state.pendingResults && state.pendingResults[tx]);
     const want = new Map();
     for (const [tx, d] of Object.entries(state.pendingResults && typeof state.pendingResults === 'object' ? state.pendingResults : {})) {
       if (/^0x[0-9a-f]{64}$/.test(tx) && d && typeof d.cid === 'string' && typeof d.path === 'string' && RESULT_URI.test(`ipfs://${d.cid}/${d.path}`)) want.set(tx, { cid: d.cid, path: d.path });

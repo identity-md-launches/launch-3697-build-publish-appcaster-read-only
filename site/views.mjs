@@ -21,6 +21,7 @@ import {
 } from './home.mjs';
 import { walletName, appNameMark } from './feed.mjs';
 import { launchTitle } from './names.mjs';
+import { placePictures } from './feed.mjs';
 import { groupFeed, mergePeople, foldPictures, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
 import { avatar } from './names.mjs';
 import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-store.mjs';
@@ -61,7 +62,7 @@ export function parseRoute(hash) {
   }
   m = s.match(/^\/site\/([a-z0-9][a-z0-9.-]{0,120})$/);
   if (m) return { page: 'site', host: m[1] };
-  if (s === '/apps') return { page: 'apps', sort: ['active', 'new', 'az'].includes(q.sort) ? q.sort : 'active', filter: ['site', 'apps', 'sites'].includes(q.filter) ? q.filter : 'all', period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week' };
+  if (s === '/apps') return { page: 'apps', sort: ['active', 'new', 'az'].includes(q.sort) ? q.sort : 'active', filter: ['site', 'all', 'sites'].includes(q.filter) ? q.filter : 'apps', period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week', all: q.all === '1' };
   if (s === '/people') return { page: 'people', pageNo, period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week', who: q.who === 'builders' ? 'builders' : 'users' };
   if (/^\/(app|profile)\//.test(s)) return { page: 'bad', what: s.startsWith('/app/') ? 'app' : 'wallet' };
   return null;
@@ -205,7 +206,9 @@ function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge
   const olderButton = () => h(doc, 'div', { class: 'more-row' }, (() => { const b = h(doc, 'button', { type: 'button', class: 'show-more' }, 'show older'); b.addEventListener?.('click', () => { shownBy.set(key, n + STEP); c.loadOlder(view); }); return b; })());
   if (!groups.length) return hasOlder ? [h(doc, 'p', { class: 'empty' }, 'older activity not loaded yet'), olderButton()] : [h(doc, 'p', { class: 'empty' }, emptyText)];
   const start = legacyStart(items, groups, pageNo);
-  const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), groups.slice(start, start + n), c.apps, c.media, c.names, c.now, { view });
+  const slice = groups.slice(start, start + n);
+  if (merge) placePictures(slice, groups, c.media);
+  const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), slice, c.apps, c.media, c.names, c.now, { view });
   if (merge) {
     // A lazy picture can make two neighbours equal: home.mjs asks regroup() after each one
     // resolves and redraws when the grouping changed (place() keeps the unaffected rows).
@@ -507,18 +510,27 @@ export function appRows(c, period = 'week') {
   }
   return rows;
 }
-export function renderApps(root, state, sort = 'active', filter = 'all', period = 'week') {
+export function renderApps(root, state, sort = 'active', filter = 'apps', period = 'week', all = false) {
   const doc = root.ownerDocument;
   const c = ctx(state);
   setTitle(doc, 'apps');
+  // show: apps (default) / sites / all; sort: most active / newest / a to z
+  // ("apps with a site", an older link, shows apps with the site ones first)
+  if (!['apps', 'sites', 'all', 'site'].includes(filter)) filter = 'apps';
+  const show = filter === 'site' ? 'apps' : filter;
   const per = PERIODS.find((x) => x.key === period) || PERIODS[1];
   let rows = appRows(c, per.key);
   const total = rows.length;
   if (filter === 'site') rows = rows.filter((r) => r.site);
   // sites (data/sites.json, read on this page only): a hosted site linked to no app
   const sd = sitesData();
-  const siteRows = filter === 'all' || filter === 'sites' ? (sd?.sites || []).map((x) => ({ ...x, isSite: true, recent: 0 })) : [];
-  if (filter === 'sites') rows = [];
+  const sitesAll = show === 'all' || show === 'sites' ? (sd?.sites || []).filter((x) => !isOwnSite(x)) : [];
+  // hidden by default: one-version test / preview / random-id sites and older copies of a shared label
+  const hiddenN = sitesAll.filter((x) => x.hide).length;
+  const siteRows = sitesAll.filter((x) => all || !x.hide).map((x) => ({ ...x, isSite: true, recent: 0 }));
+  if (show === 'sites') rows = [];
+  // sites have no activity count: on "sites" the default order is newest first
+  if (show === 'sites' && sort === 'active') sort = 'new';
   const by = { active: (x, y) => (y.recent - x.recent) || (y.n - x.n), new: (x, y) => (y.n - x.n),
     az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
   rows.sort(by[sort] || by.active);
@@ -527,41 +539,58 @@ export function renderApps(root, state, sort = 'active', filter = 'all', period 
     siteRows.sort(sby[sort] || sby.active);
     rows = sort === 'az' ? [...rows, ...siteRows].sort(by.az) : [...rows, ...siteRows];
   }
-  const href = (so, fi, pe = per.key) => { const q = [so !== 'active' ? `sort=${so}` : null, fi !== 'all' ? `filter=${fi}` : null, so === 'active' && pe !== 'week' ? `period=${pe}` : null].filter(Boolean); return q.length ? `#/apps?${q.join('&')}` : '#/apps'; };
+  const href = (so, fi, pe = per.key, al = false) => {
+    const q = [so !== 'active' && !(fi === 'sites' && so === 'new') ? `sort=${so}` : null, fi !== 'apps' ? `filter=${fi}` : null,
+      so === 'active' && fi !== 'sites' && pe !== 'week' ? `period=${pe}` : null, al ? 'all=1' : null].filter(Boolean);
+    return q.length ? `#/apps?${q.join('&')}` : '#/apps';
+  };
   const tabs = (label, list, on, mk) => h(doc, 'nav', { class: 'chips', 'aria-label': label },
     h(doc, 'span', { class: 'chips-label' }, label),
     ...list.map(([k, t]) => h(doc, 'a', { href: mk(k), class: `chip${k === on ? ' on' : ''}`, 'aria-current': k === on ? 'true' : null }, t)));
-  const key = `apps:${sort}:${filter}:${per.key}`;
+  const key = `apps:${sort}:${filter}:${per.key}:${all ? 1 : 0}`;
   const when = per.key === 'week' ? 'this week' : per.key === 'all' ? 'of all time' : `in the ${per.label}`;
-  const periodTabs = sort === 'active' ? h(doc, 'nav', { class: 'tabs', 'aria-label': 'period' },
+  // the period tabs only when the order is "most active" and the list is not sites only
+  const periodTabs = sort === 'active' && show !== 'sites' ? h(doc, 'nav', { class: 'tabs', 'aria-label': 'period' },
     ...PERIODS.map((x) => h(doc, 'a', { href: href('active', filter, x.key), class: `tab${x.key === per.key ? ' on' : ''}`, 'aria-current': x.key === per.key ? 'page' : null }, x.tab))) : null;
   const n = shownFor(key);
-  const list = h(doc, 'ol', { class: 'app-rows' }, ...rows.slice(0, n).map((r) => (r.isSite ? siteRow(doc, c, r) : appRow(doc, c, { ...r, when }))));
+  // one label per row: the "app" / "site" tag only when the list mixes both
+  const mixed = show === 'all';
+  const list = h(doc, 'ol', { class: 'app-rows' }, ...rows.slice(0, n).map((r) => (r.isSite ? siteRow(doc, c, r, mixed) : appRow(doc, c, { ...r, when }, mixed))));
+  // the header counts follow the view
+  const weekAgo = c.now - WEEK_S;
+  const updated = (sd?.sites || []).filter((x) => !isOwnSite(x) && (x.last ?? 0) >= weekAgo).length;
+  const appCount = `${plural(total, 'app')} on Ethereum · ${plural(appRows(c, per.key).filter((r) => r.recent).length, 'app')} active ${when}`;
+  const siteCount = sd ? `${plural(sitesAll.length || (sd.sites || []).filter((x) => !isOwnSite(x)).length, 'site')} · ${updated} updated this week` : 'reading the sites list…';
+  const counts = show === 'sites' ? siteCount : show === 'all' ? `${appCount}${sd ? ` · ${siteCount}` : ''}` : appCount;
+  const showAll = !all && hiddenN > 0 ? h(doc, 'p', { class: 'quiet pad show-all' },
+    link(doc, href(sort, filter, per.key, true), `show all ${plural(sitesAll.length, 'site')}`, 'q')) : null;
   place(root, page(doc, c, 'apps-view', 'apps',
     h(doc, 'div', { class: 'head' }, h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'apps'),
-      h(doc, 'p', { class: 'label counts' }, `${plural(total, 'app')} on Ethereum · ${plural(rows.filter((r) => r.recent).length, 'app')} active ${when}${sd ? ` · ${plural(sd.sites.length, 'site')}` : ''}`))),
+      h(doc, 'p', { class: 'label counts' }, counts))),
     h(doc, 'div', { class: 'chip-rows' },
-      tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter)),
-      tabs('show', [['all', 'all'], ['apps', 'apps'], ['sites', 'sites'], ['site', 'apps with a site']], filter, (k) => href(sort, k))),
+      tabs('show', [['apps', 'apps'], ['sites', 'sites'], ['all', 'all']], show, (k) => href(k === 'sites' && sort === 'active' ? 'new' : sort, k)),
+      tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter))),
     periodTabs,
-    (filter === 'sites' || filter === 'all') && !sd && !rows.length ? sitesPending(doc) : rows.length ? list : h(doc, 'p', { class: 'empty' }, filter === 'sites' ? 'no sites like that' : 'no apps like that'),
-    filter === 'all' && !sd && rows.length ? sitesPending(doc) : null,
-    moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })));
-  return { apps: rows.length, total, sort, filter, period: per.key };
+    (show === 'sites' || show === 'all') && !sd && !rows.length ? sitesPending(doc) : rows.length ? list : h(doc, 'p', { class: 'empty' }, show === 'sites' ? 'no sites like that' : 'no apps like that'),
+    show === 'all' && !sd && rows.length ? sitesPending(doc) : null,
+    moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }),
+    showAll));
+  return { apps: rows.length, total, sort, filter: show, period: per.key, hidden: all ? 0 : hiddenN };
 }
+const isOwnSite = (x) => /^appcaster(?:-|\.)/.test(String(x?.host || ''));
 /** An app as one row: small screenshot (when it has one), icon, name, one line, chips, activity. */
-export function appRow(doc, c, r) {
+export function appRow(doc, c, r, mixed = false) {
   const src = [r.addr, ...(r.contracts || [])].map((x) => previewOf(x, c.apps[x], c.media)).find(Boolean) || null;
   const line = cleanDesc(r.app?.description, r.name, r.app?.name, r.app?.launchSlug);
   return h(doc, 'li', { class: 'app-row' },
     src ? h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, ''))
       : h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm shot-icon', tabindex: '-1', 'aria-hidden': 'true' }, appIcon(doc, c.apps, r.addr, 'mark-lg')),
     h(doc, 'div', { class: 'app-row-body' },
-      h(doc, 'a', { href: `#/app/${r.addr}`, class: 'name nm' }, appIcon(doc, c.apps, r.addr), h(doc, 'span', null, r.name), h(doc, 'span', { class: 'kind-tag' }, 'app')),
+      h(doc, 'a', { href: `#/app/${r.addr}`, class: 'name nm' }, appIcon(doc, c.apps, r.addr), h(doc, 'span', null, r.name), mixed ? h(doc, 'span', { class: 'kind-tag' }, 'app') : null),
       line ? h(doc, 'p', { class: 'line' }, line) : null,
       h(doc, 'p', { class: 'chips-sm' },
-        h(doc, 'span', { class: `chip-sm${r.site ? ' lit' : ''}` }, r.site ? 'site' : 'no site'))),
+        h(doc, 'span', { class: `chip-sm${r.site ? ' lit' : ''}` }, r.site ? 'has a site' : 'no site'))),
     h(doc, 'span', { class: 'count label' }, r.recent ? `${r.recent} ${r.when || 'this week'}` : `quiet ${r.when || 'this week'}`));
 }
 
@@ -583,9 +612,11 @@ function sitesPending(doc) {
   return h(doc, 'p', { class: 'empty', role: 'status' }, 'reading the sites list…');
 }
 const ARTIFACT = (hash) => (/^[0-9a-f]{64}$/.test(hash || '') ? `https://api.imd.fun/artifacts/${hash}` : null);
-const dateText = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 10) : 'date unknown');
+const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** "5 dec 2026" */
+export const dateText = (t) => { if (!t) return 'date unknown'; const d = new Date(t * 1000); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
 /** A site as one list row: the small screenshot (or the full one, loaded only when the row scrolls into view). */
-export function siteRow(doc, c, r) {
+export function siteRow(doc, c, r, mixed = false) {
   const full = !r.thumb && ARTIFACT(r.shot);
   const src = r.thumb || full;
   const pic = src ? img(doc, r.thumb || TRANSPARENT, '') : null;
@@ -596,11 +627,18 @@ export function siteRow(doc, c, r) {
     pic ? h(doc, 'a', { href: `#/site/${r.host}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, pic)
       : h(doc, 'a', { href: `#/site/${r.host}`, class: 'shot-sm shot-icon', tabindex: '-1', 'aria-hidden': 'true' }, swarmMarkOrNull(doc)),
     h(doc, 'div', { class: 'app-row-body' },
-      h(doc, 'a', { href: `#/site/${r.host}`, class: 'name nm' }, h(doc, 'span', null, r.name), h(doc, 'span', { class: 'kind-tag' }, 'site')),
+      h(doc, 'a', { href: `#/site/${r.host}`, class: 'name nm' }, siteIcon(doc, r), h(doc, 'span', null, r.name), mixed ? h(doc, 'span', { class: 'kind-tag' }, 'site') : null),
       h(doc, 'p', { class: 'line' }, r.host)),
     h(doc, 'span', { class: 'count label' }, `${r.n} ${r.n === 1 ? 'version' : 'versions'}`));
 }
 function swarmMarkOrNull(doc) { return h(doc, 'span', { class: 'mark-lg' }); }
+/** The site's own favicon (read from its page at build time), or a letter tile. */
+function siteIcon(doc, r, cls = 'site-ico') {
+  return r.icon ? h(doc, 'img', { class: cls, src: r.icon, alt: '', width: '20', height: '20', loading: 'lazy', decoding: 'async' })
+    : h(doc, 'span', { class: `${cls} letter`, 'aria-hidden': 'true' }, (Array.from(String(r.name || r.host || '?').trim())[0] || '?').toUpperCase());
+}
+const VERSIONS_SHOWN = 5;
+let allVersions = '';
 const TRANSPARENT = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 let seenIO = null; const seenFns = new WeakMap();
 /** Runs fn once, when el first intersects the viewport (at once where IntersectionObserver is missing). */
@@ -619,18 +657,43 @@ export function renderSite(root, state, host) {
   if (!sd) { place(root, page(doc, c, 'site-view', 'site', sitesPending(doc))); return { site: null }; }
   if (!s) { place(root, page(doc, c, 'site-view', 'site', h(doc, 'p', { class: 'empty' }, 'no site with that address in the list'), h(doc, 'div', { class: 'links pad' }, link(doc, '#/apps?filter=sites', 'all sites', 'btn')))); return { site: null }; }
   const full = ARTIFACT(s.shot);
+  const shot = s.thumb || full;
   const vs = [...s.versions].reverse();
   const known = s.n <= s.versions.length;
-  place(root, page(doc, c, 'site-view site-page', s.name,
-    h(doc, 'div', { class: 'head' }, h(doc, 'div', { class: 'head-body' },
-      h(doc, 'h1', { class: 'title' }, s.name),
-      h(doc, 'p', { class: 'label counts' }, `site · ${s.n} ${s.n === 1 ? 'version' : 'versions'} · ${known ? 'first published' : 'oldest version read'} ${dateText(s.first)}`))),
-    full ? h(doc, 'figure', { class: 'pic' }, img(doc, full, `screenshot of ${s.name}`, 'shot-full')) : null,
-    h(doc, 'p', { class: 'quiet pad' }, link(doc, s.url, 'open site', 'btn', true)),
-    s.maker ? h(doc, 'p', { class: 'sentence pad' }, 'made by ', walletLink(doc, s.maker, c.names)) : null,
-    h(doc, 'h2', { class: 'box-title pad' }, 'versions'),
-    h(doc, 'ol', { class: 'versions pad' }, ...vs.map((v, i) => h(doc, 'li', null, `${dateText(v[1])} · `,
-      link(doc, `https://explorer.imd.fun/jobs/${v[0]}`, i === 0 ? 'newest version on the explorer' : 'explorer job', 'q', true)))),
+  const open = allVersions === s.host;
+  const shownVs = open ? vs : vs.slice(0, VERSIONS_SHOWN);
+  // the same white card as an app page: the screenshot left (420px), the facts right
+  let pic = null;
+  if (shot) {
+    const im = img(doc, s.thumb || full, `screenshot of ${s.name}`);
+    im.setAttribute('width', '320'); im.setAttribute('height', '200');
+    // the small copy first; the full screenshot replaces it when there is one
+    if (s.thumb && full && typeof Image === 'function') { const big = new Image(); big.onload = () => im.setAttribute('src', full); big.src = full; }
+    pic = h(doc, 'figure', { class: 'shot-lg site-shot' }, im);
+  } else pic = h(doc, 'div', { class: 'shot-lg shot-icon site-shot', 'aria-hidden': 'true' }, siteIcon(doc, s, 'site-ico-xl'));
+  const head = h(doc, 'div', { class: 'head app-head site-head' }, pic,
+    h(doc, 'div', { class: 'head-body' },
+      h(doc, 'h1', { class: 'title nm' }, siteIcon(doc, s, 'site-ico site-ico-lg'), h(doc, 'span', null, s.name)),
+      h(doc, 'p', { class: 'label addr' }, s.host),
+      h(doc, 'dl', { class: 'facts site-facts' },
+        s.maker ? h(doc, 'dt', null, 'made by') : null,
+        s.maker ? h(doc, 'dd', null, walletLink(doc, s.maker, c.names)) : null,
+        h(doc, 'dt', null, known ? 'first published' : 'oldest version read'),
+        h(doc, 'dd', null, dateText(s.first)),
+        h(doc, 'dt', null, 'versions'),
+        h(doc, 'dd', null, String(s.n))),
+      h(doc, 'div', { class: 'links' }, link(doc, s.url, 'open site', 'btn primary', true))));
+  const more = !open && vs.length > VERSIONS_SHOWN ? (() => {
+    const b = h(doc, 'button', { type: 'button', class: 'fold more-mints' }, `show all ${vs.length}`);
+    b.addEventListener?.('click', () => { allVersions = s.host; redrawSoon(); });
+    return h(doc, 'p', { class: 'quiet pad' }, b);
+  })() : null;
+  place(root, page(doc, c, 'site-view site-page', s.name, head,
+    h(doc, 'h2', { class: 'section-title' }, 'versions'),
+    // the newest 5, each "{date} · {job title}" linking to the explorer job
+    h(doc, 'ol', { class: 'versions' }, ...shownVs.map((v) => h(doc, 'li', null,
+      link(doc, `https://explorer.imd.fun/jobs/${v[0]}`, `${dateText(v[1])} · ${v[3] ? String(v[3]) : 'explorer job'}`, 'version-link', true)))),
+    more,
     s.n > vs.length ? h(doc, 'p', { class: 'quiet pad' }, `${s.n - vs.length} earlier ${s.n - vs.length === 1 ? 'version is' : 'versions are'} listed on the explorer`) : null));
   return { site: s.host };
 }
@@ -1252,7 +1315,7 @@ export function route(hash, root, state) {
   if (r.page === 'app') renderApp(root, state, r.addr, r.pageNo, r.tx);
   else if (r.page === 'profile') renderProfile(root, state, r.addr, r.pageNo, r.app || null, r.view);
   else if (r.page === 'people') renderPeople(root, state, r.period, r.who);
-  else if (r.page === 'apps') renderApps(root, state, r.sort, r.filter, r.period);
+  else if (r.page === 'apps') renderApps(root, state, r.sort, r.filter, r.period, r.all);
   else if (r.page === 'site') renderSite(root, state, r.host);
   else {
     const c = ctx(state);
