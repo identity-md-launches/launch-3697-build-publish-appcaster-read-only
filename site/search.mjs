@@ -29,13 +29,18 @@ export function matchApps(apps, query, max = MAX_MATCHES) {
   return out.sort((x, y) => x.score - y.score || (x.name < y.name ? -1 : 1)).slice(0, max);
 }
 
-export function setupSearch(win, getState) {
+export function setupSearch(win, getState, { loadEns = () => import('./ens.mjs') } = {}) {
   const doc = win.document;
   const form = doc?.getElementById?.('search');
   const input = doc?.getElementById?.('q');
   const list = doc?.getElementById?.('search-results');
   const note = doc?.getElementById?.('search-note');
   if (!form || !input || !list || !note) return;
+  // Every search gets a number. A lookup answers only if no newer search started meanwhile:
+  // a slow ENS answer for an older query is dropped, never shown and never navigated to.
+  let seq = 0;
+  const current = () => seq;
+  win.addEventListener?.('hashchange', () => { seq++; });
   const say = (t) => { note.textContent = t || ''; note.hidden = !t; };
   const close = () => { list.replaceChildren(); list.hidden = true; input.setAttribute('aria-expanded', 'false'); };
   const show = () => {
@@ -52,7 +57,7 @@ export function setupSearch(win, getState) {
     input.setAttribute('aria-expanded', String(Boolean(found.length)));
     if (!found.length) say(`no app called "${q}"`);
   };
-  input.addEventListener('input', show);
+  input.addEventListener('input', () => { seq++; show(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' && !list.hidden) { e.preventDefault(); list.querySelector('a')?.focus(); }
     if (e.key === 'Escape') { input.value = ''; close(); say(''); }
@@ -69,8 +74,10 @@ export function setupSearch(win, getState) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const q = input.value.trim();
+    const mine = ++seq;
     if (!q) return;
     const go = (addr) => {
+      if (mine !== current()) return; // a newer search started: drop this answer
       const apps = getState()?.apps || {};
       say(''); close(); input.value = '';
       // a listed app contract opens its app page; any other address its profile
@@ -84,9 +91,10 @@ export function setupSearch(win, getState) {
       say(`looking up ${q}…`);
       let r;
       try {
-        const mod = await import('./ens.mjs');
+        const mod = await loadEns();
         r = await mod.lookupName(q);
-      } catch { say(`could not look up ${q} right now · try again`); return; }
+      } catch { if (mine === current()) say(`could not look up ${q} right now · try again`); return; }
+      if (mine !== current()) return; // stale: the visitor searched for something else meanwhile
       if (r.status === 'invalid') say(`"${q}" is not a valid ens name`);
       else if (r.status === 'none') say(`no wallet found for ${r.name}`);
       else go(r.address);

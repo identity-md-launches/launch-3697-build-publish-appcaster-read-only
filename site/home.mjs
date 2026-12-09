@@ -5,7 +5,7 @@
 import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
 import { displayName, mainContract, looksLikeEnsName } from './names.mjs';
 export { looksLikeEnsName };
-import { groupFeed, fillList, moreButton, groupKey, partsText, walletLink, legacyStart } from './feed.mjs';
+import { groupFeed, mergePeople, fillList, moreButton, groupKey, partsText, walletLink, legacyStart } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 
 export { mintImageSrc, clampText };
@@ -347,7 +347,7 @@ export function nameTile(doc, name) {
   return h(doc, 'div', { class: 'tile', 'aria-hidden': 'true' }, h(doc, 'span', null, name));
 }
 
-function appCard(doc, { addr, app, recent, contracts }, media) {
+export function appCard(doc, { addr, app, recent, contracts }, media) {
   const name = appName({ [addr]: app }, addr);
   let src = previewOf(addr, app, media);
   for (const c of contracts || []) { if (src) break; src = previewOf(c, null, media); }
@@ -558,7 +558,7 @@ export function renderHome(root, opts = {}) {
   const ranked = rankApps(apps, events, now, opts.activity);
   let strip = appStrip(doc, ranked, media);
   const items = opts.feedItems || buildFeed(apps, events);
-  const feed = groupFeed(items, apps);
+  const feed = mergePeople(groupFeed(items, apps), apps, media);
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
   // A legacy "#/?page=N" link starts at the group that held that old page's first row.
   const start = legacyStart(items, feed, opts.startPage);
@@ -963,7 +963,7 @@ export async function start(root, win = globalThis) {
   };
   hook('route', draw);
   hook('live', () => { if (state.loaded && !liveTried) refresh(); });
-  ns.state = state; ns.refresh = refresh; ns.renderHome = renderHome; ns.redraw = draw;
+  ns.state = state; ns.refresh = refresh; ns.renderHome = renderHome; ns.redraw = draw; ns.namesSoon = () => namesOnPage();
 
   const firstRequest = getJson(['./first-screen.json']);
   const fullRequest = getSnapshot(['./events.json', './data/events.json'], inspectMetadata);
@@ -988,7 +988,7 @@ export async function start(root, win = globalThis) {
     await state.history;
   }
   ready = true;
-  if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = draw; o.renderHome = renderHome; }
+  if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = draw; o.renderHome = renderHome; o.namesSoon = ns.namesSoon; }
   draw();
   // Age the visible "x ago" labels in place (no redraw, focus untouched), every 15 s and
   // whenever the page becomes visible again.
@@ -998,6 +998,14 @@ export async function start(root, win = globalThis) {
   win.addEventListener?.('pageshow', tick);
   win.addEventListener?.('focus', tick);
   setupSearch(win, () => state);
+  // Jobs ordered from the swarm (Intake contract): only the profile "ordered" view and the people
+  // page's "builders" use them; they never enter the home feed.
+  state.ordersStatus = 'loading';
+  import('./orders.mjs')
+    .then((m) => m.loadOrders(win.fetch ? { fetch: win.fetch.bind(win) } : {}))
+    .then((r) => { state.orders = r.orders; state.orderContracts = r.contracts; state.ordersStatus = r.live ? 'live' : 'snapshot'; })
+    .catch(() => { state.ordersStatus = 'error'; })
+    .finally(() => { if (ready && !isHome()) draw(); });
   win.addEventListener?.('hashchange', () => {
     homeShown = STEP;
     draw(); win.scrollTo?.(0, 0);

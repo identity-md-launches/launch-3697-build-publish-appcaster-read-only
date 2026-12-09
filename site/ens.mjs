@@ -1,19 +1,31 @@
-// ENS names for wallets, checked both ways, by read-only eth_call on Ethereum mainnet.
-// A wallet gets a name only when its reverse record names it and that name's forward
-// address record points back at the same wallet. Everything else is left out and the
-// page shows the shortened address. No other identity source is consulted.
+// ENS names for wallets, checked both ways, by read-only eth_call on Ethereum mainnet through the
+// ENS Universal Resolver (ENSv1 and ENSv2 names, with EIP-3668 CCIP-Read). A wallet gets a name only
+// when its primary (reverse) name resolves forwards to the same wallet. Everything else is left out
+// and the page shows the shortened address. No other identity source is consulted.
 import { keccak256 } from './codec/keccak.mjs';
-import { rpcCall, DEFAULT_RPC } from './chain.mjs';
+import { DEFAULT_RPC } from './chain.mjs';
 import { ens_normalize as ensNormalize } from './vendor/ens-normalize.mjs';
 
-// ENS Registry (with fallback), Ethereum mainnet.
-// Source: https://docs.ens.domains/learn/deployments ("Mainnet (ENSv1)", ENS Registry).
-export const ENS_REGISTRY = '0x00000000000c2e074ec69a0dfb2997ba6c7d2e1e';
+// ENS Universal Resolver, Ethereum mainnet: the one entry point for ENSv1 and ENSv2 names
+// (names registered since ENSv2, October 2026, are only reachable through it).
+// Source: https://docs.ens.domains/resolvers/universal ("0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe").
+export const UNIVERSAL_RESOLVER = '0xeeeeeeee14d718c2b47d9923deab1335e144eeee';
 
 // 4-byte selectors: keccak256 of the signature, first 4 bytes.
-export const SEL_RESOLVER = '0x0178b8bf'; // resolver(bytes32)
-export const SEL_NAME = '0x691f3431'; // name(bytes32)
+export const SEL_RESOLVE = '0x9061b923'; // resolve(bytes name, bytes data) -> (bytes, address)
+export const SEL_REVERSE = '0x5d78a217'; // reverse(bytes addr, uint256 coinType) -> (string, address, address)
 export const SEL_ADDR = '0x3b3b57de'; // addr(bytes32)
+export const ERR_OFFCHAIN = '0x556f1830'; // OffchainLookup(address,string[],bytes,bytes4,bytes), EIP-3668
+// Universal Resolver errors that mean "this name has no address record": not a failed read.
+export const NO_RECORD = new Set([
+  '0x77209fe8', // ResolverNotFound(bytes)
+  '0x1e9535f2', // ResolverNotContract(bytes,address)
+  '0x7b1c461b', // UnsupportedResolverProfile(bytes4)
+  '0x95c0c752', // ResolverError(bytes)
+  '0xef9c03ce', // ReverseAddressMismatch(string,bytes)
+]);
+export const COIN_ETH = 60;
+export const MAX_CCIP = 4; // EIP-3668 round trips allowed per call
 
 export const BATCH = 4; // wallets asked at a time
 
@@ -64,9 +76,6 @@ export function normalizeName(name) {
   return n;
 }
 
-export function reverseNode(address) {
-  return namehash(address.toLowerCase().slice(2) + '.addr.reverse');
-}
 
 function wordToAddress(hex) {
   if (typeof hex !== 'string' || !/^0x[0-9a-fA-F]*$/.test(hex)) throw new Error('bad eth_call result');
@@ -90,25 +99,156 @@ export function decodeString(hex) {
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
-function call(rpcUrl, fetchImpl, to, selector, node) {
-  return rpcCall(rpcUrl, 'eth_call', [{ to, data: selector + node.slice(2) }, 'latest'], fetchImpl);
+const strip = (h) => h.replace(/^0x/, '');
+const word = (n) => BigInt(n).toString(16).padStart(64, '0');
+function encBytes(hex) {
+  const h = strip(hex);
+  return word(h.length / 2) + h.padEnd(Math.ceil(h.length / 64) * 64, '0');
+}
+/** ABI-encode a list of `bytes` arguments (all dynamic). */
+export function encodeBytesArgs(...items) {
+  let head = ''; let tail = '';
+  const base = items.length * 32;
+  for (const it of items) { head += word(base + tail.length / 2); tail += encBytes(it); }
+  return head + tail;
+}
+/** DNS wire format of a normalized name, as the Universal Resolver takes it. */
+export function dnsEncode(name) {
+  const enc = new TextEncoder();
+  let out = '0x';
+  for (const label of name.split('.')) {
+    const b = enc.encode(label);
+    if (b.length < 1 || b.length > 255) throw new Error('bad label');
+    out += b.length.toString(16).padStart(2, '0') + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  }
+  return out + '00';
+}
+
+// ABI reading helpers over a 0x-less hex string; offsets in bytes
+const at = (h, off) => h.slice(off * 2, off * 2 + 64);
+const uintAt = (h, off) => { const v = parseInt(at(h, off), 16); if (!Number.isSafeInteger(v)) throw new Error('bad abi word'); return v; };
+function bytesAt(h, off) {
+  const len = uintAt(h, off);
+  if ((off + 32 + len) * 2 > h.length) throw new Error('bad abi bytes');
+  return '0x' + h.slice((off + 32) * 2, (off + 32 + len) * 2);
+}
+function stringAt(h, off) {
+  return new TextDecoder('utf-8', { fatal: true }).decode(hexToBytes(bytesAt(h, off)));
+}
+
+/** Decode OffchainLookup(address sender, string[] urls, bytes callData, bytes4 callbackFunction, bytes extraData). */
+export function decodeOffchainLookup(data) {
+  const h = strip(data).slice(8);
+  const sender = ('0x' + at(h, 0).slice(24)).toLowerCase();
+  const urlsOff = uintAt(h, 32);
+  const n = uintAt(h, urlsOff);
+  const urls = [];
+  for (let i = 0; i < Math.min(n, 8); i++) urls.push(stringAt(h, urlsOff + 32 + uintAt(h, urlsOff + 32 + i * 32)));
+  return {
+    sender, urls, callData: bytesAt(h, uintAt(h, 64)),
+    callback: '0x' + at(h, 96).slice(0, 8), extraData: bytesAt(h, uintAt(h, 128)),
+  };
+}
+
+class CallRevert extends Error {
+  constructor(data) { super('execution reverted'); this.name = 'CallRevert'; this.data = data; }
+}
+
+let rid = 0;
+/** One read-only eth_call; a revert throws CallRevert carrying its data. */
+async function rawCall(rpcUrl, fetchImpl, to, data) {
+  let res;
+  try {
+    res = await fetchImpl(rpcUrl, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++rid, method: 'eth_call', params: [{ to, data }, 'latest'] }),
+    });
+  } catch (e) { throw new Error(`eth_call: network error: ${e?.message ?? e}`); }
+  if (!res.ok) throw new Error(`eth_call: HTTP ${res.status}`);
+  const body = await res.json();
+  if (body?.error) {
+    const d = typeof body.error.data === 'string' ? body.error.data : body.error.data?.data;
+    if (typeof d === 'string' && /^0x[0-9a-fA-F]{8}/.test(d)) throw new CallRevert(d.toLowerCase());
+    throw new Error(`eth_call: ${body.error.message || 'rpc error'}`);
+  }
+  if (typeof body?.result !== 'string' || !/^0x[0-9a-fA-F]*$/.test(body.result)) throw new Error('eth_call: bad result');
+  return body.result;
+}
+
+/** Ask one CCIP-Read gateway (EIP-3668): GET when the URL has {data}, else POST. */
+async function askGateway(fetchImpl, url, sender, callData) {
+  if (!/^https:\/\//i.test(url)) throw new Error('gateway not https');
+  const filled = url.replace('{sender}', sender).replace('{data}', callData);
+  const res = url.includes('{data}')
+    ? await fetchImpl(filled, { method: 'GET' })
+    : await fetchImpl(filled, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: callData, sender }) });
+  if (!res.ok) throw new Error(`gateway HTTP ${res.status}`);
+  const j = await res.json();
+  if (typeof j?.data !== 'string' || !/^0x[0-9a-fA-F]*$/.test(j.data)) throw new Error('gateway bad data');
+  return j.data;
+}
+
+/** eth_call that follows EIP-3668 OffchainLookup reverts (CCIP-Read), up to MAX_CCIP times. */
+export async function ccipCall(rpcUrl, fetchImpl, to, data) {
+  let target = to; let payload = data;
+  for (let round = 0; round <= MAX_CCIP; round++) {
+    try {
+      return await rawCall(rpcUrl, fetchImpl, target, payload);
+    } catch (e) {
+      if (!(e instanceof CallRevert) || !e.data.startsWith(ERR_OFFCHAIN) || round === MAX_CCIP) throw e;
+      const q = decodeOffchainLookup(e.data);
+      if (q.sender !== target.toLowerCase()) throw new Error('OffchainLookup sender mismatch');
+      let answer = null; let last = null;
+      for (const url of q.urls) {
+        try { answer = await askGateway(fetchImpl, url, q.sender, q.callData); break; } catch (err) { last = err; }
+      }
+      if (answer == null) throw last || new Error('no gateway answered');
+      payload = q.callback + encodeBytesArgs(answer, q.extraData);
+    }
+  }
+  throw new Error('too many offchain lookups');
+}
+
+/** Forward: the ETH address of a normalized name via the Universal Resolver; ZERO when it has none. */
+export async function forwardAddress(name, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch } = {}) {
+  const inner = SEL_ADDR + strip(namehash(name));
+  let out;
+  try {
+    out = await ccipCall(rpcUrl, fetchImpl, UNIVERSAL_RESOLVER, SEL_RESOLVE + encodeBytesArgs(dnsEncode(name), inner));
+  } catch (e) {
+    if (e instanceof CallRevert && NO_RECORD.has(e.data.slice(0, 10))) return ZERO;
+    throw e;
+  }
+  const h = strip(out);
+  if (h.length < 128) throw new Error('short resolve result');
+  return wordToAddress(bytesAt(h, uintAt(h, 0)));
+}
+
+/** Reverse: the primary name the Universal Resolver reports for an address, or '' when none. */
+export async function reverseName(address, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch } = {}) {
+  let out;
+  try {
+    out = await ccipCall(rpcUrl, fetchImpl, UNIVERSAL_RESOLVER, SEL_REVERSE + word(64) + word(COIN_ETH) + encBytes(address));
+  } catch (e) {
+    if (e instanceof CallRevert && NO_RECORD.has(e.data.slice(0, 10))) return '';
+    throw e;
+  }
+  const h = strip(out);
+  if (h.length < 192) throw new Error('short reverse result');
+  return stringAt(h, uintAt(h, 0));
 }
 
 /**
- * Resolve one wallet. Returns the verified name, or null when there is none.
- * Throws when a call fails, so the caller can leave just this wallet out.
+ * Resolve one wallet, both ways through the Universal Resolver: address -> primary name, then
+ * that name -> address, which must be the same wallet. Returns the name, or null when there is
+ * none or it does not point back. Throws when a call fails, so the caller can leave just this
+ * wallet out (and ask again later).
  */
-export async function resolveOne(address, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch } = {}) {
+export async function resolveOne(address, opts = {}) {
   const addr = address.toLowerCase();
-  const rnode = reverseNode(addr);
-  const rres = wordToAddress(await call(rpcUrl, fetchImpl, ENS_REGISTRY, SEL_RESOLVER, rnode));
-  if (rres === ZERO) return null;
-  const name = normalizeName(decodeString(await call(rpcUrl, fetchImpl, rres, SEL_NAME, rnode)));
+  const name = normalizeName(await reverseName(addr, opts));
   if (!name) return null;
-  const fnode = namehash(name);
-  const fres = wordToAddress(await call(rpcUrl, fetchImpl, ENS_REGISTRY, SEL_RESOLVER, fnode));
-  if (fres === ZERO) return null;
-  const forward = wordToAddress(await call(rpcUrl, fetchImpl, fres, SEL_ADDR, fnode));
+  const forward = await forwardAddress(name, opts);
   return forward === addr ? name : null;
 }
 
@@ -154,12 +294,9 @@ export async function resolveAddress(name, opts = {}) {
  *   {status:'found', name, address}     the address the name points to
  * A failed read throws, so the caller can say the lookup itself failed.
  */
-export async function lookupName(name, { rpcUrl = DEFAULT_RPC, fetch: fetchImpl = globalThis.fetch } = {}) {
+export async function lookupName(name, opts = {}) {
   const n = normalizeName(String(name ?? ''));
   if (!n) return { status: 'invalid', name: String(name ?? '').trim() };
-  const node = namehash(n);
-  const res = wordToAddress(await call(rpcUrl, fetchImpl, ENS_REGISTRY, SEL_RESOLVER, node));
-  if (res === ZERO) return { status: 'none', name: n };
-  const addr = wordToAddress(await call(rpcUrl, fetchImpl, res, SEL_ADDR, node));
+  const addr = await forwardAddress(n, opts);
   return addr === ZERO ? { status: 'none', name: n } : { status: 'found', name: n, address: addr };
 }

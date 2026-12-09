@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // Runtime data is fetched, not imported, so it is copied into the export byte-for-byte.
-const DATA = ['apps.json', 'events.json', 'first-screen.json', 'media.json', 'written.json', 'og.png'];
+const DATA = ['apps.json', 'events.json', 'first-screen.json', 'media.json', 'written.json', 'intake.json', 'og.png'];
 function copyData(): Plugin {
   return {
     name: 'appcaster-copy-data',

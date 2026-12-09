@@ -66,7 +66,30 @@ feed sentences. 20: text-only token cards (the brief's "20 px or larger") and pa
 - **Status**: errors only, at the top of the content with "try again"; the ordinary line
   ("live · snapshot to block …") is the small footer line `#status-line`.
 
+- **Merged item** (`feed.mjs mergePeople`/`mergedItem`, third pass): when consecutive items share app, sentence
+  and picture, there is one `.item.merged`. Up to three 32 px avatars sit side by side in `.avatars` (flex, 4 px gap).
+  The names are joined in the sentence ("A, B and C", "A, B, C and 4 more"). The sub line reads
+  "app · newest time · N people". The picture appears once. A 12 px quiet button "show the N separate
+  transactions" (`aria-expanded`) opens `.merged-rows`: rows with a 24 px avatar (`.avatar-sm`), name, time and
+  transaction link, separated by 1 px `--rule` lines.
+- **Collapsible app group** (profile "by app"): the black `.section-title.group-head` holds a full-width
+  `.group-toggle` button (min 44 px tall). It has a CSS triangle in `currentColor` that turns 90° when open, the
+  app name, and the count in `#bbb`. `.group-body` is `hidden` while collapsed. Only the first group starts open.
+- **Order line** (profile "ordered"): `.item.order` with an avatar, "{person} ordered a job from the swarm", the
+  12 px sub line "kind · time", the ask as `.ask` (14 px sans, `#333`, at most 140 characters) and a quiet
+  "transaction" link. Above it, `.made-strip` reuses the strip's `.cards`/`.card` for the apps the wallet made.
+- **Top users box** (app page): `.box` (white, 1 px `--rule`), `.box-title` 14 px mono 600, and `.top-tabs`
+  (button tabs styled like `.tab`, 44 px tall). `.top-row` is a grid of rank 24 px, avatar 32 px, name (14 px mono
+  600), count (12 px label).
+- **People switch**: a `.tabs.who-tabs` row "users | builders" above the period tabs. Builders rows reuse
+  `.person` with "N jobs" and the top kinds in `.apps-line`.
+
 ## Responsive behaviour
+
+Third pass: under 680 px `.box`, `.group-body > .quiet` and `.made-strip` lose their side borders and use 12 px
+side padding, the group toggle padding drops to 12 px (triangle at 12 px), and top-user rows keep their grid. Nothing
+scrolls sideways except the app strip (checked at 390 and 1280; the probe also checks 320 and 1440).
+
 
 - ≥ 1000 px: container 1200 px centred; four cards; feed column 680 px centred under the strip.
 - 720–999 px: three cards. < 720 px: two cards, swipe.

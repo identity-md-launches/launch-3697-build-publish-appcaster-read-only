@@ -169,8 +169,75 @@ export function describeGroup(g, apps) {
   return g;
 }
 
+/**
+ * When several people did the same thing, show it once. Consecutive transaction items with the
+ * same app, the same written sentence (the person aside) and the same picture or object become
+ * one {merged:true} item: rows (the separate items, newest first), actors (distinct wallets, in
+ * that order), the sentence with the names joined, the newest item's pictures, time and tx.
+ * Only items whose person is a wallet merge; a picture known on both sides must be the same file.
+ * Profile pages do not call this: nothing is merged across people there.
+ */
+export const NAMES_SHOWN = 3;
+function sentenceKey(g, apps) {
+  if (!g || g.kind !== 'tx' || !g.said || !g.actor || !isWallet(apps, g.actor) || g.others) return null;
+  if (!g.parts.some((p) => p && typeof p === 'object' && p.wallet === g.actor)) return null;
+  const text = g.parts.map((p) => (typeof p === 'string' ? p : p.wallet === g.actor ? '\u0000' : p.wallet ? `w:${p.wallet}` : `a:${p.app}`)).join('');
+  return `${g.app}|${(g.mints || []).length ? 'pic' : ''}|${text}`;
+}
+function pictureOf(g, media) {
+  const e = (g.mints || [])[0];
+  if (!e) return null;
+  const m = media?.[`mint:${lc(e.app)}:${mintId(e)}`];
+  return m && typeof m === 'object' && typeof m.src === 'string' && m.src ? m.src : null;
+}
+export function namesParts(actors, max = NAMES_SHOWN) {
+  const shown = actors.slice(0, max);
+  const more = actors.length - shown.length;
+  const out = [];
+  shown.forEach((a, i) => {
+    if (i > 0) out.push(i === shown.length - 1 && !more ? ' and ' : ', ');
+    out.push({ wallet: a });
+  });
+  if (more > 0) out.push(` and ${more} more`);
+  return out;
+}
+export function mergePeople(groups, apps, media) {
+  const out = [];
+  for (const g of groups || []) {
+    const prev = out[out.length - 1];
+    const key = sentenceKey(g, apps);
+    const prevKey = prev ? (prev.merged ? prev.key : sentenceKey(prev, apps)) : null;
+    const picA = prev ? pictureOf(prev.merged ? prev.rows[0] : prev, media) : null;
+    const picB = key ? pictureOf(g, media) : null;
+    if (key && prevKey === key && !(picA && picB && picA !== picB)) {
+      const m = prev.merged ? prev : {
+        ...prev, merged: true, key, rows: [prev], actors: [prev.actor],
+        events: [...prev.events], sources: [...prev.sources], base: prev.parts,
+      };
+      m.rows.push(g);
+      if (!m.actors.includes(g.actor)) m.actors.push(g.actor);
+      m.events.push(...g.events); m.sources.push(...g.sources);
+      out[out.length - 1] = m;
+      continue;
+    }
+    out.push(g);
+  }
+  for (const m of out) {
+    if (!m?.merged) continue;
+    if (m.actors.length < 2) { // one person doing it again: keep the rows apart
+      const i = out.indexOf(m);
+      out.splice(i, 1, ...m.rows);
+      continue;
+    }
+    const at = m.base.findIndex((p) => p && typeof p === 'object' && p.wallet === m.actor);
+    m.parts = [...m.base.slice(0, at), ...namesParts(m.actors), ...m.base.slice(at + 1)];
+  }
+  return out;
+}
+
 export function groupKey(g) {
   if (!g) return null;
+  if (g.merged) return `merged:${lc(g.tx)}:${g.rows.length}`;
   if (g.kind === 'launch') return `launch:${lc(g.app)}`;
   return `tx:${lc(g.tx)}:${g.events?.[0]?.logIndex ?? ''}`;
 }
@@ -238,6 +305,7 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
       h(doc, 'p', { class: 'rawline' }, ...Array.from(sentence(doc, it.parts, names).childNodes), ' · ',
         h(doc, 'span', { 'data-time': num(it.time) }, timeText(it.time, now))));
   }
+  if (it.merged) return mergedItem(doc, it, apps, media, names, now, ctx, name, site);
   const wish = /wish/i.test(String(it.events?.map((e) => e.event).join(' '))) || /made a wish/.test(partsText(it.parts, null));
   return h(doc, 'li', { class: `item${wish ? ' wish' : ''}`, 'data-key': groupKey(it) },
     h(doc, 'div', { class: 'row' },
@@ -247,6 +315,37 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
         subLine(doc, it, name, now, it.others ? `also minted for ${it.others} more ${it.others === 1 ? 'wallet' : 'wallets'}` : null))),
     mintPics(doc, it, apps, media, ctx),
     quietLinks(doc, site, name, it.tx));
+}
+
+/** A merged item: avatars side by side, the names in one sentence, the picture once, the newest time,
+ * and a disclosure that opens the separate rows, each with its transaction link. */
+function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
+  const n = it.rows.length;
+  const rows = h(doc, 'ol', { class: 'merged-rows', hidden: '' },
+    ...it.rows.map((r) => h(doc, 'li', { class: 'merged-row' },
+      avatar(doc, r.actor, 'avatar avatar-sm'),
+      h(doc, 'p', { class: 'sub' }, walletLink(doc, r.actor, names), ' · ',
+        h(doc, 'span', { 'data-time': num(r.time) }, timeText(r.time, now)),
+        txUrl(r.tx) ? ' · ' : null, txUrl(r.tx) ? link(doc, txUrl(r.tx), 'transaction', 'q', true) : null))));
+  const label = `show the ${n} separate transactions`;
+  const btn = h(doc, 'button', { type: 'button', class: 'fold more-mints merged-toggle', 'aria-expanded': 'false' }, label);
+  btn.addEventListener?.('click', () => {
+    const open = btn.getAttribute('aria-expanded') === 'true';
+    if (open) rows.setAttribute('hidden', ''); else rows.removeAttribute('hidden');
+    btn.setAttribute('aria-expanded', String(!open));
+    btn.textContent = open ? label : `hide the ${n} separate transactions`;
+  });
+  const faces = h(doc, 'span', { class: 'avatars', 'aria-hidden': 'true' },
+    ...it.actors.slice(0, NAMES_SHOWN).map((a) => avatar(doc, a)));
+  return h(doc, 'li', { class: 'item merged', 'data-key': groupKey(it) },
+    h(doc, 'div', { class: 'row' }, faces,
+      h(doc, 'div', { class: 'body' },
+        sentence(doc, it.parts, names),
+        subLine(doc, it, name, now, `${n} people`))),
+    mintPics(doc, it, apps, media, ctx),
+    site ? h(doc, 'p', { class: 'quiet' }, link(doc, site, `open ${name}`, 'q', true)) : null,
+    h(doc, 'p', { class: 'quiet more-mints-row' }, btn),
+    rows);
 }
 
 export const PICS_SHOWN = 4;

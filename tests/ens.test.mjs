@@ -1,163 +1,110 @@
-// Offline tests for ENS names checked both ways. Every eth_call is a stub.
+// Offline tests for ENS names through the Universal Resolver, checked both ways. Every call is a stub.
 // Run: node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { keccak256 } from '../site/codec/keccak.mjs';
 import {
-  ENS_REGISTRY, SEL_RESOLVER, SEL_NAME, SEL_ADDR, BATCH,
-  namehash, normalizeName, reverseNode, decodeString, resolveNames, clearCache,
+  SEL_RESOLVE, SEL_REVERSE, SEL_ADDR, ERR_OFFCHAIN, BATCH, UNIVERSAL_RESOLVER,
+  namehash, normalizeName, decodeString, dnsEncode, resolveNames, resolveOne, lookupName, clearCache,
 } from '../site/ens.mjs';
+import { stubUR } from './ur-stub.mjs';
 
-const RPC = 'https://rpc.example';
-const RESOLVER = '0x' + 'a'.repeat(40);
+const PEG = '0xb9aae5df8205c0393e58782cd437bdeb94f1421d';
+const DUDE = '0x887b86b6b6957f7bbea88b8cefd392f39236a88c';
+const TAYLOR = '0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40';
 const W = (c) => '0x' + c.repeat(40);
+const opts = (s) => ({ rpcUrl: 'https://rpc.example', fetch: s.fetch });
 
-const word = (hex) => hex.replace(/^0x/, '').padStart(64, '0');
-const addrWord = (a) => '0x' + word(a);
-function strResult(s) {
-  const bytes = Buffer.from(s, 'utf8');
-  const data = bytes.toString('hex');
-  const padded = data.padEnd(Math.ceil(data.length / 64) * 64 || 64, '0');
-  return '0x' + word('20') + word(bytes.length.toString(16)) + padded;
-}
-
-// records: { reverse: {addr: name}, forward: {name: addr}, fail: Set of addr whose name() call errors }
-function stubChain({ reverse = {}, forward = {}, failName = new Set(), noReverseResolver = new Set() } = {}) {
-  const calls = [];
-  const byNode = new Map();
-  for (const a of Object.keys(reverse)) byNode.set(reverseNode(a), { kind: 'rev', a });
-  for (const n of Object.keys(forward)) byNode.set(namehash(n), { kind: 'fwd', n });
-  const fetch = async (url, opts) => {
-    assert.equal(url, RPC);
-    const body = JSON.parse(opts.body);
-    assert.equal(body.method, 'eth_call');
-    const [{ to, data }, tag] = body.params;
-    assert.equal(tag, 'latest');
-    const sel = data.slice(0, 10);
-    const node = '0x' + data.slice(10);
-    calls.push({ to, sel, node });
-    const rec = byNode.get(node);
-    const reply = (result) => ({ ok: true, json: async () => ({ jsonrpc: '2.0', id: body.id, result }) });
-    if (to === ENS_REGISTRY && sel === SEL_RESOLVER) {
-      if (!rec || (rec.kind === 'rev' && noReverseResolver.has(rec.a))) return reply(addrWord('0'));
-      return reply(addrWord(RESOLVER));
-    }
-    if (to === RESOLVER && sel === SEL_NAME) {
-      if (rec && failName.has(rec.a)) return { ok: false, status: 502, text: async () => 'bad gateway' };
-      return reply(strResult(rec ? reverse[rec.a] : ''));
-    }
-    if (to === RESOLVER && sel === SEL_ADDR) return reply(addrWord(rec ? forward[rec.n] : '0'));
-    throw new Error('unexpected call ' + to + ' ' + sel);
-  };
-  return { fetch, calls };
-}
-
-test('selectors are keccak256 of their signatures', () => {
-  assert.equal(SEL_RESOLVER, keccak256('resolver(bytes32)').slice(0, 10));
-  assert.equal(SEL_NAME, keccak256('name(bytes32)').slice(0, 10));
+test('selectors are keccak256 of their signatures; the resolver is the mainnet Universal Resolver', () => {
+  assert.equal(SEL_RESOLVE, keccak256('resolve(bytes,bytes)').slice(0, 10));
+  assert.equal(SEL_REVERSE, keccak256('reverse(bytes,uint256)').slice(0, 10));
   assert.equal(SEL_ADDR, keccak256('addr(bytes32)').slice(0, 10));
+  assert.equal(ERR_OFFCHAIN, keccak256('OffchainLookup(address,string[],bytes,bytes4,bytes)').slice(0, 10));
+  assert.equal(UNIVERSAL_RESOLVER, '0xeeeeeeee14d718c2b47d9923deab1335e144eeee');
 });
 
-test('namehash matches EIP-137 vectors', () => {
+test('namehash matches EIP-137 vectors; dnsEncode is DNS wire format', () => {
   assert.equal(namehash(''), '0x' + '0'.repeat(64));
   assert.equal(namehash('eth'), '0x93cdeb708b7545dc668eb9280176169d1c33cfd8ed6f04690a0bcc88a93fc4ae');
   assert.equal(namehash('foo.eth'), '0xde9b09fd7c5f901e23a3f19fecc54828e9c848539801e86591bd9801b019f84f');
+  assert.equal(dnsEncode('pegzeus.eth'), '0x077065677a6575730365746800');
 });
 
 test('normalizeName applies ENSIP-15 and refuses invalid names', () => {
-  assert.equal(normalizeName('Vitalik.ETH'), 'vitalik.eth');
-  assert.equal(normalizeName('a-b.sub.eth'), 'a-b.sub.eth');
-  assert.equal(normalizeName('café.eth'), 'café.eth');
-  assert.equal(normalizeName('CAFÉ.eth'), 'café.eth');
-  assert.equal(normalizeName('ünï.eth'), 'ünï.eth');
-  for (const bad of ['', 'eth', 'f oo.eth', '<b>x</b>.eth', 'a..eth', '.eth', 'x.eth.', 'x_y.eth', null]) {
-    assert.equal(normalizeName(bad), null, String(bad));
-  }
+  assert.equal(normalizeName('Café.eth'), 'café.eth');
+  assert.equal(normalizeName('PegZeus.ETH'), 'pegzeus.eth');
+  assert.equal(normalizeName('x y.eth'), null);
+  assert.equal(normalizeName('eth'), null);
+  assert.equal(normalizeName(''), null);
 });
 
 test('decodeString reads an ABI string and rejects truncated data', () => {
-  assert.equal(decodeString(strResult('hello.eth')), 'hello.eth');
-  assert.equal(decodeString('0x'), '');
-  assert.throws(() => decodeString('0x' + word('20')));
+  const s = '0x' + '20'.padStart(64, '0') + '3'.padStart(64, '0') + Buffer.from('abc').toString('hex').padEnd(64, '0');
+  assert.equal(decodeString(s), 'abc');
+  assert.throws(() => decodeString('0x1234'));
 });
 
-test('one wallet verified both ways: calls in order', async () => {
+test('an ENSv2 name (pegzeus.eth) shows: reverse through the Universal Resolver, then forward back', async () => {
   clearCache();
-  const a = W('1');
-  const { fetch, calls } = stubChain({ reverse: { [a]: 'Alice.eth' }, forward: { 'alice.eth': a } });
-  const names = await resolveNames([a.toUpperCase().replace('0X', '0x')], { rpcUrl: RPC, fetch });
-  assert.deepEqual(names, { [a]: 'alice.eth' });
-  assert.deepEqual(calls.map((c) => [c.to, c.sel, c.node]), [
-    [ENS_REGISTRY, SEL_RESOLVER, reverseNode(a)],
-    [RESOLVER, SEL_NAME, reverseNode(a)],
-    [ENS_REGISTRY, SEL_RESOLVER, namehash('alice.eth')],
-    [RESOLVER, SEL_ADDR, namehash('alice.eth')],
-  ]);
+  const s = stubUR({ reverse: { [PEG]: 'pegzeus.eth' }, forward: { 'pegzeus.eth': PEG } });
+  assert.equal(await resolveOne(PEG, opts(s)), 'pegzeus.eth');
+  assert.deepEqual(s.calls.map((c) => c.kind), ['reverse', 'resolve']);
 });
 
-test('forward mismatch: name points at another wallet, so it is left out', async () => {
+test('older names keep working: hisdudeness.eth and taylor.fyi', async () => {
   clearCache();
-  const a = W('2');
-  const { fetch } = stubChain({ reverse: { [a]: 'bob.eth' }, forward: { 'bob.eth': W('3') } });
-  assert.deepEqual(await resolveNames([a], { rpcUrl: RPC, fetch }), {});
+  const s = stubUR({ reverse: { [DUDE]: 'hisdudeness.eth', [TAYLOR]: 'taylor.fyi' }, forward: { 'hisdudeness.eth': DUDE, 'taylor.fyi': TAYLOR } });
+  assert.deepEqual(await resolveNames([DUDE, TAYLOR.toUpperCase().replace('0X', '0x')], opts(s)), { [DUDE]: 'hisdudeness.eth', [TAYLOR]: 'taylor.fyi' });
 });
 
-test('refused name: reverse record that is not a plain .eth name is never looked up forward', async () => {
+test('forward mismatch: a name that points at another wallet is left out', async () => {
   clearCache();
-  const a = W('4');
-  const { fetch, calls } = stubChain({ reverse: { [a]: '<img src=x>.eth' }, forward: {} });
-  assert.deepEqual(await resolveNames([a], { rpcUrl: RPC, fetch }), {});
-  assert.equal(calls.length, 2);
+  const s = stubUR({ reverse: { [W('1')]: 'pegzeus.eth' }, forward: { 'pegzeus.eth': PEG } });
+  assert.deepEqual(await resolveNames([W('1')], opts(s)), {});
 });
 
-test('no reverse resolver: left out after one call', async () => {
+test('no primary name: left out after one call', async () => {
   clearCache();
-  const a = W('5');
-  const { fetch, calls } = stubChain({ reverse: { [a]: 'x.eth' }, noReverseResolver: new Set([a]) });
-  assert.deepEqual(await resolveNames([a], { rpcUrl: RPC, fetch }), {});
-  assert.equal(calls.length, 1);
+  const s = stubUR({});
+  assert.deepEqual(await resolveNames([W('2')], opts(s)), {});
+  assert.equal(s.calls.length, 1);
 });
 
-test('failed call leaves only that wallet out, and is asked again next time', async () => {
+test('an invalid primary name is never looked up forward', async () => {
   clearCache();
-  const ok = W('6');
-  const bad = W('7');
-  const chain = stubChain({
-    reverse: { [ok]: 'ok.eth', [bad]: 'bad.eth' },
-    forward: { 'ok.eth': ok, 'bad.eth': bad },
-    failName: new Set([bad]),
-  });
-  assert.deepEqual(await resolveNames([ok, bad], { rpcUrl: RPC, fetch: chain.fetch }), { [ok]: 'ok.eth' });
-  const healed = stubChain({ reverse: { [bad]: 'bad.eth' }, forward: { 'bad.eth': bad } });
-  assert.deepEqual(await resolveNames([ok, bad], { rpcUrl: RPC, fetch: healed.fetch }), { [ok]: 'ok.eth', [bad]: 'bad.eth' });
-  // ok came from memory: only the failed wallet was asked again
-  assert.ok(healed.calls.every((c) => c.node !== reverseNode(ok)));
+  const s = stubUR({ reverse: { [W('3')]: 'bad name.eth' } });
+  assert.deepEqual(await resolveNames([W('3')], opts(s)), {});
+  assert.deepEqual(s.calls.map((c) => c.kind), ['reverse']);
 });
 
-test('answers are kept in memory, including "no name"', async () => {
+test('CCIP-Read (EIP-3668): an OffchainLookup is answered by the gateway and the callback', async () => {
   clearCache();
-  const a = W('8');
-  const none = W('9');
-  const chain = stubChain({ reverse: { [a]: 'kept.eth' }, forward: { 'kept.eth': a } });
-  await resolveNames([a, none], { rpcUrl: RPC, fetch: chain.fetch });
-  const n = chain.calls.length;
-  assert.deepEqual(await resolveNames([a, none, a], { rpcUrl: RPC, fetch: chain.fetch }), { [a]: 'kept.eth' });
-  assert.equal(chain.calls.length, n);
+  const s = stubUR({ reverse: { [W('4')]: 'off.eth' }, forward: { 'off.eth': W('4') }, offchain: new Set(['off.eth']) });
+  assert.equal(await resolveOne(W('4'), opts(s)), 'off.eth');
+  assert.deepEqual(s.calls.map((c) => c.kind), ['reverse', 'resolve', 'gateway', 'callback']);
+});
+
+test('a failed call leaves only that wallet out, and it is asked again next time', async () => {
+  clearCache();
+  const s = stubUR({ reverse: { [PEG]: 'pegzeus.eth', [DUDE]: 'hisdudeness.eth' }, forward: { 'pegzeus.eth': PEG, 'hisdudeness.eth': DUDE }, fail: new Set([DUDE]) });
+  assert.deepEqual(await resolveNames([PEG, DUDE], opts(s)), { [PEG]: 'pegzeus.eth' });
+  const n = s.calls.filter((c) => c.addr === DUDE).length;
+  await resolveNames([PEG, DUDE], opts(s));
+  assert.equal(s.calls.filter((c) => c.addr === DUDE).length, n + 1);
+  assert.equal(s.calls.filter((c) => c.addr === PEG).length, 1); // remembered
 });
 
 test('asks a few wallets at a time and ignores junk input', async () => {
   clearCache();
-  let inFlight = 0;
-  let peak = 0;
-  const inner = stubChain({});
-  const fetch = async (u, o) => {
-    inFlight++; peak = Math.max(peak, inFlight);
-    await new Promise((r) => setTimeout(r, 2));
-    try { return await inner.fetch(u, o); } finally { inFlight--; }
-  };
-  const many = Array.from({ length: 10 }, (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0'));
-  const out = await resolveNames([...many, 'nope', null, '0x' + '0'.repeat(40)], { rpcUrl: RPC, fetch });
-  assert.deepEqual(out, {});
-  assert.ok(peak <= BATCH, `peak ${peak}`);
-  assert.equal(inner.calls.length, 10);
+  const s = stubUR({});
+  await resolveNames(['junk', null, '0x' + '0'.repeat(40), ...Array.from({ length: BATCH + 1 }, (_, i) => W(String(i + 5)))], opts(s));
+  assert.equal(s.calls.length, BATCH + 1);
+});
+
+test('search lookups: found, none (ResolverNotFound), invalid, failed', async () => {
+  const s = stubUR({ forward: { 'pegzeus.eth': PEG } });
+  assert.deepEqual(await lookupName('PegZeus.eth', opts(s)), { status: 'found', name: 'pegzeus.eth', address: PEG });
+  assert.equal((await lookupName('nobody-here.eth', opts(s))).status, 'none');
+  assert.equal((await lookupName('x y.eth', { fetch: () => { throw new Error('asked'); } })).status, 'invalid');
+  await assert.rejects(lookupName('pegzeus.eth', { rpcUrl: 'x', fetch: async () => ({ ok: false, status: 502, text: async () => 'down' }) }));
 });

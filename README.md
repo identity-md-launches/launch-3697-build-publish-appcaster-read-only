@@ -35,7 +35,67 @@ price.
   - The CSP in `index.html` allows scripts, styles and fonts only from the site itself, and
     images and `fetch` over `https:`. The live read uses `https://rpc.mevblocker.io` and `https://api.imd.fun`.
 
-## The polish pass (this job)
+## The third pass (this job)
+
+Feed, sentences, pictures, search and the people tabs work as before. The site stays at the same address. What changed:
+
+1. **Names come from the ENS Universal Resolver, checked both ways** (`site/ens.mjs`). A wallet's primary name is
+   read with `reverse(bytes,uint256)` (coin type 60) on the mainnet Universal Resolver
+   `0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`. That name is then resolved forwards with `resolve(bytes,bytes)`
+   (DNS-encoded name, `addr(bytes32)`), and it is shown only when it points back at the same wallet. EIP-3668
+   CCIP-Read is followed (`OffchainLookup` → gateway → callback, at most 4 rounds, https gateways only).
+   `ResolverNotFound`, `ResolverNotContract`, `UnsupportedResolverProfile`, `ResolverError` and
+   `ReverseAddressMismatch` count as "no name". Any other failure leaves that wallet out, and it is asked again later.
+   Search uses the same forward lookup. Checked live from this machine (read-only `eth_call`s to `rpc.mevblocker.io`):
+   `0xb9aa…421d` → **pegzeus.eth** (a name the old registry-only code could not find), `0x887b…a88c` →
+   hisdudeness.eth, `0xfe35…4c40` → taylor.fyi. In the browser, the profile `h1` reads pegzeus.eth and the search
+   "pegzeus.eth" opens `#/profile/0xb9aa…421d`.
+2. **Several people doing the same thing show once** (`mergePeople`, `site/feed.mjs`). Consecutive transaction items
+   merge when they have the same app, the same written sentence apart from the person, and the same picture
+   (a cached picture known on both sides must be the same file). The merged item shows up to three avatars side
+   by side and the names in one sentence: "pawai.eth, hisdudeness.eth and 0x84f4…8ada opened door 8 of Swarmvent
+   Calendar and took its picture", or "…, C and 4 more" past three. It shows the picture once and the newest time.
+   A button "show the N separate transactions" (`aria-expanded`) opens the separate rows, each with its avatar,
+   name, time and transaction link. This applies to home and app pages. Profiles never merge. One person doing
+   the same thing twice in a row stays as separate rows.
+3. **Profile "by app": collapsible groups.** Each black header is a button (`aria-expanded`/`aria-controls`) with
+   the app name and count. Groups start collapsed except the first. A group's rows are built the first time it is
+   opened. Open/closed choices survive background redraws. Inside a group there are quiet links to "all N in {app}"
+   and the "{app} app page".
+4. **Profile "ordered"** (`#/profile/<a>?view=ordered`, `site/orders.mjs`). These are the jobs the address ordered
+   from the swarm through the imd Intake contract `0xa43e6F75ee006411F79Ac1C84120606C2330DE82` (Sourcify-verified;
+   `Requested` and `Paid`; deployed in block 26,164,897). The tab appears only when the address has orders. Each line
+   reads "{person} ordered a job from the swarm", with the time and a transaction link. When the `Requested` body
+   can be read, the line also shows the kind and the first 140 characters of the ask as a text node. Kinds:
+   `goal.start` → goal, `job.open` with skill `build-website` → new site, `job.continue` with that skill → change
+   to a site; also new app (`launch.open`), job, follow-up job, workflow, oracle question. The asset and the amount
+   are never decoded, stored or shown. At the top are cards of the apps this wallet is the known maker of (the
+   existing `makerOf` rule: changeme and fivewords for 0xb9aa…421d). Orders appear only here and in builders,
+   never in the home feed.
+   Data: `site/intake.json` (`node scripts/intake.mjs`, 1,191 orders, one per transaction, blocks
+   26,164,897–26,589,875; 35 of the 84 payers have code and are marked as contracts). The browser then reads
+   newer Intake logs live (at most 12 windows of 10,000 blocks) and keeps the snapshot if that read fails.
+5. **"← all apps"** on a profile's single-app history goes to `?view=apps`.
+6. **App page "top users"**: the ten wallets with the most events in that app, with tabs for last week, last
+   month and all time, counted from now (ARIA tabs, ← / → keys). Wallets only, using the same rule as people.
+   Each row shows the avatar and the ENS name, linking to the profile.
+7. **People: users / builders switch** (`#/people?who=builders&period=…`). Builders are wallets ranked by the
+   orders they placed in the period, from the same Intake data. Payers with code, app contracts and known
+   contracts are never ranked. Each row shows the count ("5 jobs") and its top kinds. No amounts. The four
+   period tabs apply to both.
+8. **Search ignores late answers** (`site/search.mjs`). Every typed change, submit and route change bumps a
+   counter. An ENS answer (or failure) whose number is no longer current is dropped: it is not shown and the
+   page does not navigate. This is unit-tested with a slow "old.eth" answer that resolves after "new.eth" was
+   searched.
+
+**Left out or limited:**
+- New payers that first appear in the live Intake read (after the snapshot) are not checked with `eth_getCode` in
+  the browser. Until `scripts/intake.mjs` is rerun they can show in builders, unless they are an app or a known contract.
+- Orders placed through `Paid` (off-chain quotes) have no body on chain, so they show without a kind or ask text.
+- Order times for live-read blocks come from `eth_getBlockByNumber` (up to 40 blocks). Any others are estimated
+  at 12 s per block.
+
+## The polish pass (previous job)
 
 Same data, snapshot, live read, routes and address; no new pages. What changed:
 
@@ -246,6 +306,7 @@ node scripts/snapshot.mjs                    # site/events.json (eth_getLogs, <=
 node scripts/cache-media.mjs                 # site/media/*.webp + site/media.json
 node scripts/backfill.mjs --app 0x… [--abi file.json] [--rpc URL]   # add one app's ABI and its logs to the existing snapshot
 node scripts/contracts.mjs [--rpc URL]       # site/contracts.mjs: non-app contracts that are never people (eth_getCode)
+node scripts/intake.mjs [--rpc URL]          # site/intake.json: jobs ordered through the Intake contract (no amounts)
 node scripts/first-screen.mjs                # site/first-screen.json (first paint; rerun after any apps/written/events change)
 node scripts/og.mjs                          # site/og.png share card
 npm run build
@@ -271,6 +332,44 @@ before the first paint.
   JSON has a trailing comma now show their name and description instead of raw JSON (`parseJsonLoose`).
 
 ## Validation (run on this machine for this job)
+
+Third pass (after the last source change):
+- `npm ci`; `npm run typecheck` (tsc --noEmit): passes. `npm run build`: passes; `dist/` rebuilt with relative
+  URLs and now includes `intake.json` (406 kB) and the lazy `orders-*.js` chunk.
+- `npm test`: 92 tests, 88 pass, 4 fail. The 4 are the same old data-script failures (`catalogue.test.mjs` ×2,
+  `events.test.mjs` ×1, `media.test.mjs` ×1 with `sharp` installed). They failed the same way before this job.
+  `tests/ens.test.mjs` was rewritten against a Universal Resolver stub (`tests/ur-stub.mjs`). It covers reverse
+  then forward, forward mismatch, no primary name, an invalid primary name, a CCIP-Read round trip, a failure
+  asked again, batching, and search outcomes. The new `tests/third-pass.test.mjs` (10 tests) covers merging (three
+  wallets → one sentence, "and 4 more", a different door or a different picture keeps rows apart, one person alone
+  stays apart), Intake decoding (kinds, 140 characters, no asset or amount keys, the bundled `intake.json` shape),
+  builders (wallets only, ordered by count), top users (10, period, wallets only), routes (`view=ordered`,
+  `who=builders`, "← all apps" href), and the stale search answer.
+- Live ENS from Node (read-only): pegzeus.eth, hisdudeness.eth, taylor.fyi and arnab.eth resolve both ways. A
+  made-up name gives "none", and "x y.eth" gives "invalid".
+- Playwright + Chromium (headless shell, with missing system libraries unpacked into a folder outside the
+  repository) on `dist/`, served under `/sub/` with live network, at 390×844 and 1280×844:
+  - Home has 3 merged items. "show the 4 separate transactions" opens 4 rows with 4 etherscan links.
+  - `#/profile/0xb9aa…421d` has the `h1` "pegzeus.eth" and the tabs latest | by app | ordered. "ordered" shows
+    42 orders and 2 maker cards (changeme, fivewords). The first line reads "pegzeus.eth ordered a job from the
+    swarm · goal · 2d ago · Swarmpedia rec-test-1 add imd.fun …".
+  - `#/profile/0x887b…a88c?view=apps` has 20 groups, only the first open. A click opens the second (6 rows) and a
+    second click closes it.
+  - "← all apps" goes to `?view=apps` with "by app" selected.
+  - The Swarmvent app page lists 9 top users for last week and 10 for all time ("1 hisdudeness.eth 30 events").
+    It has 6–7 merged items.
+  - People → builders shows 2 wallets for last week (pegzeus.eth, 5 jobs; Node agrees: 2 non-contract payers)
+    and 49 for all time.
+  - The search "pegzeus.eth" opens its profile.
+  - No sideways overflow on any of these routes at either width. No page errors.
+  - A first run of the search step timed out once while the public RPC was rate-limiting the test's many ENS
+    calls. A rerun navigated in under 2 s.
+- Design probe `taste.mjs --out test/scratch/taste`: the first run was 15/16. "chrome" flagged the overlapping
+  avatars of merged items (border plus a box-shadow). They now sit side by side with a 4 px gap, without a shadow.
+  After the rebuild: 16/16. The 390 screenshot shows the top bar, search, the strip, the feed title and a merged
+  Swarmvent item with live ENS names.
+
+Earlier passes:
 
 Revision 3 run (after the last source change):
 - `npm ci`, `npm run typecheck` (tsc --noEmit): passes. `npm run build`: passes; `dist/` rebuilt, relative URLs.
@@ -340,6 +439,21 @@ Earlier run (polish pass, kept for the record):
   The 390 screenshot shows the top bar, search, the strip and the first feed item on the first screen.
 
 ## Better Interface review
+
+Third pass (source + Playwright at 390/1280 + probe 16/16):
+- Accessibility: group headers are native buttons with `aria-expanded`/`aria-controls`
+  (`site/views.mjs` renderProfile). Top users use ARIA tabs with `aria-selected`, roving `tabindex` and arrow keys
+  (`topUsersBox`). The merged-item disclosure is a native button that keeps focus. Merged avatars are
+  `aria-hidden` because the names are in the sentence. Header and tab targets are at least 44 px tall.
+- Layout: the new rows use grid/flex with `min-width: 0` and `overflow-wrap: anywhere`, with no sideways overflow
+  at 390 and 1280. Under 680 px the boxes go full-bleed like the feed.
+- Writing: "{person} ordered a job from the swarm" puts the person first. Empty states say what is missing
+  ("no one ordered a job in the last week", "reading orders…", "could not read the orders right now").
+- Typography: no new sizes or faces. Ask text uses 14 px sans; labels use 12 px mono.
+- Colour: no new tokens. The open/closed triangle uses `currentColor`, and the state is also in `aria-expanded`.
+- UI: finding fixed: overlapping avatars with border plus shadow (probe "chrome", `site/style.css` `.avatars`).
+Limitations: no screen reader was run, and contrast was only measured by the probe.
+
 
 Coverage: all six domains, checked in source and in the rendered export (Playwright screenshots at 390,
 1280, 1440 and 2500 px).

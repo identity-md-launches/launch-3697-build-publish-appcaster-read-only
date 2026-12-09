@@ -6,7 +6,8 @@ import { buildFeed, overlayWritten, launchGroups } from '../site/home.mjs';
 import { groupFeed, isWallet, partsText, legacyStart } from '../site/feed.mjs';
 import { launchTitle } from '../site/names.mjs';
 import { rankPeople, profileData, appData } from '../site/views.mjs';
-import { normalizeName, lookupName, namehash, ENS_REGISTRY, SEL_RESOLVER, SEL_ADDR } from '../site/ens.mjs';
+import { normalizeName, lookupName } from '../site/ens.mjs';
+import { stubUR } from './ur-stub.mjs';
 import { fillMint } from '../site/mint-picture.mjs';
 
 const R = (f) => JSON.parse(readFileSync(new URL(`../site/${f}`, import.meta.url)));
@@ -83,16 +84,8 @@ test('legacy ?page=N starts at the group holding the old page\'s first row', () 
 
 test('ENSIP-15: café.eth normalizes and resolves; invalid and unresolved names are told apart', async () => {
   assert.equal(normalizeName('Café.eth'), 'café.eth');
-  const RES = '0x' + 'a'.repeat(40); const OWNER = '0xf138984bd659edd8de38fb2febedae8bed5e0255';
-  const word = (a) => '0x' + a.replace(/^0x/, '').padStart(64, '0');
-  const fetch = async (_u, o) => {
-    const b = JSON.parse(o.body); const { to, data } = b.params[0];
-    const node = '0x' + data.slice(10); const known = node === namehash('café.eth');
-    const r = (result) => ({ ok: true, json: async () => ({ jsonrpc: '2.0', id: b.id, result }) });
-    if (to === ENS_REGISTRY && data.startsWith(SEL_RESOLVER)) return r(word(known ? RES : '0'));
-    if (to === RES && data.startsWith(SEL_ADDR)) return r(word(OWNER));
-    throw new Error('unexpected');
-  };
+  const OWNER = '0xf138984bd659edd8de38fb2febedae8bed5e0255';
+  const { fetch } = stubUR({ forward: { 'café.eth': OWNER } });
   assert.deepEqual(await lookupName('café.eth', { rpcUrl: 'x', fetch }), { status: 'found', name: 'café.eth', address: OWNER });
   assert.equal((await lookupName('nobody-here.eth', { rpcUrl: 'x', fetch })).status, 'none');
   assert.equal((await lookupName('x y.eth', { rpcUrl: 'x', fetch: () => { throw new Error('asked'); } })).status, 'invalid');
