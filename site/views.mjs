@@ -280,6 +280,41 @@ export const APP_FILTERS = [
 const WEEK_S = 7 * 24 * 3600;
 const HIDDEN_EV = ['Approval', 'ApprovalForAll', 'Transfer', 'BatchMetadataUpdate', 'MetadataUpdate'];
 
+const PREP = new Set(['on', 'in', 'of', 'at', 'from', 'to', 'for', 'with', 'through', 'into', 'after', 'by', 'about']);
+const DET = new Set(['a', 'an', 'the', 'its', 'their', 'his', 'her', 'this', 'that']);
+const VALUE = new Set(['symbol', 'guess', 'quantity', 'word', 'text', 'wish', 'plies']); // values, not things counted
+const PARTICLE = new Set(['out', 'up', 'off', 'back', 'down']); // "paid out day {day}" -> "paid out a day"
+const article = (w) => (/^(?:[aeiou]|hour)/i.test(w) ? 'an' : 'a');
+/** A written template as a form for "what people do here": no actor, no app, no values, no ellipses. */
+export function formText(t) {
+  const s = String(t ?? '')
+    .replace(/^\s*\{app\}\s*:?\s*/, '')                       // "{app} started …", "{app}: a rebuild …"
+    .replace(/\bthe\s+\{app\}\s+(?=[a-z])/g, 'the ')          // "through the {app} pool" -> "through the pool"
+    .replace(/\s*\b(?:on|in|of|at|from|to|for|with|through|into)?\s*(?:the\s+)?\{app\}/g, '')
+    .replace(/^\s*\{\w+\}\s+/, '')                            // the actor: a form names nobody
+    .replace(/\s*:.*$/, '')                                    // ": {wish}", ": the swarm is painting it"
+    .replace(/\s*[“"]\{\w+\}[”"]/g, '')                        // the word “{word}”
+    .replace(/#\{/g, '{');
+  const tok = s.split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < tok.length; i++) {
+    const m = /^\{(\w+)\}$/.exec(tok[i]);
+    if (!m) { out.push(tok[i]); continue; }
+    const prev = out[out.length - 1];
+    if (prev && PREP.has(prev.toLowerCase())) {              // "to {subscriber}", "after {plies} moves", "of #{id}"
+      out.pop();
+      if (tok[i + 1] && !PREP.has(tok[i + 1].toLowerCase()) && !/^\{/.test(tok[i + 1])) i++;
+      continue;
+    }
+    if (!prev || VALUE.has(m[1]) || /ed$/i.test(prev)) continue; // "guessed {guess}", "forged #{id}"
+    let at = out.length - 1;                                   // start of the noun phrase: "Keel Note", "burn job"
+    while (at > 0 && (/^[A-Z]/.test(out[at - 1]) || (at === 2 && !PARTICLE.has(out[1].toLowerCase()))) && !DET.has(out[at - 1].toLowerCase()) && !PREP.has(out[at - 1].toLowerCase())) at--;
+    if (!DET.has((out[at - 1] || '').toLowerCase())) out.splice(at, 0, article(out[at]));
+  }
+  while (out.length && PREP.has(out[out.length - 1].toLowerCase())) out.pop();
+  return out.join(' ').replace(/\s+([,.])/g, '$1').trim();
+}
+
 /** Each written sentence form of an app (its event templates) with its count this week. */
 export function sentenceForms(c, addr, feed) {
   const tpl = c.apps[addr]?.templates || {};
@@ -290,10 +325,15 @@ export function sentenceForms(c, addr, feed) {
     if (!isMint(e) && !tpl[e.event]) continue;
     counts.set(key, (counts.get(key) || 0) + 1);
   }
-  const form = (t) => String(t).replace(/\s*\b(?:on|in|of|at|from|to|for|with|through|into)?\s*(?:the\s+)?\{app\}/g, '')
-    .replace(/\{[A-Za-z0-9_]+\}/g, '…').replace(/\s+/g, ' ').trim();
-  return [...counts.entries()].map(([ev, n]) => ({ ev, n, text: ev === '#mint' ? '… minted #…' : form(tpl[ev]) }))
-    .sort((x, y) => y.n - x.n).slice(0, 8);
+  // Two events can share one form ("made a wish"): one row, counts summed.
+  const merged = new Map();
+  for (const [ev, n] of counts) {
+    const text = ev === '#mint' ? 'minted a token' : formText(tpl[ev]);
+    if (!text) continue;
+    const row = merged.get(text);
+    if (row) row.n += n; else merged.set(text, { ev, n, text });
+  }
+  return [...merged.values()].sort((x, y) => y.n - x.n).slice(0, 8);
 }
 
 export function renderApp(root, state, addr, pageNo = 1) {
@@ -425,7 +465,7 @@ export function appRow(doc, c, r) {
   const src = [r.addr, ...(r.contracts || [])].map((x) => previewOf(x, c.apps[x], c.media)).find(Boolean) || null;
   const line = cleanDesc(r.app?.description, r.name, r.app?.name, r.app?.launchSlug);
   return h(doc, 'li', { class: 'app-row' },
-    src ? h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, '')) : h(doc, 'span', { class: 'shot-sm none', 'aria-hidden': 'true' }),
+    src ? h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, '')) : null,
     h(doc, 'div', { class: 'app-row-body' },
       h(doc, 'a', { href: `#/app/${r.addr}`, class: 'name nm' }, appIcon(doc, c.apps, r.addr), h(doc, 'span', null, r.name)),
       line ? h(doc, 'p', { class: 'line' }, line) : null,
@@ -712,7 +752,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     const gsrc = previewOf(g.app, gapp, c.media);
     const gline = cleanDesc(gapp.description, name, gapp.name, gapp.launchSlug);
     const btn = h(doc, 'button', { type: 'button', class: 'group-toggle app-row', 'aria-expanded': String(open), 'aria-controls': bodyId },
-      gsrc ? h(doc, 'span', { class: 'shot-sm' }, img(doc, gsrc, '')) : h(doc, 'span', { class: 'shot-sm none', 'aria-hidden': 'true' }),
+      gsrc ? h(doc, 'span', { class: 'shot-sm' }, img(doc, gsrc, '')) : null,
       h(doc, 'span', { class: 'app-row-body' },
         h(doc, 'span', { class: 'name nm' }, appIcon(doc, c.apps, g.app), h(doc, 'span', null, name)),
         gline ? h(doc, 'span', { class: 'line' }, gline) : null),

@@ -120,9 +120,19 @@ scrolls sideways except the app strip (checked at 390 and 1280; the probe also c
   drawn with `attr(data-l)`, swarm mark SVG); feed `.item` cards with a 32px `.row-mark`, `.tag` ("swarm", "app"),
   `.who-swarm` 4px left edge; `.chips`/`.chip` filters (buttons with `aria-pressed`, or links on `#/apps`);
   `.box` side boxes with `.top-list` rows, `.thumbs` 3-column square grid, `.facts` definition list; `.app-row`
-  (96×60 screenshot, icon + name, one line, `.chip-sm` site / sentences, weekly count) used on `#/apps` and as the
+  (96×60 screenshot only when the app has a site picture, otherwise no slot at all and the icon starts at the row's
+  8px padding; icon + name, one line, `.chip-sm` site / sentences, weekly count) used on `#/apps` and as the
   profile's group toggle; `.jobs` list (kind tag, time, ask, tx); skeleton `.skel` with a shimmer only when motion
   is allowed.
+- **Name alignment:** `.nm` is `inline-flex` with `align-items: baseline` and `vertical-align: baseline`, so a
+  14px mono name shares the 16px sentence's baseline; its `.mark` has `align-self: center`, centred on the name's
+  line. The pair never splits (`white-space: nowrap`); timestamps (`[data-time]`) never break either.
+- **Quiet links** (`.q`: "transaction", "open {app}", "the job"): 12px mono in `--mute` #555, no underline and no
+  border; hover turns them ink #000.
+- **"What people do here"** rows are sentence forms without actor, app or values ("made a wish", "a version was
+  proven built"); events whose forms read the same are one row with their counts summed.
 - **Responsive:** home and app page are one centred 600px column; at ≥1100px a 320px side column is added (sticky
-  on home); below 1100px it follows the feed. Below 720px the search moves to its own row under the logo and nav,
+  on home); below 1100px it follows the feed. Views (`.home > .view`: apps, profile, people) span `main.home`'s
+  grid and are centred at 600px; the app view (`.home > .view.app-view`) is 944px wide (600 + 24 + 320) so its
+  head spans both columns and its feed keeps 600px beside the 320px side. Below 720px the search moves to its own row under the logo and nav,
   app heads stack, app rows hide their weekly count; below 380px the wordmark hides and the mark stays.

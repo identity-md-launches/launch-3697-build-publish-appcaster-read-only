@@ -113,6 +113,57 @@ the page says, counts say wallets; typography — IBM Plex Mono for names/labels
 sentences, sizes 11/12/14/16/20/24; colors — black/white with #BFE3FF accent only; UI — empty parts left out,
 skeleton, hover states. Not measured: contrast ratios beyond the probe's check, screen-reader output.
 
+## Revision 5: findings from the review of the UX pass
+
+Each finding was reproduced in Chromium (Playwright) on the built `dist/` before it was changed.
+
+- **App page columns (high), fixed.** Reproduced at 1440: feed 256px at x=248, side 320px, page ending at x=848.
+  The cause was not only the 760px `.view` cap. Every view sits inside `main.home`, the home's own grid
+  (600px + 320px at ≥1100px), so each view landed in its 600px first column, and the app page's 600+320 grid had
+  to fit into it. Fix (`site/style.css`, home section): `.home > .view { grid-column: 1 / -1; max-width: var(--feed);
+  margin: auto }` and `.home > .view.app-view { max-width: calc(var(--feed) + var(--side) + 24px) }` (944px). Now at
+  1440: view 944px at x=248, feed 600px, side 320px at x=872, the four filter chips on one line. At 1280: feed 600,
+  side 320. Other views keep their 600px width, now centred instead of sitting left of an empty column.
+- **"What people do here" (medium), fixed.** Reproduced: `… made a wish: …` twice (Contributed and ReceiptMinted
+  share a template), `… minted #…`. New `formText` (`site/views.mjs`) drops the actor, the app, values (`{wish}`,
+  `{word}`, `{guess}`…) and everything after a colon, and turns `round {round}` into "a round". Rows whose text is
+  the same are merged and their counts summed. changeme now reads: made a wish (10 this week), minted a token (5),
+  a version was proven built (4), the swarm rebuilt (4), sent a round of wishes to the swarm to rebuild the site
+  (4). A test runs every template in the catalogue and checks that no form contains `{`, `}`, `…` or `:`.
+- **Empty screenshot slot (medium), fixed.** Reproduced on `#/apps` (IMDuel Token, Paper Route, Hamster Vault: name
+  117px from the row edge, behind a blank 96px slot) and in profile group headers. `appRow` and the group toggle now
+  render no slot without a picture. The name now starts 9px from the row edge (8px padding + 1px border).
+- **Name below the baseline (low), fixed.** `.nm` is now `align-items: baseline; vertical-align: baseline`, with
+  `.nm > .mark { align-self: center }`. Measured on the first six home sentences at 1280 and 1440: the
+  name's baseline and the sentence's baseline differ by 0px, and the mark's centre equals the name's centre. At 390,
+  one name wraps to the next line as a unit with its mark, so a baseline difference there is the line break.
+- **Grey underlined quiet links (low), fixed.** `.q` has no border; colour `--mute` #555 (contrast check passed),
+  hover ink. Computed: `border-bottom-width 0px`, `text-decoration none`.
+- Also: the design probe's layout check found a "3d ago" broken across two lines in a raw line at 390, overlapping
+  the app name. Timestamps (`[data-time]`) are now `white-space: nowrap`.
+
+Validation for this revision (this machine):
+- `npm run typecheck` → exit 0. `npm run build` → exit 0.
+- `npm test` → 108 tests, 100 pass, 8 fail. Before this revision's changes, the same 8 tests fail on the
+  previous commit. They are the 4 old data-script failures and 4 that assert wording the UX pass changed
+  (listed above). New `tests/sixth-pass.test.mjs` (4 tests, all pass): sentence forms, merging, no empty slot,
+  CSS rules.
+- Playwright/Chromium on `dist/` at 1440×900, 1280×900 and 390×844, on `#/app/<changeme>`, `#/apps`, `#/` and
+  `#/profile/<wallet>?view=apps`. The measurements above come from this run. No horizontal overflow, no page
+  errors. In the last run, the live read to `https://rpc.mevblocker.io` failed CORS through this machine's
+  filtering proxy and logged console errors. That is this machine's network, not the page. The earlier run of the
+  same script logged none.
+- Design probe `taste.mjs` (320/390/1440): render, layout, targets, contrast, tracking, type-sizes, type-faces,
+  glyphs, slogans, repetition, copy-budget, chrome, motion and share pass. Two checks fail:
+  - **casing:** flags the 11px uppercase labels ("78 this week", "most active this week"), which brief point 14
+    asks for.
+  - **eyebrows:** flags a feed item's "1d ago" sub line above its text card, which is item metadata, not a kicker.
+  Both are kept, and this revision does not change either. The 390 screenshot shows the header, the app strip,
+  the feed title, the filter chips and the first feed item.
+- Better Interface (layout, typography, UI): the app page layout now matches brief 17. Writing: form rows no
+  longer print placeholder stubs. Typography: names share the sentence baseline. UI: no empty slot and no
+  underlined grey links. No screen-reader output was checked.
+
 ## The third pass
 
 Feed, sentences, pictures, search and the people tabs work as before. The site stays at the same address. What changed:
