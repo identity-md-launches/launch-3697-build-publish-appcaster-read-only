@@ -341,7 +341,7 @@ svg.mark { vertical-align: middle; }
 /* views (app, apps, profile, people) sit in main.home too: they span its columns, centred, 600px wide;
    the app page holds its own 600px feed and 320px side, so it takes both columns' width */
 .home > .view { grid-column: 1 / -1; width: 100%; max-width: var(--feed); margin-left: auto; margin-right: auto; }
-.home > .view.app-view { max-width: calc(var(--feed) + var(--side) + 24px); }
+.home > .view.app-view, .home > .view.people-view { max-width: calc(var(--feed) + var(--side) + 24px); }
 @media (min-width: 1100px) {
   .home { grid-template-columns: minmax(0, var(--feed)) var(--side); }
   .home > .side { position: sticky; top: 16px; }
@@ -492,9 +492,12 @@ svg.mark { vertical-align: middle; }
 .item.wish { background: #fff; }
 .wish-card { margin: 12px 0 0; padding: 12px 16px; background: var(--blue); font: var(--fs-m)/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* footer row: open {app} · transaction · request transaction · show the N separate transactions */
-.item .quiet { margin: 12px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+/* one row at every width: when the labels are longer than the row (a merged item at 390) each one
+   wraps inside its own slot rather than the row breaking */
+.item .quiet { margin: 12px 0 0; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 4px 16px; }
 .item .quiet .q, .item .quiet .fold, .item .quiet .more-mints { font: var(--fs-xs)/1.3 var(--mono); color: var(--mute); text-decoration: none;
-  padding: 0; min-height: 24px; display: inline-flex; align-items: center; background: none; border: 0; cursor: pointer; }
+  padding: 0; min-height: 24px; display: inline-flex; align-items: center; background: none; border: 0; cursor: pointer;
+  flex: 0 1 auto; min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .item .quiet .q:hover, .item .quiet .fold:hover { color: var(--ink); text-decoration: none; }
 .more-mints-row .more-mints, .fold { text-decoration: none; }
 .merged-rows { margin: 8px 0 0; }
@@ -533,8 +536,9 @@ svg.mark { vertical-align: middle; }
 .card .name.nm { white-space: normal; align-items: flex-start; }
 .card .name.nm > span:last-child { overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 .card .name.nm > .mark { margin-top: 0; }
-/* people, builders and top users: one row per person */
-.people { display: grid; gap: 0; }
+/* people, builders and top users: one row per person. The list is a size container: wide (people
+   and builders at 1280) one line; narrow (390, or the 320px top users box) name; counts; chips */
+.people { display: grid; gap: 0; container-type: inline-size; }
 .person { display: grid; grid-template-columns: 24px max-content minmax(0, 1fr) auto; grid-template-areas: "rank name chips count";
   align-items: center; gap: 4px 12px; padding: 10px 16px; background: #fff; border: 1px solid var(--line); border-top: 0; }
 .people .person:first-child { border-top: 1px solid var(--line); }
@@ -543,18 +547,22 @@ svg.mark { vertical-align: middle; }
 .person-name .nm { display: inline-flex; align-items: center; white-space: nowrap; max-width: none; }
 .person-name .nm > a { overflow: visible; text-overflow: clip; }
 .person .count { grid-area: count; font: var(--fs-xs)/1.3 var(--mono); color: var(--mute); white-space: nowrap; text-align: right; }
-.chips-app { grid-area: chips; display: flex; flex-wrap: nowrap; gap: 6px; min-width: 0; overflow: hidden; }
+.chips-app { grid-area: chips; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .chip-app { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px 2px 2px; border: 1px solid #dcdcdc; background: #fafafa;
-  font: var(--fs-xs)/1.3 var(--mono); color: var(--ink); white-space: nowrap; min-width: 0; max-width: 180px; flex: 0 1 auto; }
+  font: var(--fs-xs)/1.3 var(--mono); color: var(--ink); white-space: nowrap; max-width: 100%; flex: none; }
 .chip-app:hover { border-color: #000; text-decoration: none; }
 .chip-app .mark { width: 16px; height: 16px; }
-.chip-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.chip-name { white-space: normal; overflow-wrap: anywhere; }
 .chip-n { color: var(--mute); flex: none; }
 .chip-more { font: var(--fs-xs)/1.3 var(--mono); color: var(--mute); white-space: nowrap; align-self: center; flex: none; }
-.people-sm .person { grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-areas: "rank name count"; padding: 8px 0; border: 0; border-bottom: 1px solid #f0f0f0; }
+.people-sm .person { padding: 8px 0; border: 0; border-bottom: 1px solid #f0f0f0; }
 .people-sm .person:first-child { border-top: 0; }
-.people-sm .person-name .nm > a { overflow: hidden; text-overflow: ellipsis; }
-.people-sm .chips-app { display: none; }
+@container (max-width: 560px) {
+  .person { grid-template-columns: 20px minmax(0, 1fr); grid-template-areas: "rank name" ". count" ". chips"; }
+  .person .count { text-align: left; }
+  .person-name .nm { white-space: normal; }
+  .person-name .nm > a { overflow-wrap: anywhere; }
+}
 .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 /* header: the search icon button and the imd favicon before "launch" */
 .top { position: relative; }
@@ -576,10 +584,8 @@ svg.mark { vertical-align: middle; }
   .strip-head { gap: 8px; }
   .strip .nudge { width: 32px; height: 32px; }
   .all-apps { font-size: var(--fs-xs); }
-  .person { grid-template-columns: 20px minmax(0, 1fr); grid-template-areas: "rank name" ". count" ". chips"; padding: 10px 12px; border-left: 0; border-right: 0; }
-  .person .count { text-align: left; }
-  .chips-app { flex-wrap: wrap; overflow: visible; }
-  .people-sm .person { grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-areas: "rank name count"; padding: 8px 0; }
+  .person { padding: 10px 12px; border-left: 0; border-right: 0; }
+  .people-sm .person { padding: 8px 0; }
   .tab { padding: 12px 6px; }
 }
 

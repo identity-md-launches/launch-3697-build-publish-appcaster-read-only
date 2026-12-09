@@ -54,7 +54,7 @@ test('an app row without a site picture has no empty screenshot slot', () => {
 
 test('css: the app page is wide enough for both columns; names keep the baseline; quiet links are not underlined', () => {
   assert.match(css, /\.home > \.view \{ grid-column: 1 \/ -1;/);
-  assert.match(css, /\.home > \.view\.app-view \{ max-width: calc\(var\(--feed\) \+ var\(--side\) \+ 24px\); \}/);
+  assert.match(css, /\.home > \.view\.app-view(?:, \.home > \.view\.people-view)? \{ max-width: calc\(var\(--feed\) \+ var\(--side\) \+ 24px\); \}/);
   assert.match(css, /\.nm \{[^}]*align-items: baseline;[^}]*vertical-align: baseline;/);
   assert.match(css, /\.nm > \.mark \{ align-self: center; \}/);
   assert.doesNotMatch(css, /\.q \{[^}]*border-bottom: 1px/);

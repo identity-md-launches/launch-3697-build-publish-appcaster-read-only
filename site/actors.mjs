@@ -5,10 +5,20 @@
 // - LIVE_SWARM: Intake Completed logs read live after the snapshot (tx -> request id).
 // - Launch fold: every contract of one launch (and launches with the same name) is one app, led by
 //   its main contract. Events keep their own contract in `contract`; `app` becomes the lead.
+import { CONTRACTS } from './contracts.mjs';
+
 const lc = (a) => String(a ?? '').toLowerCase();
 export const CODE = new Set();
 export const SENDERS = new Map();
 export const LIVE_SWARM = { completed: new Map(), requests: new Map() };
+/** Result pictures of swarm deliveries read live (live.mjs): tx -> {src, name}. */
+export const LIVE_RESULTS = new Map();
+export function addResults(data) {
+  for (const [t, r] of Object.entries(data || {})) {
+    if (!/^0x[0-9a-f]{64}$/.test(lc(t)) || !r || typeof r.src !== 'string' || !/^https:\/\//.test(r.src)) continue;
+    LIVE_RESULTS.set(lc(t), { src: r.src, name: typeof r.name === 'string' ? r.name.slice(0, 40) : 'result' });
+  }
+}
 
 export function addSenders(data) {
   if (!data || typeof data !== 'object') return;
@@ -27,11 +37,25 @@ export function realActor(addr, tx) {
 }
 export const hasCode = (a) => CODE.has(lc(a));
 
-/** Events with their actor replaced by the transaction's sender when the actor has code. */
-export function withSenders(events) {
+/**
+ * The address an event names as its actor: the leading field of its written sentence
+ * ("{deliverer} delivered issue…" -> args.deliverer), else its recorded person.
+ */
+export function actorAddr(ev, apps) {
+  const tpl = apps?.[srcOf(ev)]?.templates?.[ev?.event];
+  const m = typeof tpl === 'string' ? /^\{([A-Za-z0-9_]+)\}/.exec(tpl) : null;
+  const v = m && m[1] !== 'person' && m[1] !== 'app' ? ev?.args?.[m[1]] : null;
+  return typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v) ? lc(v) : lc(ev?.person);
+}
+/**
+ * Events with their actor replaced by the transaction's sender when the actor has code, so the row
+ * counts on the sender's profile. apps (with templates) lets a sentence's own actor field decide.
+ */
+export function withSenders(events, apps = null) {
   return events.map((e) => {
-    const p = lc(e?.person);
-    if (!e || !CODE.has(p)) return e;
+    if (!e) return e;
+    const p = actorAddr(e, apps);
+    if (!(CODE.has(p) || CONTRACTS.has(p)) || (apps && apps[p])) return e;
     const s = SENDERS.get(lc(e.tx));
     return s ? { ...e, person: s, via: p } : e;
   });

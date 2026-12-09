@@ -4,7 +4,11 @@
 // (/wallet/{address}/ordered). That wallet is the launch's maker. The same page gives the app's site
 // when the catalogue has none. No matching job: no maker (nothing is guessed).
 // Then, for every maker and every Intake payer, the wallet's /wallet/{address}/ordered page gives the
-// jobs the explorer credits to it (id, title, time). Writes site/makers.json.
+// jobs the explorer credits to it (id, title, time), following the page's rel="next" links to the
+// last page (the explorer lists 25 jobs a page). Writes site/makers.json.
+// usage: node scripts/explorer.mjs [--wallets-only] [--only=<launchNumber>,...]
+//   --wallets-only  keep the stored launch matches and re-read only the wallets' ordered jobs
+//   --only=...      re-match only these launches (the others keep their stored match)
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -44,7 +48,14 @@ const pageCache = new Map();
 const jobPage = (href) => { if (!pageCache.has(href)) pageCache.set(href, get(BASE + href)); return pageCache.get(href); };
 
 const out = { source: BASE, readAt: new Date().toISOString(), launches: {}, wallets: {} };
-await pool([...launches.values()], 6, async (L) => {
+const WALLETS_ONLY = process.argv.includes('--wallets-only');
+const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean).map(Number);
+if (WALLETS_ONLY || ONLY.length) {
+  const prev = JSON.parse(await readFile(resolve(root, 'site/makers.json'), 'utf8'));
+  for (const [n, v] of Object.entries(prev.launches || {})) if (!ONLY.includes(Number(n))) out.launches[n] = v;
+}
+const toMatch = WALLETS_ONLY ? [] : [...launches.values()].filter((L) => !ONLY.length || ONLY.includes(Number(L.n)));
+await pool(toMatch, 6, async (L) => {
   // the launch slug first (as the brief says); when no job hit of it lists a contract of the launch,
   // the contract addresses themselves (the explorer's search sends an address to the job that made it)
   const queries = [L.slug, ...L.contracts].filter(Boolean);
@@ -78,19 +89,32 @@ await pool([...launches.values()], 6, async (L) => {
 // jobs each builder ordered, as the explorer lists them
 const wallets = new Set(Object.values(out.launches).map((x) => x.maker));
 for (const o of intake.orders || []) if (ADDR.test(String(o.payer).toLowerCase())) wallets.add(String(o.payer).toLowerCase());
-await pool([...wallets], 6, async (w) => {
-  const html = await get(`${BASE}/wallet/${w}/ordered`);
-  if (!html) return;
-  const parts = html.split('class="feed-title"').slice(1);
+/** The jobs one /ordered page lists, and the href of its next page (rel="next") or null. */
+function orderedPage(html) {
   const jobs = [];
-  for (const p of parts) {
+  for (const p of String(html || '').split('class="feed-title"').slice(1)) {
     const m = /^\s*href="\/jobs\/([0-9a-f-]{36})">([^<]{0,300})<\/a>/.exec(p);
     if (!m) continue;
     const t = /dateTime="([^"]+)"/.exec(p);
     const at = t ? Math.floor(Date.parse(t[1]) / 1000) : null;
-    if (!jobs.some((j) => j.id === m[1])) jobs.push({ id: m[1], title: unescape(m[2]).trim(), at: Number.isFinite(at) ? at : null });
+    jobs.push({ id: m[1], title: unescape(m[2]).trim(), at: Number.isFinite(at) ? at : null });
+  }
+  const n = /<a rel="next"[^>]*href="(\/wallet\/0x[0-9a-fA-F]{40}\/ordered\?page=\d{1,4})"/.exec(String(html || ''));
+  return { jobs, next: n ? n[1] : null };
+}
+await pool([...wallets], 6, async (w) => {
+  const jobs = []; const seenPages = new Set();
+  let href = `/wallet/${w}/ordered`;
+  while (href && !seenPages.has(href) && seenPages.size < 40) {
+    seenPages.add(href);
+    const html = await get(BASE + href);
+    if (!html) break;
+    const pg = orderedPage(html);
+    for (const j of pg.jobs) if (!jobs.some((x) => x.id === j.id)) jobs.push(j);
+    href = pg.next;
   }
   if (jobs.length) out.wallets[w] = jobs;
+  console.log('ordered', w, jobs.length, 'jobs on', seenPages.size, 'pages');
 });
 console.log('launches with a maker:', Object.keys(out.launches).length, 'of', launches.size, '· wallets:', Object.keys(out.wallets).length);
 await writeFile(resolve(root, 'site/makers.json'), JSON.stringify(out) + '\n');

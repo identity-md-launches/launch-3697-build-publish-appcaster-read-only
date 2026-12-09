@@ -13,7 +13,7 @@ import SWARM from './swarm.json' with { type: 'json' };
 import RESULTS from './results.json' with { type: 'json' };
 import MAKERS from './makers.json' with { type: 'json' };
 import NAMES from './names.json' with { type: 'json' };
-import { LIVE_SWARM, addSenders, addSwarm, withSenders, foldMap, foldEvents, srcOf, CODE } from './actors.mjs';
+import { LIVE_SWARM, LIVE_RESULTS, addResults, addSenders, addSwarm, withSenders, foldMap, foldEvents, srcOf, CODE } from './actors.mjs';
 export { srcOf, MAKERS };
 /** ENS names found at build time (scripts/senders.mjs), shown at once and refreshed live. */
 export const BUILD_NAMES = NAMES && typeof NAMES.names === 'object' ? NAMES.names : {};
@@ -67,7 +67,8 @@ export const SWARM_TO = Number(SWARM?.toBlock) || 0;
  * job's result and keeps its first image file): {src, name} or null. Never invented.
  */
 export function resultPic(tx) {
-  const r = RESULTS?.[String(tx ?? '').toLowerCase()];
+  const t = String(tx ?? '').toLowerCase();
+  const r = RESULTS?.[t] ?? LIVE_RESULTS.get(t);
   const src = r && typeof r.src === 'string' ? safeUrl(r.src, { relative: true }) : null;
   return src ? { src, name: typeof r.name === 'string' ? r.name : 'result' } : null;
 }
@@ -503,6 +504,8 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
   const label = `${appName(apps, String(ev.app).toLowerCase())} #${id}`;
   const m = media?.[key];
   const loader = ctx.loader === undefined ? defaultLoader : ctx.loader;
+  // ctx.picturesOnly (a wish, whose text is already on its card): a real picture or nothing
+  if (ctx.picturesOnly && m && typeof m === 'object' && !m.src && (m.resolved || !(loader && typeof loader.watch === 'function'))) return null;
   if (m && typeof m === 'object' && (m.src || !(loader && typeof loader.watch === 'function'))) {
     const fig = doc.createElement('figure');
     fillMint(fig, m, { label, eager: Boolean(ctx.eager) });
@@ -512,8 +515,14 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
   // the tokenURI is read live when it comes into view. The text card stays only without a picture.
   // while the picture is read, a plain placeholder (never the token's title and description)
   const fig = placeholder(doc, label);
+  if (ctx.picturesOnly) fig.setAttribute('hidden', '');
   if (loader && typeof loader.watch === 'function') {
     loader.watch(fig, app, id, (got) => {
+      if (ctx.picturesOnly) {
+        if (got && typeof got === 'object' && got.src) { fig.removeAttribute('hidden'); fillMint(fig, got, { label }); }
+        if (got && typeof got === 'object' && typeof ctx.onMedia === 'function') ctx.onMedia(key, got);
+        return;
+      }
       if (got && typeof got === 'object') {
         if (typeof ctx.onMedia === 'function') ctx.onMedia(key, got);
         fillMint(fig, got, { label });
@@ -981,7 +990,7 @@ export async function start(root, win = globalThis) {
     const base = appsAtCutoff(catalogue, state.snapTo, asOf);
     state.apps = overlayMakers(overlayWritten({ ...newerApps, ...base }, state.written));
     // a helper contract never acts: its transaction's sender does; every contract of a launch is one app
-    state.events = foldAppEvents(state.apps, withSenders(mergeEvents(baseEvents, newerEvents)));
+    state.events = foldAppEvents(state.apps, withSenders(mergeEvents(baseEvents, newerEvents), state.apps));
     // "x ago" and the 7-day window are measured from now (the visitor's clock),
     // not from the newest event on the page.
     state.now = clock();
@@ -1161,6 +1170,7 @@ export async function start(root, win = globalThis) {
       if (fresh?.media && typeof fresh.media === 'object') state.media = { ...state.media, ...fresh.media };
       if (fresh?.names && typeof fresh.names === 'object') state.names = { ...(state.names || {}), ...fresh.names };
       if (fresh?.swarm) addSwarm(fresh.swarm);
+      if (fresh?.results) addResults(fresh.results);
       if (fresh?.senders) addSenders(fresh.senders);
       if (input.abis) state.abis = input.abis;
       if (input.blockTimes) state.blockTimes = input.blockTimes;

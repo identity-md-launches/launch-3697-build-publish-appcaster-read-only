@@ -30,10 +30,6 @@ export const PAGE = 50; // rows of a history or ranking drawn at once
 export const GROUP_ROWS = 5; // rows per app on a profile's overview
 export const GROUP_PAGE = 20; // app groups per profile overview page
 
-// The goal names one maker, for two apps. No one else is credited.
-export const KNOWN_MAKER = '0xb9aae5df8205c0393e58782cd437bdeb94f1421d';
-const MADE_BY_KNOWN = new Set(['changeme', 'fivewords']);
-
 const lc = (a) => String(a ?? '').toLowerCase();
 const ADDR_LC = /^0x[0-9a-f]{40}$/;
 
@@ -74,15 +70,11 @@ export function attributedPerson(ev) {
 }
 const personOf = attributedPerson;
 
-// Maker credit only for the two apps the goal names, and only to their maker.
+// The maker of an app: the wallet that ordered the job that made it, read from the explorer
+// (scripts/explorer.mjs: the job whose page lists the app's contract). No matching job: no maker.
 export function makerOf(app) {
   if (!app || typeof app !== 'object') return null;
-  // the wallet that ordered the job that made it, read from the explorer (scripts/explorer.mjs)
-  if (typeof app.madeBy === 'string' && ADDR_LC.test(app.madeBy)) return app.madeBy;
-  const name = typeof app.name === 'string' ? app.name.trim().toLowerCase() : '';
-  if (!MADE_BY_KNOWN.has(name)) return null;
-  if (app.maker != null && lc(app.maker) !== KNOWN_MAKER) return null;
-  return KNOWN_MAKER;
+  return typeof app.madeBy === 'string' && ADDR_LC.test(app.madeBy) ? app.madeBy : null;
 }
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -520,12 +512,13 @@ const checkingText = (n) => `checking ${n === 1 ? 'one more address' : `${n} mor
 // The ten wallets with the most events in an app, per period counted back from now.
 export const TOP_USERS = 10;
 export const TOP_PERIODS = [
-  { key: 'week', label: 'last week', secs: 7 * 24 * 3600 },
-  { key: 'month', label: 'last month', secs: 30 * 24 * 3600 },
-  { key: 'all', label: 'all time', secs: null },
+  { key: 'day', label: 'last 24 hours', tab: '24h', secs: 24 * 3600 },
+  { key: 'week', label: 'last week', tab: 'week', secs: 7 * 24 * 3600 },
+  { key: 'month', label: 'last month', tab: 'month', secs: 30 * 24 * 3600 },
+  { key: 'all', label: 'all time', tab: 'all time', secs: null },
 ];
 export function topUsers(c, feed, period = 'week', max = TOP_USERS) {
-  const p = TOP_PERIODS.find((x) => x.key === period) || TOP_PERIODS[0];
+  const p = TOP_PERIODS.find((x) => x.key === period) || TOP_PERIODS[1];
   const since = p.secs == null ? null : c.now - p.secs;
   const counts = new Map();
   const ok = rankableWallets(c);
@@ -546,6 +539,26 @@ export function topUsers(c, feed, period = 'week', max = TOP_USERS) {
 const topTab = new Map(); // app -> chosen period, kept across redraws
 function topUsersBox(doc, c, addr, feed) {
   const chosen = topTab.get(addr) || 'week';
+  // each top user's app breakdown, as on the people page: their events per app in the same period,
+  // this app first
+  const breakdown = new Map();
+  const chipsOf = (r, p) => {
+    if (!breakdown.has(p.key)) {
+      const since = p.secs == null ? null : c.now - p.secs;
+      const m = new Map();
+      for (const e of visibleEvents(c.events)) {
+        const t = num(e.time);
+        if (since != null && (t == null || t < since)) continue;
+        const who = personOf(e);
+        if (!m.has(who)) m.set(who, new Map());
+        const a = lc(e.app);
+        m.get(who).set(a, (m.get(who).get(a) || 0) + 1);
+      }
+      breakdown.set(p.key, m);
+    }
+    const apps = breakdown.get(p.key).get(r.addr) || new Map();
+    return [...apps.entries()].sort((x, y) => ((y[0] === addr) - (x[0] === addr)) || (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1));
+  };
   const id = (k) => `top-${addr.slice(2, 10)}-${k}`;
   const tabs = h(doc, 'div', { class: 'tabs top-tabs', role: 'tablist', 'aria-label': 'top users period' });
   const box = h(doc, 'section', { class: 'box top-users', 'aria-labelledby': `${id('h')}` },
@@ -554,11 +567,11 @@ function topUsersBox(doc, c, addr, feed) {
   for (const p of TOP_PERIODS) {
     const on = p.key === chosen;
     const b = h(doc, 'button', { type: 'button', class: `tab${on ? ' on' : ''}`, role: 'tab', id: id(`t-${p.key}`),
-      'aria-selected': String(on), 'aria-controls': id(`p-${p.key}`), tabindex: on ? '0' : '-1' }, p.label);
+      'aria-selected': String(on), 'aria-controls': id(`p-${p.key}`), tabindex: on ? '0' : '-1', 'aria-label': p.label }, p.tab);
     btns.push(b); tabs.appendChild(b);
     const ranked = topUsers(c, feed, p.key);
     const panel = h(doc, 'div', { class: 'top-panel', role: 'tabpanel', id: id(`p-${p.key}`), 'aria-labelledby': id(`t-${p.key}`), hidden: on ? null : '' },
-      ranked.length ? h(doc, 'ol', { class: 'people people-sm' }, ...ranked.map((r, i) => personRow(doc, c, r, i, null, `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)))
+      ranked.length ? h(doc, 'ol', { class: 'people people-sm' }, ...ranked.map((r, i) => personRow(doc, c, r, i, chipsOf(r, p), `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)))
         : h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no wallets in the ${p.label}`),
       ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null);
     box.appendChild(panel);

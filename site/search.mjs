@@ -105,7 +105,11 @@ export function setupSearch(win, getState, { loadEns = () => import('./ens.mjs')
     const i = links.indexOf(doc.activeElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); links[Math.min(links.length - 1, i + 1)]?.focus(); }
     if (e.key === 'ArrowUp') { e.preventDefault(); if (i <= 0) input.focus(); else links[i - 1].focus(); }
-    if (e.key === 'Escape') { close(); input.focus(); }
+    if (e.key === 'Escape') {
+      // the same dismissal as from the field: at 390 the open search closes and focus returns to its icon
+      if (top?.classList?.contains('search-open')) { seq++; input.value = ''; close(); say(''); setOpen(false); toggle?.focus(); }
+      else { close(); input.focus(); }
+    }
   });
   list.addEventListener('click', (e) => { if (e.target?.closest?.('a')) { close(); input.value = ''; setOpen(false); } });
   doc.addEventListener('click', (e) => { if (!form.contains(e.target)) close(); });

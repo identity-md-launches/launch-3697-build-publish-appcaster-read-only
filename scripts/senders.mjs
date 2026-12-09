@@ -1,5 +1,6 @@
 // Build-time: who really acted, and their names.
-// 1. Every address the snapshot names as an event's actor (ev.person) that is not an app contract is
+// 1. Every address the snapshot names as an event's actor (ev.person, or the leading field of the
+//    event's written sentence, e.g. {deliverer} in "{deliverer} delivered issue…") that is not an app contract is
 //    asked for code (eth_getCode). An actor with code is a helper contract (multicall3, a router…),
 //    not a person.
 // 2. For every transaction whose actor has code, the transaction's sender (eth_getTransactionByHash
@@ -7,6 +8,7 @@
 // 3. ENS names (Universal Resolver, both ways, site/ens.mjs) of the wallets the site ranks highest
 //    are stored, so lists show names at once; the browser refreshes them live after.
 // Writes site/senders.json and site/names.json. RPC_URL (default https://rpc.mevblocker.io).
+// --senders-only: write site/senders.json and leave site/names.json as it is.
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { resolveNames } from '../site/ens.mjs';
@@ -33,27 +35,56 @@ async function batch(reqs) {
   throw new Error('rpc batch failed');
 }
 
+let written = {};
+try { written = JSON.parse(await readFile(resolve(root, 'site/written.json'), 'utf8')); } catch { /* none */ }
+// the sentence's own actor: the leading {field} of the event's written template
+const actorsOf = (e) => {
+  const tpl = written?.[lc(e.app)]?.templates?.[e.event];
+  const m = typeof tpl === 'string' ? /^\{([A-Za-z0-9_]+)\}/.exec(tpl) : null;
+  const v = m && m[1] !== 'person' && m[1] !== 'app' ? lc(e.args?.[m[1]]) : '';
+  return [lc(e.person), v].filter((a) => /^0x[0-9a-f]{40}$/.test(a));
+};
 const actors = new Set();
-for (const e of snap.events) { const p = lc(e.person); if (/^0x[0-9a-f]{40}$/.test(p) && p !== ZERO && !apps[p]) actors.add(p); }
+for (const e of snap.events) for (const p of actorsOf(e)) if (p !== ZERO && !apps[p]) actors.add(p);
 const list = [...actors];
-const code = new Set();
-for (let i = 0; i < list.length; i += 100) {
-  const part = list.slice(i, i + 100);
-  const res = await batch(part.map((a) => ({ method: 'eth_getCode', params: [a, 'latest'] })));
-  part.forEach((a, k) => { const c = res[k]; if (typeof c === 'string' && c !== '0x' && !/^0xef0100/i.test(c)) code.add(a); }); // EIP-7702 wallets stay wallets
+const code = new Set(); const answered = new Set();
+for (const size of [100, 25, 5]) {
+  const todo = list.filter((a) => !answered.has(a));
+  for (let i = 0; i < todo.length; i += size) {
+    const part = todo.slice(i, i + size);
+    const res = await batch(part.map((a) => ({ method: 'eth_getCode', params: [a, 'latest'] })));
+    part.forEach((a, k) => {
+      const c = res[k];
+      if (typeof c !== 'string') return; // not answered: asked again
+      answered.add(a);
+      if (c !== '0x' && !/^0xef0100/i.test(c)) code.add(a); // EIP-7702 wallets stay wallets
+    });
+  }
 }
+// addresses the RPC did not answer keep an earlier run's verdict for the same snapshot
+let prevRun = null;
+try { prevRun = JSON.parse(await readFile(resolve(root, 'site/senders.json'), 'utf8')); } catch { /* first run */ }
+if (prevRun?.toBlock === snap.toBlock) for (const a of prevRun.contracts || []) if (!answered.has(lc(a)) && actors.has(lc(a))) code.add(lc(a));
+console.log('code answered', answered.size, 'of', list.length);
 console.log('actors', list.length, 'with code', code.size);
-const txs = [...new Set(snap.events.filter((e) => code.has(lc(e.person))).map((e) => lc(e.tx)))];
+const txs = [...new Set(snap.events.filter((e) => actorsOf(e).some((a) => code.has(a))).map((e) => lc(e.tx)))];
 const senders = {};
-for (let i = 0; i < txs.length; i += 100) {
-  const part = txs.slice(i, i + 100);
-  const res = await batch(part.map((t) => ({ method: 'eth_getTransactionByHash', params: [t] })));
-  part.forEach((t, k) => { const f = lc(res[k]?.from); if (/^0x[0-9a-f]{40}$/.test(f)) senders[t] = f; });
+// a batch can answer some calls with an error: the missing ones are asked again, in smaller batches
+for (const size of [100, 25, 5]) {
+  const todo = txs.filter((t) => !senders[t]);
+  for (let i = 0; i < todo.length; i += size) {
+    const part = todo.slice(i, i + size);
+    const res = await batch(part.map((t) => ({ method: 'eth_getTransactionByHash', params: [t] })));
+    part.forEach((t, k) => { const f = lc(res[k]?.from); if (/^0x[0-9a-f]{40}$/.test(f)) senders[t] = f; });
+  }
 }
+// calls the RPC did not answer this run keep the sender an earlier run read for the same snapshot
+if (prevRun?.toBlock === snap.toBlock) for (const t of txs) if (!senders[t] && /^0x[0-9a-f]{40}$/.test(lc(prevRun.senders?.[t]))) senders[t] = lc(prevRun.senders[t]);
 console.log('transactions with a contract actor', txs.length, 'senders', Object.keys(senders).length);
 await writeFile(resolve(root, 'site/senders.json'), JSON.stringify({ toBlock: snap.toBlock, rpc: 'https://rpc.mevblocker.io',
   contracts: [...code].sort(), senders }) + '\n');
 
+if (process.argv.includes('--senders-only')) process.exit(0);
 // names: wallets by events (actors replaced by senders), the most active first
 const count = new Map();
 for (const e of snap.events) {

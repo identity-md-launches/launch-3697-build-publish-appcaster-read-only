@@ -509,6 +509,25 @@ export async function live(state = {}, opts = {}) {
     }
   } catch { /* the rows stay person or app rows until the next read */ }
 
+  // 4b'. the picture each new delivery made: its event's result (args.uri, ipfs://…/result.json)
+  //      lists the job's files; the first image file is shown, as scripts/results.mjs does at build time.
+  const results = {};
+  try {
+    const done = (tx) => swarm.completed[tx] || SWARM_SNAP?.completed?.[tx];
+    const want = new Map();
+    for (const ev of events) {
+      const tx = lower(ev?.tx);
+      const m = typeof ev?.args?.uri === 'string' ? RESULT_URI.exec(ev.args.uri.trim()) : null;
+      if (m && done(tx) && !want.has(tx)) want.set(tx, { cid: m[1], path: m[2] });
+    }
+    await pool([...want.entries()].slice(0, opts.maxResults ?? 24), 3, async ([tx, d]) => {
+      const r = await f(IPFS_GATEWAY + `${d.cid}/${d.path}`);
+      if (!r.ok) return;
+      const out = liveResultPicture(await r.json(), d);
+      if (out) results[tx] = out;
+    });
+  } catch { /* the row stays a swarm row without its picture until the next read */ }
+
   // 4c. who really acted: an address a new event names that has code (a helper such as multicall3)
   //     is replaced by the wallet that sent the transaction. Bounded; never throws.
   const senders = { contracts: [], senders: {} };
@@ -552,7 +571,23 @@ export async function live(state = {}, opts = {}) {
   const names = await readNames(wallets, { rpcUrl, loadEns: opts.loadEns || defaultLoadEns });
 
   state.liveTo = toBlock;
-  return { apps, events, media, names, fromBlock, toBlock, swarm, senders };
+  return { apps, events, media, names, fromBlock, toBlock, swarm, senders, results };
+}
+
+const RESULT_URI = /^ipfs:\/\/(?:ipfs\/)?((?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,}))\/([A-Za-z0-9._\-/]+)$/;
+const SAFE_PATH = /^[A-Za-z0-9._\-/]+$/;
+/**
+ * The picture of a completed job's result: {src, name} for its first image file (png, jpeg, webp,
+ * gif), served from the IPFS gateway next to result.json; null when the job holds no image. Pure.
+ */
+export function liveResultPicture(result, { cid, path }) {
+  if (!result || typeof result !== 'object' || (result.state && result.state !== 'completed')) return null;
+  const files = Array.isArray(result.files) ? result.files : [];
+  const f = files.find((x) => x && typeof x.path === 'string' && SAFE_PATH.test(x.path) && !x.path.includes('..') &&
+    /^image\/(png|jpeg|webp|gif)$/i.test(String(x.mediaType || '')));
+  if (!f || !RESULT_URI.test(`ipfs://${cid}/${path}`)) return null;
+  const base = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+  return { src: `${IPFS_GATEWAY}${cid}/${base}${f.path}`, name: String(f.name || f.path.split('/').pop().replace(/\.[a-z]+$/i, '') || 'result').slice(0, 40) };
 }
 
 // ------------------------------------------------------------------ registration

@@ -11,7 +11,7 @@ import {
 import { clampText } from './mint-picture.mjs';
 import { avatar, launchTitle } from './names.mjs';
 import { CONTRACTS } from './contracts.mjs';
-import { CODE, realActor, srcOf } from './actors.mjs';
+import { CODE, SENDERS, realActor, srcOf } from './actors.mjs';
 
 const lc = (a) => String(a ?? '').toLowerCase();
 
@@ -58,8 +58,16 @@ export function templateParts(tpl, ev, apps) {
     if (k === 'person') v = argPart(ev.person || ev.app, apps);
     else if (k === 'app') v = { app: lc(ev.app), name: appName(apps, lc(ev.app)) };
     else if ((k === 'id' || k === 'tokenId') && ev.tokenId != null) v = String(ev.tokenId);
-    else if (ev.args && Object.prototype.hasOwnProperty.call(ev.args, k)) v = argPart(ev.args[k], apps);
-    else { missing = true; v = ''; }
+    else if (ev.args && Object.prototype.hasOwnProperty.call(ev.args, k)) {
+      v = argPart(ev.args[k], apps);
+      // the sentence's actor (its leading field) is a helper contract (multicall3, a router): the
+      // wallet that sent the transaction acted (site/senders.json, read live for new events)
+      const raw = lc(ev.args[k]);
+      if (m.index === 0 && isAddress(raw) && !(apps && apps[raw]) && (CODE.has(raw) || CONTRACTS.has(raw))) {
+        const s = SENDERS.get(lc(ev.tx));
+        if (s) v = { wallet: s };
+      }
+    } else { missing = true; v = ''; }
     parts.push(v);
   }
   if (last < tpl.length) parts.push(tpl.slice(last));
@@ -144,7 +152,15 @@ export function describeGroup(g, apps) {
     seen.add(k); mints.push(e);
   }
   let written = null;
-  for (const e of evs) { const p = writtenParts(e, apps); if (p) { written = { ev: e, parts: p }; break; } }
+  // the first written sentence; one whose actor is the wallet that sent the transaction (a delivery
+  // made through multicall3) comes first, since that is what the sender did
+  const sender = SENDERS.get(lc(g.tx));
+  for (const e of evs) {
+    const p = writtenParts(e, apps);
+    if (!p) continue;
+    if (!written) written = { ev: e, parts: p };
+    if (sender && p[0] && typeof p[0] === 'object' && p[0].wallet === sender) { written = { ev: e, parts: p }; break; }
+  }
   g.mints = mints;
   g.app = lc(written?.ev.app ?? mints[0]?.app ?? evs[0].app);
   let parts = written?.parts ?? null;
@@ -155,6 +171,23 @@ export function describeGroup(g, apps) {
     if (s !== actor) { const was = actor; parts = parts.map((p) => (p && typeof p === 'object' && p.wallet === was ? { wallet: s } : p)); actor = s; }
   }
   const recipients = [...new Set(mints.map(mintTo).filter((a) => isWallet(apps, a)))];
+  // the same written event several times in one transaction (one delivery to four subscribers):
+  // one sentence, the first recipient named, "and N more"
+  const named = new Set();
+  if (parts && written) {
+    const same = evs.filter((e) => e.event === written.ev.event && srcOf(e) === srcOf(written.ev));
+    const at = parts.map((p, i) => (p && typeof p === 'object' && p.wallet && i > 0 ? i : -1)).filter((i) => i >= 0).pop();
+    if (same.length > 1 && at != null) {
+      const vals = [];
+      for (const e of same) {
+        const w = templateParts(apps?.[srcOf(e)]?.templates?.[e.event], e, apps)?.[at]?.wallet;
+        if (w && !vals.includes(w)) vals.push(w);
+      }
+      vals.forEach((w) => named.add(w));
+      if (vals.length > 1) parts = [...parts.slice(0, at + 1), ` and ${vals.length - 1} more`, ...parts.slice(at + 1)];
+    }
+    for (const p of parts) if (p && typeof p === 'object' && p.wallet) named.add(p.wallet);
+  }
   if (!parts && mints.length) {
     const ids = [...new Set(mints.map((e) => mintId(e)).filter((x) => x != null))];
     const appPart = { app: lc(mints[0].app), name: appName(apps, lc(mints[0].app)) };
@@ -162,7 +195,7 @@ export function describeGroup(g, apps) {
     actor = recipients[0] ?? null;
     parts = actor ? [{ wallet: actor }, ' minted ', appPart, nums] : [appPart, ` minted${nums || ' a token'}`];
   }
-  g.others = recipients.filter((a) => a !== actor).length;
+  g.others = recipients.filter((a) => a !== actor && !named.has(a)).length;
   // Who did it, from the transaction (never from the app's name): the swarm when the Intake
   // contract completed a job in it; a person when a wallet acted; else the app by its own rules.
   g.request = swarmRequest(g.tx);
@@ -362,15 +395,18 @@ function quietLinks(doc, site, name, tx, request = null, ...extra) {
     t ? link(doc, t, 'transaction', 'q', true) : null,
     r ? link(doc, r, 'request transaction', 'q', true) : null, ...extra);
 }
-/** A wish: the sentence up to the wish, then the wish's own text on the light blue card. */
-function splitWish(parts) {
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const p = parts[i];
-    if (typeof p !== 'string') continue;
-    const m = /^([^:]*):\s+([\s\S]+)$/.exec(p);
-    if (m && i > 0) return { parts: [...parts.slice(0, i), m[1]].filter((x) => x !== ''), text: [m[2], ...parts.slice(i + 1).map((x) => (typeof x === 'string' ? x : ''))].join('') };
-  }
-  return null;
+/**
+ * A wish: the sentence up to the wish ("pegzeus.eth made a wish on changeme"), then the wish's own
+ * text, once, on the light blue card. The text after the sentence's last name or app (its string
+ * fragments joined) splits at its first colon, so a colon inside the wish stays in the wish.
+ */
+export function splitWish(parts) {
+  const last = parts.map((p, i) => (typeof p === 'string' ? -1 : i)).filter((i) => i >= 0).pop();
+  if (last == null) return null;
+  const tail = parts.slice(last + 1).map((x) => String(x)).join('');
+  const m = /^([^:]*?):\s*([\s\S]*\S[\s\S]*)$/.exec(tail);
+  if (!m) return null;
+  return { parts: [...parts.slice(0, last + 1), m[1]].filter((x) => x !== ''), text: m[2].trim() };
 }
 
 /** One feed item (a launch or a transaction group). ctx: {loader?, onMedia?, eager?}. */
@@ -407,7 +443,8 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
         sentence(doc, w ? w.parts : it.parts, names, 'sentence', view, apps),
         subLine(doc, it, name, now, it.others ? `also minted for ${it.others} more ${it.others === 1 ? 'wallet' : 'wallets'}` : null, view, apps))),
     w ? clampText(doc, 'p', 'wish-card', w.text) : null,
-    mintPics(doc, it, apps, media, ctx) || resultFigure(doc, it, name),
+    // a wish's receipt card repeats the wish: only a real picture of it is shown
+    mintPics(doc, it, apps, media, w ? { ...ctx, picturesOnly: true } : ctx) || resultFigure(doc, it, name),
     quietLinks(doc, view && lc(view.app) === lc(it.app) ? null : site, name, it.tx, it.who === 'swarm' ? it.request : null));
 }
 
@@ -447,7 +484,7 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
         sentence(doc, it.parts, names, 'sentence', ctx.view || null, apps),
         subLine(doc, it, name, now, `${it.actors.length} wallets`, ctx.view || null, apps))),
     mintPics(doc, it, apps, media, ctx) || resultFigure(doc, it, name),
-    h(doc, 'p', { class: 'quiet' }, site && !(ctx.view && lc(ctx.view.app) === lc(it.app)) ? link(doc, site, `open ${name}`, 'q', true) : null, btn),
+    quietLinks(doc, site && !(ctx.view && lc(ctx.view.app) === lc(it.app)) ? site : null, name, it.tx, it.who === 'swarm' ? it.request : null, btn),
     rows);
 }
 
@@ -466,8 +503,9 @@ function mintPics(doc, it, apps, media, ctx) {
     seen.add(k); uniq.push(e);
   }
   if (!uniq.length) return null;
-  const pics = h(doc, 'div', { class: 'pics' },
-    ...uniq.slice(0, PICS_SHOWN).map((e, i) => mintPicture(doc, e, apps, media, { ...ctx, eager: ctx.eager && i === 0 })));
+  const figs = uniq.slice(0, PICS_SHOWN).map((e, i) => mintPicture(doc, e, apps, media, { ...ctx, eager: ctx.eager && i === 0 })).filter(Boolean);
+  if (!figs.length) return null;
+  const pics = h(doc, 'div', { class: 'pics' }, ...figs);
   const rest = uniq.slice(PICS_SHOWN);
   if (!rest.length) return pics;
   const wrap = h(doc, 'div', { class: 'mint-group' }, pics);
