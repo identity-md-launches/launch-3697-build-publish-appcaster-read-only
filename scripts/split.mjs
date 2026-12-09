@@ -2,7 +2,8 @@
 //   data/home.json            newest 300 events + everything the home page needs (catalogue, activity, side lists, media)
 //   data/page/{n}.json        older history, 300 events per page, newest first (n = 1, 2, …)
 //   data/app/{lead}.json      one app: newest 300 events, counts, sentence forms, top users per period
-//   data/wallet/{addr}.json   one wallet: newest 300 events, counts, per-app counts
+//   data/wallet/{xx}.json     the wallets whose address starts 0x{xx}, keyed by full lowercase address:
+//                             each the newest 300 events (fewer if the group would pass 500 KB), counts, per-app counts
 //   data/people.json          top users (first 300, and totals) and builders for 24h, week, month and all time
 //   data/people/{period}/{n}.json  the rest of each ranking, 300 a page
 //   data/jobs/{addr}.json     a wallet's explorer jobs (the built tab)
@@ -18,6 +19,8 @@ import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PAGE_SIZE = 300;
+// a wallet group file stays under this many bytes (500 KB)
+export const GROUP_MAX = 500 * 1000;
 const WEEK = 7 * 24 * 3600;
 // sourceRepoUrl is always https://github.com/identity-md-launches/launch-{launchNumber}-{launchSlug}:
 // it is dropped when it is exactly that (the app page puts it back), kept otherwise
@@ -26,7 +29,7 @@ const repoOf = (v) => `https://github.com/identity-md-launches/launch-${v.launch
 const lc = (a) => String(a ?? '').toLowerCase();
 const ADDR = /^0x[0-9a-f]{40}$/;
 
-export async function split({ out = path.join(ROOT, 'dist/data'), site = path.join(ROOT, 'site') } = {}) {
+export async function split({ out = path.join(ROOT, 'dist/data'), site = path.join(ROOT, 'site'), groupMax = GROUP_MAX } = {}) {
   // no network at build time: a first-seen address is left unranked rather than checked live
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error('offline build'); };
@@ -71,7 +74,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     await rm(out, { recursive: true, force: true });
     for (const d of ['page', 'app', 'wallet', 'abi', 'tx', 'jobs', ...V.PERIODS.map((p) => `people/${p.key}`)]) await mkdir(path.join(out, d), { recursive: true });
     const sizes = {};
-    const put = async (rel, obj) => { const s = JSON.stringify(obj); sizes[rel] = s.length; await writeFile(path.join(out, rel), s); };
+    const put = async (rel, obj) => { const s = JSON.stringify(obj); sizes[rel] = Buffer.byteLength(s); await writeFile(path.join(out, rel), s); };
 
     // weekly activity per contract, as [time, count] pairs, so the browser rolls the window from its own clock
     const times = new Map();
@@ -183,21 +186,46 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
       appFiles++;
     }
 
-    // per wallet (every wallet with events, and every Intake payer: its orders travel with it)
-    let walletFiles = 0;
+    // per wallet (every wallet with events, and every Intake payer: its orders travel with it), grouped
+    // by the first two hex characters after 0x: data/wallet/{xx}.json is an object keyed by the full
+    // lowercase address, 256 files instead of one per wallet. A group that would pass GROUP_MAX bytes
+    // keeps fewer of its largest wallets' newest events: the rest are read from the history pages
+    // listed in that wallet's "older" (never page 0, the home file, so "show older" reads page files only).
     const ordersBy = new Map();
     for (const o of ordersSnap.orders || []) { const w = lc(o?.payer); if (!ADDR.test(w)) continue; if (!ordersBy.has(w)) ordersBy.set(w, []); ordersBy.get(w).push(o); }
     for (const w of ordersBy.keys()) if (!byWho.has(w)) byWho.set(w, []);
+    const walletEntry = (w, idx, n) => {
+      const keep = idx.slice(0, n).map((i) => sorted[i]);
+      const older = [...new Set(idx.slice(n).map((i) => pageOf.get(i)))].sort((x, y) => x - y);
+      return { ...meta, wallet: w, stats: statsOf.get(w), older, total: idx.length, orders: ordersBy.get(w) || [], events: keep, media: mediaFor(keep) };
+    };
+    const statsOf = new Map();
+    const groups = new Map();
     for (const [w, idx] of byWho) {
-      const own = idx.map((i) => folded[i]);
-      const pd = V.profileData({ ...state, events: own }, w);
-      const keep = idx.slice(0, PAGE_SIZE).map((i) => sorted[i]);
-      const older = [...new Set(idx.slice(PAGE_SIZE).map((i) => pageOf.get(i)))].sort((x, y) => x - y);
-      await put(`wallet/${w}.json`, { ...meta, wallet: w,
-        stats: { events: pd.did.length, mints: pd.did.filter(H.isMint).length, groups: pd.groups.map((x) => ({ app: x.app, made: x.made, count: x.count })) },
-        older, total: idx.length, orders: ordersBy.get(w) || [], events: keep, media: mediaFor(keep) });
-      walletFiles++;
+      const pd = V.profileData({ ...state, events: idx.map((i) => folded[i]) }, w);
+      statsOf.set(w, { events: pd.did.length, mints: pd.did.filter(H.isMint).length, groups: pd.groups.map((x) => ({ app: x.app, made: x.made, count: x.count })) });
+      const g = w.slice(2, 4);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push({ w, idx, n: Math.min(PAGE_SIZE, idx.length), floor: idx.filter((i) => pageOf.get(i) === 0).length });
     }
+    const groupBytes = (list) => Buffer.byteLength(JSON.stringify(Object.fromEntries(list.map((x) => [x.w, walletEntry(x.w, x.idx, x.n)]))));
+    const trimmed = [];
+    // all 256 groups exist (an empty one is {}), so a profile's group file never 404s
+    for (let k = 0; k < 256; k++) { const g = k.toString(16).padStart(2, '0'); if (!groups.has(g)) groups.set(g, []); }
+    for (const [g, list] of [...groups].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
+      list.sort((x, y) => (x.w < y.w ? -1 : 1));
+      let bytes = groupBytes(list);
+      while (bytes > groupMax) {
+        // the wallet with the most events still kept gives up its oldest kept ones, 25 at a time
+        const big = list.filter((x) => x.n > x.floor).sort((x, y) => y.n - x.n)[0];
+        if (!big) throw new Error(`split: wallet group ${g} is ${bytes} B and nothing is left to move to history pages`);
+        big.n = Math.max(big.floor, big.n - 25);
+        bytes = groupBytes(list);
+      }
+      for (const x of list) if (x.n < Math.min(PAGE_SIZE, x.idx.length)) trimmed.push({ wallet: x.w, kept: x.n, total: x.idx.length });
+      await put(`wallet/${g}.json`, Object.fromEntries(list.map((x) => [x.w, walletEntry(x.w, x.idx, x.n)])));
+    }
+    const walletFiles = groups.size; const wallets = byWho.size;
 
     // transaction -> history page, in 256 small files by the hash's first byte, so a link to an
     // older transaction (#/app/…?tx=…) reads one of them and then the one page that holds it
@@ -216,7 +244,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
       if (Array.isArray(ev) && ev.length) await put(`abi/${lc(k)}.json`, ev);
     }
     const big = Object.entries(sizes).sort((x, y) => y[1] - x[1]).slice(0, 6);
-    return { events: sorted.length, pages, appFiles, walletFiles, home: sizes['home.json'], people: sizes['people.json'],
+    return { events: sorted.length, pages, appFiles, walletFiles, wallets, trimmed, walletMax: Math.max(0, ...Object.entries(sizes).filter(([k]) => k.startsWith('wallet/')).map(([, v]) => v)), home: sizes['home.json'], people: sizes['people.json'],
       catalogue: sizes['catalogue.json'], largest: big,
       total: Object.values(sizes).reduce((a, b) => a + b, 0) };
   } finally { globalThis.fetch = realFetch; }

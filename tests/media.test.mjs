@@ -177,7 +177,9 @@ test('end to end: previews, mints, repeated ids on distinct contracts, failures,
   await writeFile(join(siteDir, 'apps.json'), JSON.stringify(apps));
   await writeFile(join(siteDir, 'events.json'), JSON.stringify(events));
   const rpcCalls = [];
-  const { media } = await cacheMedia({ siteDir, fetchImpl: fakeFetch(routes), rpc: fakeRpc(uris, rpcCalls) });
+  // the built-in decoder path (sharp: null): with sharp installed, a self-contained image_data svg is
+  // rasterised instead of becoming a text card, which the media tests below cover separately
+  const { media } = await cacheMedia({ siteDir, sharp: null, fetchImpl: fakeFetch(routes), rpc: fakeRpc(uris, rpcCalls) });
 
   // previews
   assert.match(media[`preview:${A}`].src, /^media\/[0-9a-f]{64}\.png$/);
@@ -219,7 +221,7 @@ test('end to end: previews, mints, repeated ids on distinct contracts, failures,
   // rerun: cached entries reused without network, stale files pruned
   await writeFile(join(siteDir, 'media', 'f'.repeat(64) + '.png'), png(2, 2));
   const fetchCalls = [];
-  const again = await cacheMedia({ siteDir, fetchImpl: fakeFetch(routes, fetchCalls), rpc: fakeRpc(uris) });
+  const again = await cacheMedia({ siteDir, sharp: null, fetchImpl: fakeFetch(routes, fetchCalls), rpc: fakeRpc(uris) });
   assert.equal(again.media[`mint:${A}:1`].src, a1.src);
   assert.equal(again.media[`preview:${A}`].src, media[`preview:${A}`].src);
   assert.ok(!fetchCalls.includes('https://api.imd.fun/artifacts/prevA'));

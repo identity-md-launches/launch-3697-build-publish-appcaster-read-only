@@ -690,7 +690,7 @@ export function profileData(state, addr) {
 }
 
 // Explorer jobs per wallet (scripts/explorer.mjs -> site/jobs.json). The browser reads a wallet's
-// jobs from its own file (data/wallet/{address}.json, "jobs"); the build sets the whole map.
+// jobs from its own file (data/jobs/{address}.json); the build sets the whole map.
 let JOBS = {};
 export function setJobs(j) { JOBS = j && typeof j === 'object' ? j : {}; }
 export function jobsOf(c, addr) {

@@ -166,3 +166,11 @@ scrolls sideways except the app strip (checked at 390 and 1280; the probe also c
   word "appcaster" hides. imd's favicon (16px) sits before "launch".
 - **Strip**: title, arrows and "all N apps →" in one row; "most active this week" 12px grey under it; card names wrap.
 - **Colours** added: chip-sm text #595959 on white (7:1), flash outline #4a90c8. Type scale unchanged: 11/12/14/16/20/24.
+
+## File-count pass (current source)
+
+No token, type, component or responsive change: `site/style.css`, `site/index.html` and the view code are as above,
+and every page renders the same text as the previous build at 390 and 1280. The data a profile loads changed:
+`data/wallet/{xx}.json`, one of 256 group files keyed by the full lowercase address (`walletGroup` in
+`site/home.mjs`). Loading states are unchanged: the skeleton while the group file loads, then, for a wallet with no entry or a group
+file that cannot be read, the empty profile with the live read, as a missing wallet file gave before.

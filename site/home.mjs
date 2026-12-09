@@ -411,6 +411,10 @@ export function normalizeSnapshot(value) {
   return { ...value, fromBlock: num(value.fromBlock), toBlock: num(value.toBlock), blockHash: value.blockHash || null };
 }
 
+// data/wallet/{xx}.json: one file per first two hex characters of the address after 0x
+export const walletGroup = (addr) => `wallet/${String(addr).toLowerCase().slice(2, 4)}.json`;
+const isWalletGroup = (rel) => /^wallet\/[0-9a-f]{2}\.json$/.test(rel);
+
 export function sameCutoff(a, b) {
   return num(a?.fromBlock) === num(b?.fromBlock) && num(a?.toBlock) === num(b?.toBlock) &&
     String(a?.blockHash || '').toLowerCase() === String(b?.blockHash || '').toLowerCase();
@@ -1154,7 +1158,8 @@ export async function start(root, win = globalThis) {
     if (!pre.flights.has(rel)) {
       pre.failed.delete(rel);
       pre.flights.set(rel, getJson([`./data/${rel}`]).then((d) => {
-        if (!d || (snapshot && !sameCutoff(d, snapshot))) { pre.failed.add(rel); pre.flights.delete(rel); return null; }
+        // a wallet group file is keyed by address: its entries carry the cutoff and are checked when read
+        if (!d || (snapshot && !isWalletGroup(rel) && !sameCutoff(d, snapshot))) { pre.failed.add(rel); pre.flights.delete(rel); return null; }
         return d;
       }));
     }
@@ -1192,10 +1197,13 @@ export async function start(root, win = globalThis) {
       return { rel: `app/${lead}.json`, ready: Boolean(pre.app[lead]) || !state.apps[lead] };
     }
     if ((m = /^#\/profile\/(0x[0-9a-f]{40})/.exec(hsh))) {
-      if (!pre.wallet[m[1]]) return { rel: `wallet/${m[1]}.json`, ready: false };
+      // wallets are grouped by the first two hex characters after 0x: data/wallet/{xx}.json is an
+      // object keyed by the full lowercase address, so a profile reads one group file
+      const rel = walletGroup(m[1]);
+      if (!pre.wallet[m[1]]) return { rel, ready: false };
       // a wallet the explorer lists jobs for: its jobs file too (the built tab and its count)
       if (jobWallets.has(m[1]) && !pre.jobs[m[1]]) return { rel: `jobs/${m[1]}.json`, ready: false };
-      return { rel: `wallet/${m[1]}.json`, ready: true };
+      return { rel, ready: true };
     }
     if (/^#\/people/.test(hsh)) return { rel: 'people.json', ready: Boolean(pre.people) };
     if (/^#\/apps/.test(hsh)) return { rel: 'apps.json', ready: Boolean(pre.apps) };
@@ -1205,11 +1213,18 @@ export async function start(root, win = globalThis) {
   async function loadRoute(rel) {
     if (routeBusy.has(rel) || pre.failed.has(rel)) return;
     routeBusy.add(rel);
-    const d = await getData(rel).finally(() => routeBusy.delete(rel));
+    let d = await getData(rel).finally(() => routeBusy.delete(rel));
     let m;
-    if ((m = /^wallet\/(0x[0-9a-f]{40})\.json$/.exec(rel))) {
-      // a wallet with nothing in the snapshot has no file: its page shows what the live read finds
-      pre.wallet[m[1]] = d || { stats: null, events: [], older: [] }; pre.failed.delete(rel);
+    if (/^wallet\/[0-9a-f]{2}\.json$/.test(rel)) {
+      // the group file holds every wallet of its group; the routed one is taken from it. A wallet with
+      // nothing in the snapshot has no entry: its page shows what the live read finds
+      const who = /^#\/profile\/(0x[0-9a-f]{40})/.exec(String(win.location?.hash || '').toLowerCase())?.[1];
+      const own = who && walletGroup(who) === rel ? d?.[who] : null;
+      const entry = own && Array.isArray(own.events) && (!snapshot || sameCutoff(own, snapshot)) ? own : null;
+      if (who && walletGroup(who) === rel) pre.wallet[who] = entry || { stats: null, events: [], older: [] };
+      pre.failed.delete(rel);
+      if (!entry) { if (ready) draw(); return; }
+      d = entry;
     } else if ((m = /^jobs\/(0x[0-9a-f]{40})\.json$/.exec(rel))) {
       pre.jobs[m[1]] = d || { jobs: [] }; pre.failed.delete(rel); if (ready) draw(); return;
     } else if (!d) { if (ready) draw(); return; }

@@ -28,13 +28,116 @@ price.
   exists, all URLs are relative, and the export runs from a subpath (checked under `/sub/`, below).
   Points the publisher should know:
   - Pages no longer load `events.json`. The build splits the snapshot (`scripts/split.mjs`) into `dist/data/`:
-    `home.json` (newest 300 events and everything home shows), `app/{address}.json`, `wallet/{address}.json`,
+    `home.json` (newest 300 events and everything home shows), `app/{address}.json`, `wallet/{xx}.json` (256 group files, see below),
     `abi/{address}.json` per app, `page/{n}.json` history pages of 300 (read only on "show 50 more" / "show older"),
     `people.json` and `apps.json` with rankings for 24h, week, month and all time (`people/{period}/{n}.json` pages
     for the rest of a ranking). The live read starts after the first items are drawn and keeps its cursor and
     finds in IndexedDB.
 
-## Speed: measured before and after (this job)
+## File-count pass: the export fits the host (this job)
+
+Hosting refused the speed-pass export: "the export holds 5258 files; the limit is 5000". The cause was one file per
+wallet (`dist/data/wallet/`, 3,773 files). Nothing a visitor sees changed; only how wallet data is stored and read.
+
+- **Wallet groups** (`scripts/split.mjs`): `data/wallet/00.json` … `data/wallet/ff.json`, one file per first two hex
+  characters of the address after `0x`, 256 files, each an object keyed by the full lowercase address. Each entry is
+  what the wallet's own file held before (cutoff, stats, newest 300 events, `older` history pages, orders, media). All
+  256 exist; a group with no wallet is `{}`. Largest group: `00.json`, **464,014 bytes**; total 10.7 MB (was 21 MB).
+- **500 KB cap**: if a group would pass 500,000 bytes, the wallet in it with the most kept events gives up its oldest
+  kept ones, 25 at a time, and the history pages that hold them are added to its `older` list, so "show older" reads
+  them. It never gives up an event that sits in the newest 300 (`home.json`), so `older` lists page files only. In
+  this snapshot no group reaches the cap (0 wallets trimmed); `tests/tenth-pass.test.mjs` runs the split with a
+  300 KB cap to check the trimming, that every trimmed event is on a listed page, and that no group passes the cap.
+- **A profile reads one group file** (`site/home.mjs`, `walletGroup`, `routeFile`, `loadRoute`): `#/profile/0xb9aa…`
+  reads `data/wallet/b9.json` and takes its entry (checked against the snapshot cutoff); a wallet with no entry shows
+  what the live read finds, as before. A second profile in the same group reuses the file already read.
+- **File limit in the build** (`scripts/count-files.mjs`, run by `vite.config.ts` after the split): counts every file
+  in `dist/` and fails the build above **4,000** (the host's limit is 5,000). `node scripts/count-files.mjs dist`
+  prints the count per folder. `package.json` is unchanged; the check runs as part of `npm run build`.
+
+### Files in `dist/` (this build)
+
+| folder | files |
+| --- | ---: |
+| `.` (index.html, apps.json, intake.json, og.png, written.json) | 5 |
+| `assets` | 13 |
+| `data` (home, people, apps, catalogue) | 4 |
+| `data/abi` | 274 |
+| `data/app` | 177 |
+| `data/jobs` | 108 |
+| `data/page` | 223 |
+| `data/people/all` | 11 |
+| `data/tx` | 256 |
+| `data/wallet` | 256 (was 3,773) |
+| `media` | 431 |
+| `media/results` | 12 |
+| **total** | **1,770** (was 5,258; build limit 4,000, host limit 5,000) |
+
+### Rebuilt from source
+
+The last revision had no network and patched `dist/assets/index-Djr72CNc.js` by hand. This export is what the build
+writes from `site/` and `scripts/`, nothing edited afterwards. Because the old export was not rebuilt, the source's
+data differs from it in three places, all from files already committed in `site/`: `site/jobs.json` lists explorer
+jobs for 108 wallets (the patched export had 78 job files; `catalogue.json`, `home.json` and `people.json` change
+accordingly), and one picture (`media/6d46e9a9….webp`) is gone because no data file names it any more (no page of
+the old export referenced it either).
+
+### Commands and results (this machine, 2026-12-09)
+
+- `npm ci`: installed from the lockfile, exit 0.
+- `npm run typecheck`: exit 0.
+- `npm test`: **133 tests, 133 pass, 0 fail**: the 128 earlier tests plus 5 new ones in `tests/tenth-pass.test.mjs`.
+  No earlier test read `data/wallet/{address}.json`, so none needed changing for the grouping. One earlier test
+  failed after `npm ci` before any change: `tests/media.test.mjs` "end to end…" expects an `image_data` svg to become
+  a text card, but `npm ci` installs sharp, which rasterises a self-contained svg. That test now passes `sharp: null`,
+  which tests the built-in decoder it was written for.
+- `npm run build`: exit 0. `split: 67016 events · home 316225 B · 224 pages · 177 apps · 3773 wallets in 256 group
+  files (largest 464014 B, 0 trimmed)` then `file count: 1770 files in dist (limit 4000)`.
+- **Browser** (Playwright Chromium headless shell, on the built `dist/` served by a local static server; requests to
+  other hosts blocked, so the live read shows its "live data failed" line). 1280×900 and 390×844, five pages each:
+
+  | page | `events.json` requested | wallet files read | data bytes | overflow | page errors |
+  | --- | --- | --- | ---: | ---: | --- |
+  | home `#/` | no | none | 316,225 (`home.json` only) | 0 | none |
+  | many events: `#/profile/0xb9aae5df…421d` (pegzeus.eth, 18 events) | no | `wallet/b9.json` (35,383 B) | 212,770 | 0 | none |
+  | one event: `#/profile/0x00100530…4caa` | no | `wallet/00.json` (464,014 B) | 628,984 | 0 | none |
+  | people `#/people` | no | none | 303,113 | 0 | none |
+  | app `#/app/0xa6c835f3…8376` (Swarmvent Calendar) | no | none | 233,541 | 0 | none |
+
+  Same results at both widths. Home → click a person → `data/home.json`, `data/wallet/88.json`,
+  `data/jobs/0x887b….json`: one group file, heading hisdudeness.eth.
+- **Nothing a visitor sees changed**: the same run against the previously hosted export (`git archive HEAD dist`)
+  gave the same full page text on all ten views (5 pages × 2 widths).
+- **Home download**: the data a home visit reads is `data/home.json`, 316,225 bytes (under 500 KB). With the code,
+  styles, fonts and pictures, the uncompressed total in this run was 1,181,903 bytes (previous export: 1,180,236; the difference is
+  `home.json`'s job wallet list from `site/jobs.json`).
+  The ten per-app ABI files the live read adds did not load here because the live read was blocked.
+- **Design probe** (`taste.mjs` at 320/390/1440): 15 of 16 checks pass. `casing` fails on the two side box titles
+  ("most active this week", "new apps", 11px uppercase), which an earlier brief asked for. This brief says to
+  change nothing a visitor sees, so they stay. The 390 screenshot shows the app strip and the feed with its filters
+  on the first screen.
+
+### Better Interface review (this job)
+
+The change is in data loading only, with no markup, style or copy change, so the six domains were checked for
+regressions rather than new findings. Accessibility: same DOM, headings and focus order. The page text is identical
+to the hosted build. Layout: no horizontal overflow at 390 or 1280 on any of the five pages. Writing: no copy
+changed. Typography and colours: `site/style.css` is unchanged, and the probe passes type-sizes, type-faces and
+contrast. UI: loading and error states are unchanged: a wallet with no entry, or a group file that cannot be read, gives
+the empty profile with the live read, as a missing wallet file did before. No new findings. The
+existing `casing` finding is above.
+
+### Limits and hosting
+
+- A profile in group `00` downloads `00.json` (464 KB) even for a one-event wallet, because the busiest wallet
+  (0x00856bd4…059e) is in that group. That is under the brief's 500 KB group cap; before, that profile read 745 bytes.
+- The live read (RPC, api.imd.fun, IPFS) was blocked in the browser run, so live catch-up was not exercised here.
+  Its code is unchanged.
+- **Hosting**: this job does not publish. The IMD plane pins the committed `dist/` (1,770 files) to IPFS after the job
+  and names it `appcaster-what-people-make-and-m.identitymd.eth`, the same name as before. No publishing command was
+  run. Whether the live site shows a "Hosted" row can only be seen after that step.
+
+## Speed: measured before and after (previous job)
 
 | what | before (brief, measured on the live site) | after (this build) |
 | --- | --- | --- |
@@ -621,7 +724,8 @@ Node ≥ 20.
 ```
 npm ci                 # vite, typescript, sharp (sharp: media cache and og.png only)
 npm run dev            # dev server on site/
-npm run build          # production export to dist/ (Vite, base ./; data files copied byte-for-byte)
+npm run build          # production export to dist/ (Vite, base ./; data split into data/; fails above 4000 files)
+node scripts/count-files.mjs dist   # files in the export, per folder
 npm run preview        # serve dist/ locally
 npm run typecheck      # tsc --noEmit
 npm test               # node --test tests/*.test.mjs (offline, network stubbed)
