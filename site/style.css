@@ -93,7 +93,7 @@ img { display: block; max-width: 100%; }
 .sentence .who { font-weight: 600; text-decoration: none; }
 .sentence .who:hover { text-decoration: underline; }
 .sub { margin: 2px 0 0; font: var(--fs-xs)/1.4 var(--mono); color: var(--mute); overflow-wrap: anywhere; }
-.sub .app-link { color: var(--mute); }
+.sub .app-link { color: var(--mute); display: inline-block; padding: 5px 0; margin: -5px 0; } /* 24px+ tap height, no layout shift */
 .sub .app-link:hover { color: var(--ink); }
 .pics { margin: 12px 0 0 var(--indent); display: grid; gap: 8px; justify-items: start; }
 .pic { margin: 0; max-width: min(480px, 100%); }

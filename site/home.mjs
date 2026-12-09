@@ -3,7 +3,8 @@
 // All chain text is written with text nodes, never as HTML.
 
 import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
-import { displayName, mainContract } from './names.mjs';
+import { displayName, mainContract, looksLikeEnsName } from './names.mjs';
+export { looksLikeEnsName };
 import { groupFeed, fillList, moreButton, groupKey, partsText, walletLink, legacyStart } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 
@@ -26,8 +27,9 @@ export function shortAddr(a) {
 export function walletLabel(addr, names) {
   const a = String(addr ?? '').toLowerCase();
   const n = names && typeof names === 'object' ? names[a] : null;
-  return typeof n === 'string' && /^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(n) ? n : shortAddr(a);
+  return looksLikeEnsName(n) ? n : shortAddr(a);
 }
+
 
 // Only http(s) links (or relative paths for bundled images). Returns null otherwise.
 export function safeUrl(u, { relative = false } = {}) {

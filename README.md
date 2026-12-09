@@ -77,8 +77,7 @@ Same data, snapshot, live read, routes and address; no new pages. What changed:
    #1509 is "Ponziramid". Four launches that hold only kit contracts read "launch #761", "#1089", "#1681", "#2501".
 
 **Left out or limited:**
-- Flash Loan Arbitrage has no verified ABI in `site/abis.json`, so its events are not decoded and its written
-  sentences cannot show yet (the card still links to its site).
+- Flash Loan Arbitrage: fixed in the revisions (ABI and 15 logs backfilled; rules sentences shown, see below).
 - Tx a877092d (SwarmventCalendar #56) is newer than the snapshot; it is grouped by the same code when the live
   read brings it, but that read could not be exercised here (see Validation).
 - Home's old `?page=N` links still open the feed but now show the first 50 items with "show 50 more".
@@ -103,8 +102,9 @@ Answers per finding are in `.imd-responses.json`.
    also says "new app: Brand Genesis NFT" and links to 0xe603…6c11.
 6. **Flash Loan Arbitrage had no events.** Its ABI from `docs/abi/FlashLoanArbitrage.json` at source commit
    4252862a is in `site/abis.json`, and `scripts/backfill.mjs` read its 15 logs (blocks 26,566,330–26,586,955)
-   into the existing snapshot without moving the cutoff. Two more sentences were written for user actions
-   (cancelled a signed order, changed route tokens); none mention amounts, profits or prices.
+   into the existing snapshot without moving the cutoff. One more sentence was written for a user action
+   (changed route tokens); none mention amounts, profits or prices. (A "cancelled a signed order" sentence for
+   `NonceInvalidated` was removed again in revision 3, see below.)
 7. **The IMD token was ranked as a person; the zero address could be searched to a "wallet" profile.**
    `scripts/contracts.mjs` asked `eth_getCode` at the cutoff block for all 4,085 non-app addresses in the
    snapshot: 2,230 plain wallets, 819 smart wallets (EIP-7702 delegated, Safe `getThreshold()`, ERC-4337
@@ -121,6 +121,33 @@ Answers per finding are in `.imd-responses.json`.
     "show 50 more" continues from there.
 12. (advisory) **Opening a folded run lost keyboard focus.** The fold button stays mounted, toggles
     `aria-expanded` and reads "hide {n} from {app}"; the app name in grey lines is a link.
+
+## Revision 3: findings from the second independent review
+
+Each finding was reproduced in the source (the code path the reviewer named does what it reported), then
+checked after the fix on the built `dist/` (Playwright + Chromium, 390×844, bundled snapshot, ENS `eth_call`s
+forwarded to a read-only mainnet RPC); the browser was not run on the pre-fix build. Answers per finding
+are in `.imd-responses.json`.
+
+1. **Flash Loan Arbitrage rules transactions read "cancelled one of their signed arbitrage orders".**
+   `setRules`/`revokeRules` call `_invalidate()` (which emits `NonceInvalidated`) before `RulesSet`/`RulesRevoked`
+   (src/FlashLoanArbitrage.sol at 4252862a, lines 223–251), and the item takes the first written event. The
+   `NonceInvalidated` sentence is removed from `site/written.json`; it was also wrong on its own (a nonce bump
+   does not prove an order existed). A lone nonce event is a small grey raw line. Now all three rules
+   transactions (0xd7a17059…, 0xcf2c2546…, 0xa33bbbed…) read "0x8908…3552 set their arbitrage rules".
+   `site/first-screen.json` regenerated (`node scripts/first-screen.mjs`, as before: only `catalogueKey` changed).
+2. **The profile "by app" pager fell back to "latest".** Both pager calls passed `…?view=apps` as the base, so
+   page links were `?view=apps?page=2`. They now pass the base and `['view=apps']` (`site/views.mjs` 355, 372):
+   "more apps →" goes to `?view=apps&page=2` and shows Nft Gate, USDC Deposit Claim and Panel Designs.
+3. **Verified ENS names that were not ASCII `.eth` were dropped.** `walletLabel` (`site/home.mjs`) and
+   `readNames` (`site/live.mjs`) re-applied an old `[a-z0-9-]…\.eth` filter after ens.mjs had already
+   normalized (ENSIP-15) and forward-verified the name. Both now use `looksLikeEnsName` (`site/names.mjs`): a
+   shape check only (2+ non-empty labels, no whitespace, control or markup characters); `readNames`
+   re-normalizes with ens.mjs's `normalizeName`. Names are still rendered as text nodes. 0xfe35…4c40 now shows
+   "taylor.fyi" in its `h1` and all 51 wallet labels; a `café.eth` entry displays too.
+4. (design probe) The app link in the 12 px grey line got a 25 px tap height with no layout shift
+   (`.sub .app-link` padding 5 px / margin −5 px, `site/style.css`): the probe's target check flagged it at 15 px
+   when a short app name ("Flash Loan Arbitrage · 3d ago") sat on the first screen.
 
 Not done: addresses that first appear in the live read (after the snapshot cutoff) are not checked with
 `eth_getCode` in the browser; they count as wallets until `scripts/contracts.mjs` is rerun.
@@ -245,7 +272,26 @@ before the first paint.
 
 ## Validation (run on this machine for this job)
 
-Revision run (after the last source change):
+Revision 3 run (after the last source change):
+- `npm ci`, `npm run typecheck` (tsc --noEmit): passes. `npm run build`: passes; `dist/` rebuilt, relative URLs.
+- `npm test`: 80 tests, 76 pass, 4 fail; the 4 are the same pre-existing data-script failures listed below and
+  fail identically on the untouched previous commit. New in `tests/revision.test.mjs`: Flash Loan rules
+  transactions read "set their arbitrage rules" (all three txs), the by-app pager href parses to `view=apps`,
+  page 2, and `walletLabel`/`readNames` keep `taylor.fyi` and `café.eth` but refuse markup and single labels.
+  `tests/polish.test.mjs` "every strip app has written sentences" now lists `NonceInvalidated` with the
+  set-up/bookkeeping events that stay raw.
+- Playwright + Chromium at 390×844 on `dist/` (clock 2026-12-09 01:05 UTC): `#/app/0x512c…fa54` shows the three
+  rules transactions as "0x8908…3552 set their arbitrage rules" and no "cancelled"; on
+  `#/profile/0x887b…a88c?view=apps` the pager reads "apps 1–20 of 23", "more apps →" has href
+  `?view=apps&page=2`, and after the click "by app" stays selected with 3 groups (Nft Gate, USDC Deposit Claim,
+  Panel Designs); `#/profile/0xfe35…4c40` gets `taylor.fyi` from live ENS and shows it in the `h1` and all 51
+  `[data-wallet]` labels. No page errors; no sideways overflow at 390 and 1280. Not run in WebKit.
+- Design probe `taste.mjs --out test/scratch/taste`: first run 14/16 (targets: the grey-line app link 15 px tall;
+  eyebrows: the grey "app · time" line above a 20 px changeme text card, both required by brief items 4 and 6);
+  after the `.sub .app-link` tap-height fix and rebuild, 16/16. The 390 screenshot shows the top bar, search,
+  the strip and the first feed item.
+
+Revision run (after the last source change of revision 2):
 - `npm ci`, `npm run typecheck` (tsc --noEmit): passes. `npm run build`: passes; `dist/` rebuilt, relative URLs.
 - `npm test`: 77 tests, 73 pass, 4 fail. The 4 are the same as before (`catalogue.test.mjs` ×2, `events.test.mjs`
   ×1 fail on the previous commit too; `media.test.mjs` ×1 expects no SVG rasterisation and fails whenever `sharp`
@@ -315,4 +361,7 @@ after opening (`site/feed.mjs` fillList) and the new "show {n} more mints" contr
 "could not look up … · try again", zero-address message); colour: text cards use the one `#BFE3FF` token
 (`site/style.css` override removed); layout/typography/UI: new elements reuse the 12 px mono quiet style, no new
 sizes or faces; probe 16/16.
+Revision 3 (source + Playwright at 390/1280): accessibility: the grey-line app link has a 25 px tap height
+(`site/style.css` `.sub .app-link`); writing: rules transactions say what the person did instead of a wrong
+"cancelled an order"; names: any verified ENS name shows, still as plain text. No new tokens, sizes or faces.
 

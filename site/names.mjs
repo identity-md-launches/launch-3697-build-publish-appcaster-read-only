@@ -126,3 +126,13 @@ export function pictureCandidates(src) {
   if (!m) return [src];
   return IPFS_GATEWAYS.map((g) => g + m[1]);
 }
+
+// Shape check only: the name was already ENSIP-15 normalized and forward-verified in ens.mjs.
+// Accepts any ENS name (Unicode labels, DNS names such as taylor.fyi); refuses empty text,
+// a single label, whitespace, control characters and markup characters. Shown as plain text.
+export function looksLikeEnsName(n) {
+  if (typeof n !== 'string' || n.length < 3 || n.length > 255) return false;
+  if (/[\s\u0000-\u001f\u007f<>"'&`\\/]/u.test(n)) return false;
+  const labels = n.split('.');
+  return labels.length >= 2 && labels.every((l) => l.length > 0);
+}

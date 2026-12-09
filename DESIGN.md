@@ -44,7 +44,8 @@ feed sentences. 20: text-only token cards (the brief's "20 px or larger") and pa
   or a black name tile, name, three-line description, "N this week", "open {app}".
 - **Feed item** (`feed.mjs groupItem`): one per transaction. 32 px square avatar (3×3 mirrored block pattern
   from the wallet address; a black letter tile when an app acts), one sentence with the person bold and
-  linked, a 12 px grey line "app · time", pictures under it (each at most 480 px wide, whole), then two
+  linked, a 12 px grey line "app · time" (the app link padded to a 25 px tap height without moving
+  the line), pictures under it (each at most 480 px wide, whole), then two
   quiet text links "open {app}" (only with a site) and "transaction". Wish rows are light blue. More than four
   minted tokens: the first four pictures, then a quiet 12 px "show {n} more mints" button (`.more-mints`,
   underlined grey text) that builds and toggles the rest inside the same item.

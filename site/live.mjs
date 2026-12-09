@@ -1,4 +1,4 @@
-import { pictureCandidates } from './names.mjs';
+import { pictureCandidates, looksLikeEnsName } from './names.mjs';
 // appcaster live reader. Registers window.appcaster.live(state) as it loads.
 // Called once the snapshot shows; returns what is newer than the snapshot:
 //   {apps, events, media, names, fromBlock, toBlock}
@@ -388,7 +388,11 @@ export async function readNames(addresses, { rpcUrl = RPC, loadEns = defaultLoad
       if (!Array.isArray(pair) || pair.length < 2) continue;
       const a = lower(pair[0]);
       const n = pair[1];
-      if (asked.has(a) && typeof n === 'string' && /^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(n)) names[a] = n.toLowerCase();
+      if (!asked.has(a) || typeof n !== 'string') continue;
+      // ens.mjs returns ENSIP-15 normalized, forward-verified names; re-normalize when it can,
+      // otherwise keep only the shape check (any ENS name, not just ASCII .eth).
+      const norm = typeof mod.normalizeName === 'function' ? mod.normalizeName(n) : n.toLowerCase();
+      if (norm && looksLikeEnsName(norm)) names[a] = norm;
     }
     return names;
   } catch {

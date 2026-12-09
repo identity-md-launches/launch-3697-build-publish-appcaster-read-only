@@ -117,3 +117,49 @@ test('the last ipfs gateway also times out into the text card', async () => {
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(fig.className, 'pic textcard');
 });
+
+// ---- revision 3 findings
+import { walletLabel } from '../site/home.mjs';
+import { readNames } from '../site/live.mjs';
+
+test('Flash Loan Arbitrage: a rules-setting transaction says rules were set, not an order cancelled', () => {
+  const FLA = '0x512c9c2f5705fa0f049df5f47192f38edc1afa54';
+  const txs = ['0xd7a1705949b72c9c8f90a772b852299faedfdf02d3eda3018a05c26599383545',
+    '0xcf2c254625d16a6a4d4691972bca18ebfec10d02c00fa70197b1cd54112cc2bc',
+    '0xa33bbbed36f632677a4916ba08c875b0558cc6d446f1d7755fbb7b4728c4a067'];
+  assert.equal(apps[FLA].templates?.NonceInvalidated ?? (apps[FLA].written || {}).NonceInvalidated, undefined);
+  const evs = snap.events.filter((e) => lc(e.app) === FLA);
+  const items = groupFeed(buildFeed({ [FLA]: apps[FLA] }, evs), apps);
+  for (const tx of txs) {
+    const it = items.filter((g) => lc(g.tx) === tx);
+    assert.equal(it.length, 1, tx);
+    const text = partsText(it[0].parts, null);
+    assert.match(text, /set their arbitrage rules/, tx);
+    assert.doesNotMatch(text, /cancelled/, tx);
+  }
+});
+
+test('profile by-app pager keeps the by-app view: ?view=apps&page=2', async () => {
+  const { pageHref, parseRoute } = await import('../site/views.mjs');
+  const P = '0x887b86b6b6957f7bbea88b8cefd392f39236a88c';
+  const href = pageHref(`#/profile/${P}`, ['view=apps'], 2);
+  assert.equal(href, `#/profile/${P}?view=apps&page=2`);
+  const r = parseRoute(href);
+  assert.equal(r.view, 'apps');
+  assert.equal(r.pageNo, 2);
+  const src = readFileSync(new URL('../site/views.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /pager\(doc, pg, `\$\{base\}\?/, 'no pager base carries its own query');
+});
+
+test('verified ENS names display whatever their TLD or script', async () => {
+  const A = '0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40';
+  assert.equal(walletLabel(A, { [A]: 'taylor.fyi' }), 'taylor.fyi');
+  assert.equal(walletLabel(A, { [A]: 'café.eth' }), 'café.eth');
+  assert.equal(walletLabel(A, { [A]: '<b>x</b>.eth' }), '0xfe35…4c40');
+  assert.equal(walletLabel(A, { [A]: 'nodot' }), '0xfe35…4c40');
+  const ens = await import('../site/ens.mjs');
+  const loadEns = async () => ({ resolveNames: async () => ({ [A]: 'taylor.fyi' }), normalizeName: ens.normalizeName });
+  assert.deepEqual(await readNames([A], { loadEns }), { [A]: 'taylor.fyi' });
+  const loadEns2 = async () => ({ resolveNames: async () => ({ [A]: 'Café.eth' }), normalizeName: ens.normalizeName });
+  assert.deepEqual(await readNames([A], { loadEns: loadEns2 }), { [A]: 'café.eth' });
+});

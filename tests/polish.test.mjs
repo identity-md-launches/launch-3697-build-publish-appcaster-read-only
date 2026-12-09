@@ -66,7 +66,9 @@ test('every app in the strip has written sentences for its events', () => {
   for (const r of ranked) {
     const own = snap.events.filter((e) => r.contracts.includes(e.app));
     // owner set-up of an app (venues, lenders, pause, operator) is not something people do in it
-    const admin = /^(OwnershipTransferStarted|PauseSet|VenueSet|LenderConfigured|OperatorSet|HookSet|Recovered)$/;
+    // NonceInvalidated (Flash Loan Arbitrage) is nonce bookkeeping emitted inside RulesSet/RulesRevoked
+    // transactions; it stays a small raw line so the rules sentence is the item's sentence
+    const admin = /^(OwnershipTransferStarted|PauseSet|VenueSet|LenderConfigured|OperatorSet|HookSet|Recovered|NonceInvalidated)$/;
     const main = new Set(own.map((e) => e.event).filter((n) => !admin.test(n) && !/^(Transfer|TransferSingle|Approval|ApprovalForAll|BatchMetadataUpdate|MetadataUpdate|URI|OwnershipTransferred)$/.test(n)));
     for (const n of main) assert.ok(r.contracts.some((c) => apps[c].templates?.[n]), `${apps[r.addr].name} ${n}`);
   }

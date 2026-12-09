@@ -99,7 +99,7 @@ export function pageOf(total, pageNo, size = PAGE) {
   return { pageNo: p, pages, start, end: Math.min(total, start + size), total };
 }
 
-function pageHref(base, query, p) {
+export function pageHref(base, query, p) {
   const parts = [...query];
   if (p > 1) parts.push(`page=${p}`);
   return parts.length ? `${base}?${parts.join('&')}` : base;
@@ -352,7 +352,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const parts = [head, toggle];
   const pg = pageOf(groups.length, pageNo, GROUP_PAGE);
   if (!groups.length) parts.push(h(doc, 'p', { class: 'empty' }, 'nothing made or done in this snapshot'));
-  const nav = pager(doc, pg, `${base}?view=apps`, [], ['first', '← back', 'more apps →', 'last'], 'apps');
+  const nav = pager(doc, pg, base, ['view=apps'], ['first', '← back', 'more apps →', 'last'], 'apps');
   parts.push(nav);
   let shown = 0;
   for (const g of groups.slice(pg.start, pg.end)) {
@@ -369,7 +369,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
       rest > 0 ? h(doc, 'p', { class: 'quiet' },
         link(doc, `${base}?app=${g.app}`, `all ${grouped.length} in ${name}`, 'q')) : null));
   }
-  if (nav) parts.push(pager(doc, pg, `${base}?view=apps`, [], ['first', '← back', 'more apps →', 'last'], 'apps'));
+  if (nav) parts.push(pager(doc, pg, base, ['view=apps'], ['first', '← back', 'more apps →', 'last'], 'apps'));
   place(root, page(doc, c, 'profile-view', label, ...parts));
   return { groups: groups.length, events: did.length, made: made.length, page: pg.pageNo, pages: pg.pages, shown };
 }
