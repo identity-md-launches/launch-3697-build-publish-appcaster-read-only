@@ -1117,7 +1117,10 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
   // and the rest in pages (data/people/{period}/{n}.json) read when "show 50 more" reaches them
   const preRows = c.pre?.people?.users?.[p.key];
   const preTotal = num(c.pre?.people?.totals?.[p.key]);
-  const unread = Array.isArray(preRows) && preTotal != null ? Math.max(0, preTotal - preRows.length) : 0;
+  // rows already read: people.json's first 300 plus every history page fetched since (peopleMore);
+  // ranked already counts all of them, so only the rows still unread are added to the population
+  const loaded = Array.isArray(preRows) ? preRows.length + (c.pre?.peopleMore?.[p.key]?.length || 0) : 0;
+  const unread = Array.isArray(preRows) && preTotal != null ? Math.max(0, preTotal - loaded) : 0;
   const total = ranked.length + unread;
   const head = h(doc, 'div', { class: 'head' },
     h(doc, 'div', { class: 'head-body' },

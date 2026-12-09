@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  API, SOURCIFY, fetchLaunches, launchesToApps, joinSites, abiFromSourcify, fetchAbis,
+  API, SOURCIFY, SOURCIFY_QUERY, fetchLaunches, launchesToApps, joinSites, abiFromSourcify, fetchAbis,
   mergePrior, build, repoSlug, keepLaunch,
 } from '../scripts/catalogue.mjs';
 
@@ -133,10 +133,10 @@ test('missing ABI leaves the app visible; prior ABI reused; failure keeps prior'
   assert.deepEqual(abiFromSourcify(sourcifyBody(ABI)), ABI);
   assert.equal(abiFromSourcify({ files: [] }), null);
   const f = stubFetch({
-    [SOURCIFY + A1]: sourcifyBody(ABI),
-    [SOURCIFY + A2]: 404,
-    [SOURCIFY + A3]: new Error('HTTP 500'),
-    [SOURCIFY + A4]: new Error('HTTP 500'),
+    [SOURCIFY + A1 + SOURCIFY_QUERY]: sourcifyBody(ABI),
+    [SOURCIFY + A2 + SOURCIFY_QUERY]: 404,
+    [SOURCIFY + A3 + SOURCIFY_QUERY]: new Error('HTTP 500'),
+    [SOURCIFY + A4 + SOURCIFY_QUERY]: new Error('HTTP 500'),
   });
   const r = await fetchAbis([A1, A2, A3, A4], f, { [A3]: ABI });
   assert.deepEqual(r.abis[A1], ABI);
@@ -145,7 +145,7 @@ test('missing ABI leaves the app visible; prior ABI reused; failure keeps prior'
   assert.deepEqual(r.abis[A3], ABI, 'failed lookup keeps the prior ABI');
   assert.deepEqual(r.failed, [A4]);
   const r2 = await fetchAbis([A3], f, { [A3]: ABI });
-  assert.ok(!f.calls.slice(4).includes(SOURCIFY + A3), 'prior ABI not refetched');
+  assert.ok(!f.calls.slice(4).includes(SOURCIFY + A3 + SOURCIFY_QUERY), 'prior ABI not refetched');
   assert.deepEqual(r2.abis[A3], ABI);
   let t = 0;
   const r3 = await fetchAbis([A1, A2], f, {}, { budgetMs: 5, now: () => (t += 10) });
@@ -161,8 +161,8 @@ test('build end to end: reviewed text and site overrides survive a rebuild', asy
     [`${API}/launches?limit=500`]: { launches: ls },
     [`${API}/launches?limit=500&before=20`]: { launches: [] },
     [`${API}/sites`]: { sites: [{ label: 'changeme', url: 'https://changeme.imd.site/', previewHash: 'aa'.repeat(32), status: 'named' }] },
-    [SOURCIFY + A1]: sourcifyBody(ABI),
-    [SOURCIFY + A2]: 404,
+    [SOURCIFY + A1 + SOURCIFY_QUERY]: sourcifyBody(ABI),
+    [SOURCIFY + A2 + SOURCIFY_QUERY]: 404,
   });
   const rpc = async (batch) => batch.map((q) => ({ id: q.id, result: { timestamp: '0x' + (1700000000 + parseInt(q.params[0], 16)).toString(16) } }));
   const prior = { [A2]: { name: 'NoAbi', launchNumber: 21, description: 'reviewed line', templates: { Foo: '{x} did foo' }, siteUrl: 'https://manual.example', siteOverride: true } };

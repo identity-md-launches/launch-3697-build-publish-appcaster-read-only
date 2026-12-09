@@ -27,13 +27,53 @@ price.
 - **Is anything in the export stopping it from being hosted?** Nothing was found. `dist/index.html`
   exists, all URLs are relative, and the export runs from a subpath (checked under `/sub/`, below).
   Points the publisher should know:
-  - The export is **42 MB**, mostly `events.json` (**33 MB**, the trunk's full snapshot of 67,305 events), plus
-    `assets/abis-*.json` (2.7 MB) and `media/` (431 WebP files). The first screen does not wait for
-    `events.json`: it paints from `first-screen.json` (24 kB) and loads the full history in the background.
+  - Pages no longer load `events.json`. The build splits the snapshot (`scripts/split.mjs`) into `dist/data/`:
+    `home.json` (newest 300 events and everything home shows), `app/{address}.json`, `wallet/{address}.json`,
+    `abi/{address}.json` per app, `page/{n}.json` history pages of 300 (read only on "show 50 more" / "show older"),
+    `people.json` and `apps.json` with rankings for 24h, week, month and all time (`people/{period}/{n}.json` pages
+    for the rest of a ranking). The live read starts after the first items are drawn and keeps its cursor and
+    finds in IndexedDB.
+
+## Speed: measured before and after (this job)
+
+| what | before (brief, measured on the live site) | after (this build) |
+| --- | --- | --- |
+| data a home visit downloads | `events.json` 32 MB + abis 2.6 MB, on every page | `data/home.json` **314,875 bytes** + ten per-app ABI files **21,991 bytes** = **336,866 bytes** |
+| `events.json` requested | yes, every page | no page requests it (checked at 1280 and 390) |
+| first feed items | about 9 s on a fast line, about 25 s on a slow one | first feed picture **925.5 ms (1280×900)** and **945.9 ms (390×844)** at 10 Mbit/s, 40 ms latency (independent review run on `#/`, fresh Chromium contexts) |
+| first items, this machine | – | **336–375 ms (1280)**, **242 ms (390)** unthrottled, local static server, `#/`, external requests blocked |
+| JSON-RPC requests per visit | 77 | 85 (1280) and 100 (390) on a settled `#/` visit (same review run). **Target not met:** the per-transaction swarm check reads each new transaction's recipient, so the count rose; it runs after the first items are on screen |
+| a page's own data | – | under 500 KB: home 314,875 bytes; People `data/people.json` 138,042 bytes; apps `data/apps.json` 15,932 bytes |
+
+The 10 Mbit/s and JSON-RPC numbers are from the independent review of this build (finding c40ce46a…); this
+machine had no outbound network in the revision run (npm registry, IPFS gateways and RPC all refused), so it could
+not repeat the throttled run against live RPC.
+
   - `og:image` is the absolute URL `https://appcaster.imd.site/og.png`. Link unfurls work only once
     the site is live at that name.
   - The CSP in `index.html` allows scripts, styles and fonts only from the site itself, and
     images and `fetch` over `https:`. The live read uses `https://rpc.mevblocker.io` and `https://api.imd.fun`.
+
+## Revision 7: findings from the review of the speed pass
+
+- **Recovered swarm picture on home** (`site/home.mjs`, `sec.homeSig`): the feed signature now includes each row's
+  swarm result picture, so a `result.json` that failed before and is read on a return visit replaces the kept,
+  pictureless row; unchanged rows are still adopted (`adoptRows`) and focus is kept.
+- **People count** (`site/views.mjs` `renderPeople`): unread rows = total − (people.json rows + every fetched history
+  page). The caption stays 3589 wallets (all time) at 50, 350 and 650 rows, Chromium at 1280×900 and 390×844.
+  `state.loadPeople` adds a page once even if "show 50 more" is clicked twice quickly.
+- **Range reads** (`site/chain.mjs`): an error halves the window as before; a single block, which cannot shrink,
+  now gets the bounded retries instead of failing at once.
+- **Unit tests**: `npm test` → 128 tests, 128 pass, 0 fail. Updated to today's behaviour: Sourcify stubs use the
+  `?fields=abi` URL the script sends (`tests/catalogue.test.mjs`), the range test expects halving to one block and
+  three tries there (`tests/events.test.mjs`), the strip test checks the apps the strip lists (apps with a site,
+  `tests/polish.test.mjs`), an app row without a screenshot carries its icon (`tests/sixth-pass.test.mjs`).
+- **Build limitation:** this run had no network, so `npm ci` could not install Vite/TypeScript; `npm run build` and
+  `npm run typecheck` did not run. The same changes were applied to the built bundle `dist/assets/index-Djr72CNc.js`
+  by exact string replacement (each match checked unique), and that bundle was exercised in Chromium (results above,
+  no page errors). Rebuilding with `npm ci && npm run build` produces the same behaviour from `site/`.
+- Not repeated here: the end-to-end replay of the door delivery with a failing then recovered `result.json` (needs
+  live RPC and IPFS, unavailable on this machine during the revision).
 
 ## Repair and tidy pass (this job)
 

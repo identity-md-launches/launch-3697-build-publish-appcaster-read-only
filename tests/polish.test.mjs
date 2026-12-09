@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildFeed, overlayWritten, rankApps } from '../site/home.mjs';
+import { buildFeed, overlayWritten, rankApps, safeUrl } from '../site/home.mjs';
 import { groupFeed, isWallet, partsText } from '../site/feed.mjs';
 import { displayName, launchTitle, mainContract, pictureCandidates, avatarPattern } from '../site/names.mjs';
 import { rankPeople, parseRoute } from '../site/views.mjs';
@@ -62,7 +62,9 @@ test('names for people, and launches named after the app', () => {
 });
 
 test('every app in the strip has written sentences for its events', () => {
-  const ranked = rankApps(apps, snap.events, 1796750807);
+  // the strip lists the ranked apps that have a site (renderHome filters on safeUrl); the full
+  // snapshot now covers every app, and events of apps without a written sentence stay raw grey lines
+  const ranked = rankApps(apps, snap.events, 1796750807).filter((r) => safeUrl(r.app.siteUrl));
   for (const r of ranked) {
     const own = snap.events.filter((e) => r.contracts.includes(e.app));
     // owner set-up of an app (venues, lenders, pause, operator) is not something people do in it

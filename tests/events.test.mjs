@@ -170,13 +170,15 @@ test('overlapping logs are deduplicated by tx/logIndex', async () => {
   assert.equal(events.length, 3);
 });
 
-test('a failed middle window fails visibly after bounded retries', async () => {
+test('a failed middle window is halved down to one block, then fails visibly after bounded retries', async () => {
   const rpc = fakeRpc({ failRange: (a) => (a === 10100 ? 'http500' : null) });
   await assert.rejects(
     readEvents({ ...base, fromBlock: 100, toBlock: 30000, fetch: rpc.fetch, retries: 2 }),
-    (e) => e.name === 'RangeMissingError' && e.fromBlock === 10100 && e.toBlock === 20099 && /10100-20099/.test(e.message),
+    (e) => e.name === 'RangeMissingError' && e.fromBlock === 10100 && e.toBlock === 10100 && /10100-10100/.test(e.message),
   );
-  assert.equal(rpc.calls.getLogs.filter(([a]) => a === 10100).length, 3);
+  // an HTTP 500 on getLogs halves the window first (kept reads stay), then the single block is retried
+  assert.ok(rpc.calls.getLogs.some(([a, b]) => a === 10100 && b === 20099), 'the full window was tried first');
+  assert.equal(rpc.calls.getLogs.filter(([a, b]) => a === 10100 && b === 10100).length, 3, 'one block: 1 try + 2 retries');
   assert.ok(!rpc.calls.getLogs.some(([a]) => a === 20100), 'stops at the missing range');
 });
 

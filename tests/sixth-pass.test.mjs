@@ -48,8 +48,12 @@ function fakeDoc() {
 test('an app row without a site picture has no empty screenshot slot', () => {
   const doc = fakeDoc();
   const row = appRow(doc, { apps, media: {} }, { addr: '0x9999999999999999999999999999999999999999', name: 'No Site', app: {}, site: false, sentences: false, recent: 0 });
-  assert.equal(row.kids.some((k) => /shot-sm/.test(k.className || '')), false);
-  assert.match(row.kids[0].className, /app-row-body/);
+  // today: the picture slot carries the app's own icon (or its letter tile), never an empty box
+  const slot = row.kids.find((k) => /shot-sm/.test(k.className || ''));
+  assert.match(slot.className, /shot-icon/);
+  assert.ok(slot.kids.length > 0, 'the slot is filled with the icon');
+  assert.ok(!row.kids.some((k) => k.tagName === 'img' && !k.attrs.src), 'no empty screenshot image');
+  assert.ok(row.kids.some((k) => /app-row-body/.test(k.className || '')));
 });
 
 test('css: the app page is wide enough for both columns; names keep the baseline; quiet links are not underlined', () => {

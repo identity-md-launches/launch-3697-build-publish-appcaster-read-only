@@ -71,14 +71,14 @@ export async function rpcCall(rpcUrl, method, params, fetchImpl = globalThis.fet
   return body.result;
 }
 
-async function withRetries(fn, { retries, retryDelayMs }) {
+async function withRetries(fn, { retries, retryDelayMs, canSplit = true }) {
   let last;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       return await fn();
     } catch (e) {
       last = e;
-      if (e && e.rangeLimit) throw e; // a smaller window is the fix, not a retry
+      if (e && e.rangeLimit && canSplit) throw e; // a smaller window is the fix, not a retry
       if (attempt < retries) await sleep(retryDelayMs * 2 ** attempt);
     }
   }
@@ -211,7 +211,8 @@ export async function readEvents({
   const readRange = async (a, b) => {
     let result;
     try {
-      result = await withRetries(() => getLogs(a, b), opts);
+      // a single block cannot shrink further: an error there gets the bounded retries instead
+      result = await withRetries(() => getLogs(a, b), { ...opts, canSplit: b > a });
     } catch (e) {
       if (e && e.rangeLimit && b > a) {
         const mid = a + Math.floor((b - a) / 2);

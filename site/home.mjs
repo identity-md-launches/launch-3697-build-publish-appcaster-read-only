@@ -722,7 +722,10 @@ export function renderHome(root, opts = {}) {
     r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
   if (start > 0) sec.appendChild(h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${num(opts.startPage)} of the old list · `, link(doc, '#/', 'back to newest', 'q')));
   sec.homeSig = JSON.stringify([filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
-    (g.mints || []).map((e) => media[`mint:${srcOf(e)}:${mintId(e)}`] ? 1 : 0)]), offered.map((f) => f.key)]);
+    (g.mints || []).map((e) => media[`mint:${srcOf(e)}:${mintId(e)}`] ? 1 : 0),
+    // a swarm result picture read later (a result.json that failed before and was read on return)
+    // changes the row, so the kept, pictureless row is not reused
+    [g.tx, ...(g.rows || []).map((r) => r?.tx)].map((t) => (t ? resultPic(t)?.src ?? null : null))]), offered.map((f) => f.key)]);
   if (feed.length) {
     const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), list, apps, media, names, now,
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
@@ -1241,9 +1244,11 @@ export async function start(root, win = globalThis) {
     const size = num(pre.people?.pageSize) ?? 300;
     const n = Math.floor(((pre.people?.users?.[period]?.length ?? 0) + have.length) / size);
     if (!n || n * size >= total) return false;
+    const before = have.length;
     const d = await getData(`people/${period}/${n}.json`);
     if (!Array.isArray(d?.users)) return false;
-    if (have.length < n * size) have.push(...d.users);
+    // two quick clicks ask for the same page: only the first answer is added
+    if (have.length === before) have.push(...d.users);
     return true;
   };
   state.retryRoute = () => { const need = routeFile(); if (need) { pre.failed.delete(need.rel); loadRoute(need.rel); } };
