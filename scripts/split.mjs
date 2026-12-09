@@ -1,0 +1,187 @@
+// Split the snapshot into small per-page files at build time (no page fetches events.json):
+//   data/home.json            newest 300 events + what the home page needs (activity, side lists, media)
+//   data/page/{n}.json        older history, 300 events per page, newest first (n = 1, 2, …)
+//   data/app/{lead}.json      one app: newest 300 events, counts, sentence forms, top users per period
+//   data/wallet/{addr}.json   one wallet: newest 300 events, counts, per-app counts
+//   data/people.json          top users and builders for 24h, week, month and all time
+//   data/apps.json            weekly activity per contract for the apps page
+//   data/catalogue.json       the app catalogue without fields the site never reads, plus app pictures
+//   data/abi-events.json      event fragments only (the live read decodes logs, nothing else)
+//   data/abi/{addr}.json      the same, one file per app
+// Older pages an app or wallet needs are listed in its file ("older"), so "show older" fetches only those.
+// node scripts/split.mjs [--out dist/data]
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const PAGE_SIZE = 300;
+const WEEK = 7 * 24 * 3600;
+const DROP = ['sourceCommit', 'launchId', 'createdAt'];
+const lc = (a) => String(a ?? '').toLowerCase();
+const ADDR = /^0x[0-9a-f]{40}$/;
+
+export async function split({ out = path.join(ROOT, 'dist/data'), site = path.join(ROOT, 'site') } = {}) {
+  // no network at build time: a first-seen address is left unranked rather than checked live
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('offline build'); };
+  try {
+    const H = await import('../site/home.mjs');
+    const V = await import('../site/views.mjs');
+    const A = await import('../site/actors.mjs');
+    const O = await import('../site/orders.mjs');
+    const rd = async (f) => JSON.parse(await readFile(path.join(site, f), 'utf8'));
+    const [snap0, catalogue0, written, media, senders, abis] = await Promise.all(
+      ['events.json', 'apps.json', 'written.json', 'media.json', 'senders.json', 'abis.json'].map(rd));
+    const snap = H.normalizeSnapshot(snap0);
+    A.addSenders(senders);
+    const catalogue = H.overlayWritten(catalogue0, written);
+    const asOf = H.num(snap.toTime) ?? H.snapshotTime(snap, catalogue);
+    const apps = H.foldSites(H.overlayMakers(H.overlayWritten(H.appsAtCutoff(catalogue, snap.toBlock, asOf), written)));
+    // the events as the browser builds them: visible ones, actor replaced by the sender for helpers
+    const raw = A.withSenders(H.visibleEvents(snap.events.filter((e) => e && (snap.toBlock == null || H.num(e.block) <= snap.toBlock))), apps)
+      .map((e) => { const x = { ...e }; delete x.via; return e.via ? { ...x, via: e.via } : x; });
+    const order = raw.map((e, i) => i).sort((x, y) => (H.num(raw[y].block) - H.num(raw[x].block)) || ((H.num(raw[y].logIndex) ?? 0) - (H.num(raw[x].logIndex) ?? 0)));
+    const sorted = order.map((i) => raw[i]);
+    const folded = H.foldAppEvents(apps, sorted);
+    if (folded.length !== sorted.length) throw new Error('split: folding changed the event count');
+    const ordersSnap = await O.loadOrderSnapshot({ fetch: async () => ({ ok: true, json: async () => rd('intake.json') }) });
+    const state = { apps, events: folded, media: {}, names: {}, now: asOf, orders: ordersSnap.orders,
+      orderContracts: ordersSnap.contracts, orderPayers: ordersSnap.payers, ordersStatus: 'live', ordersTo: ordersSnap.toBlock };
+
+    const pageOf = new Map(); // event index (in sorted) -> page number (0 = home)
+    sorted.forEach((e, i) => pageOf.set(i, Math.floor(i / PAGE_SIZE)));
+    const pages = Math.ceil(sorted.length / PAGE_SIZE);
+    const mediaFor = (evs) => {
+      const m = {};
+      for (const e of evs) {
+        const k = `mint:${lc(e.contract || e.app)}:${e.tokenId}`;
+        if (e.tokenId != null && media[k]) m[k] = media[k];
+      }
+      return m;
+    };
+    const meta = { version: 2, fromBlock: snap.fromBlock, toBlock: snap.toBlock, blockHash: snap.blockHash, asOf, pageSize: PAGE_SIZE, pages };
+    await rm(out, { recursive: true, force: true });
+    for (const d of ['page', 'app', 'wallet', 'abi']) await mkdir(path.join(out, d), { recursive: true });
+    const sizes = {};
+    const put = async (rel, obj) => { const s = JSON.stringify(obj); sizes[rel] = s.length; await writeFile(path.join(out, rel), s); };
+
+    // weekly activity per contract, as [time, count] pairs, so the browser rolls the window from its own clock
+    const times = new Map();
+    for (const e of raw) {
+      const t = H.num(e.time); const a = lc(e.app);
+      if (t == null || t < asOf - WEEK || t > asOf + 3600) continue;
+      if (!times.has(a)) times.set(a, new Map());
+      times.get(a).set(t, (times.get(a).get(t) || 0) + 1);
+    }
+    const activity = Object.fromEntries([...times].map(([a, m]) => [a, [...m].sort((x, y) => x[0] - y[0])]));
+
+    // people and builders, every period
+    const people = { ...meta, users: {}, builders: {} };
+    const userRow = (r) => {
+      const chips = [...r.apps.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1));
+      return { addr: r.addr, count: r.count, mints: r.mints, last: r.last, apps: chips.slice(0, 3), nApps: chips.length };
+    };
+    for (const p of V.PERIODS) {
+      people.users[p.key] = V.rankPeople(state, p.key).slice(0, 300).map(userRow);
+      people.builders[p.key] = V.rankBuilders(state, p.key).map((r) => ({ addr: r.addr, made: r.made, jobs: r.jobs, count: r.count, last: r.last }));
+    }
+    await put('people.json', people);
+    await put('apps.json', { ...meta, activity });
+
+    // home
+    const home = sorted.slice(0, PAGE_SIZE);
+    await put('home.json', { ...meta, activity, events: home, media: mediaFor(home),
+      side: { users: people.users.week.slice(0, 5), builders: people.builders.week.slice(0, 5) } });
+    for (let n = 1; n < pages; n++) {
+      const evs = sorted.slice(n * PAGE_SIZE, (n + 1) * PAGE_SIZE);
+      await put(`page/${n}.json`, { ...meta, page: n, events: evs, media: mediaFor(evs) });
+    }
+
+    // per app (one file per launch group lead)
+    const byApp = new Map(); const byWho = new Map();
+    folded.forEach((e, i) => {
+      const a = lc(e.app);
+      if (!byApp.has(a)) byApp.set(a, []);
+      byApp.get(a).push(i);
+      const w = V.attributedPerson(e);
+      if (ADDR.test(w)) { if (!byWho.has(w)) byWho.set(w, []); byWho.get(w).push(i); }
+    });
+    const breakdown = new Map();
+    for (const p of V.TOP_PERIODS) {
+      const since = p.secs == null ? null : asOf - p.secs;
+      const m = new Map();
+      for (const e of folded) {
+        const t = H.num(e.time);
+        if (since != null && (t == null || t < since)) continue;
+        const who = V.attributedPerson(e); const a = lc(e.app);
+        if (!m.has(who)) m.set(who, new Map());
+        m.get(who).set(a, (m.get(who).get(a) || 0) + 1);
+      }
+      breakdown.set(p.key, m);
+    }
+    let appFiles = 0;
+    for (const g of H.appGroups(apps)) {
+      const idx = byApp.get(g.lead) || [];
+      const own = idx.map((i) => folded[i]);
+      const d = V.appData({ ...state, events: own }, g.lead);
+      const top = {};
+      for (const p of V.TOP_PERIODS) {
+        top[p.key] = V.topUsers(state, d.feed, p.key).map((r) => {
+          const chips = [...(breakdown.get(p.key).get(r.addr) || new Map()).entries()]
+            .sort((x, y) => ((y[0] === g.lead) - (x[0] === g.lead)) || (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1));
+          return { addr: r.addr, count: r.count, mints: r.mints, last: r.last, apps: chips.slice(0, 3), nApps: chips.length };
+        });
+      }
+      const forms = V.sentenceForms(state, g.lead, d.feed);
+      const week = d.feed.filter((e) => e.kind === 'event' && (H.num(e.time) ?? 0) >= asOf - WEEK).length;
+      const keep = idx.slice(0, PAGE_SIZE).map((i) => sorted[i]);
+      const older = [...new Set(idx.slice(PAGE_SIZE).map((i) => pageOf.get(i)))].sort((x, y) => x - y);
+      await put(`app/${g.lead}.json`, { ...meta, app: g.lead, stats: { events: d.events, mints: d.mints, people: d.people, week },
+        forms, top, older, total: idx.length, events: keep, media: mediaFor(keep) });
+      appFiles++;
+    }
+
+    // per wallet (every wallet with events, and every Intake payer: its orders travel with it)
+    let walletFiles = 0;
+    const ordersBy = new Map();
+    for (const o of ordersSnap.orders || []) { const w = lc(o?.payer); if (!ADDR.test(w)) continue; if (!ordersBy.has(w)) ordersBy.set(w, []); ordersBy.get(w).push(o); }
+    for (const w of ordersBy.keys()) if (!byWho.has(w)) byWho.set(w, []);
+    for (const [w, idx] of byWho) {
+      const own = idx.map((i) => folded[i]);
+      const pd = V.profileData({ ...state, events: own }, w);
+      const keep = idx.slice(0, PAGE_SIZE).map((i) => sorted[i]);
+      const older = [...new Set(idx.slice(PAGE_SIZE).map((i) => pageOf.get(i)))].sort((x, y) => x - y);
+      await put(`wallet/${w}.json`, { ...meta, wallet: w,
+        stats: { events: pd.did.length, mints: pd.did.filter(H.isMint).length, groups: pd.groups.map((x) => ({ app: x.app, made: x.made, count: x.count })) },
+        older, total: idx.length, orders: ordersBy.get(w) || [], events: keep, media: mediaFor(keep) });
+      walletFiles++;
+    }
+
+    // catalogue (fields the site reads) with the app pictures; mint pictures travel with their events
+    const slim = Object.fromEntries(Object.entries(catalogue0).map(([k, v]) => {
+      const x = { ...v }; for (const f of DROP) delete x[f]; return [k, x];
+    }));
+    const appMedia = Object.fromEntries(Object.entries(media).filter(([k]) => !k.startsWith('mint:')));
+    await put('catalogue.json', { apps: slim, media: appMedia });
+
+    // event-only ABIs
+    const evAbis = {};
+    for (const [k, v] of Object.entries(abis)) {
+      const ev = Array.isArray(v) ? v.filter((x) => x && x.type === 'event') : v;
+      evAbis[k] = ev;
+      await put(`abi/${lc(k)}.json`, ev);
+    }
+    await put('abi-events.json', evAbis);
+    const big = Object.entries(sizes).sort((x, y) => y[1] - x[1]).slice(0, 6);
+    return { events: sorted.length, pages, appFiles, walletFiles, home: sizes['home.json'], people: sizes['people.json'],
+      catalogue: sizes['catalogue.json'], abiEvents: sizes['abi-events.json'], largest: big,
+      total: Object.values(sizes).reduce((a, b) => a + b, 0) };
+  } finally { globalThis.fetch = realFetch; }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const i = process.argv.indexOf('--out');
+  const r = await split(i > 0 ? { out: path.resolve(process.argv[i + 1]) } : {});
+  console.log(JSON.stringify(r, null, 1));
+}

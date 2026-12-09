@@ -267,7 +267,10 @@ export function fromMetadata(j) {
   const desc = cleanText(pick('description') ?? '');
   let text = [name, desc].filter(Boolean).join('\n');
   if (!text && imageData) text = svgText(imageData);
-  return { src, text: cleanText(text) };
+  // a token with a video (animation_url) keeps it beside its poster; the page loads it only on play
+  const anim = typeof j.animation_url === 'string' ? j.animation_url.trim() : '';
+  const video = /^ipfs:\/\/(?:ipfs\/)?[A-Za-z0-9]{46,}\/[A-Za-z0-9._\-/]+\.(mp4|webm)$|^https:\/\/[^\s"'<>]+\.(mp4|webm)$/i.test(anim) && src ? anim : null;
+  return video ? { src, text: cleanText(text), video } : { src, text: cleanText(text) };
 }
 
 async function readTokenUri(rpcUrl, fetchImpl, contract, tokenId) {
@@ -459,7 +462,7 @@ export async function live(state = {}, opts = {}) {
   // 2. ABIs (throws)
   let abis = state.abis;
   if (!abis || typeof abis !== 'object') {
-    const abisUrl = opts.abisUrl || new URL('./abis.json', import.meta.url).href;
+    const abisUrl = opts.abisUrl || new URL('./data/abi-events.json', globalThis.document?.baseURI || 'http://localhost/').href;
     abis = await getJson(f, abisUrl);
     if (!abis || typeof abis !== 'object' || Array.isArray(abis)) throw new Error('abis.json: not an object');
     state.abis = abis;
@@ -492,22 +495,58 @@ export async function live(state = {}, opts = {}) {
     });
   }
 
-  // 4b. swarm deliveries after the snapshot: Intake Completed logs (tx -> request id) and the
-  //     Requested logs in the same blocks (request id -> the transaction that ordered it). Never throws.
+  // 4a. the transactions behind the new events, read once (bounded, never throws): their sender
+  //     (who really acted, 4c) and their recipient. A transaction sent to the Intake contract is a
+  //     swarm delivery, decided per transaction, so it never depends on a range read of Intake logs.
+  const txInfo = state.txInfo instanceof Map ? state.txInfo : (state.txInfo = new Map());
+  try {
+    const want = [...new Set(events.map((ev) => lower(ev?.tx)).filter((t) => /^0x[0-9a-f]{64}$/.test(t) && !txInfo.has(t)))]
+      .slice(0, opts.maxTxs ?? 200);
+    await pool(want, 4, async (t) => {
+      const tx = await rpcCall(rpcUrl, 'eth_getTransactionByHash', [t], f);
+      if (tx && typeof tx === 'object') txInfo.set(t, { from: lower(tx.from), to: lower(tx.to) });
+    });
+  } catch { /* deliveries are still found by the Intake log read below */ }
+
+  // 4b. swarm deliveries after the snapshot. First source: the transaction was sent to Intake.
+  //     Second source: Intake Completed logs (tx -> request id) and Requested logs (request id -> the
+  //     transaction that ordered it), read in windows; a window that fails is halved and read again,
+  //     what was already read is kept, and the read never drops everything on one error.
   const swarm = { completed: {}, requests: {} };
+  for (const ev of events) {
+    const t = lower(ev?.tx);
+    if (lower(txInfo.get(t)?.to) === lower(INTAKE) && !swarm.completed[t]) swarm.completed[t] = t;
+  }
+  let logCalls = 0; const maxLogCalls = opts.maxLogCalls ?? 40;
+  const readIntake = async (from, to) => {
+    if (logCalls >= maxLogCalls) return false;
+    logCalls++;
+    let logs;
+    try {
+      logs = await rpcCall(rpcUrl, 'eth_getLogs', [{ address: INTAKE, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [[T_COMPLETED, T_REQUESTED]] }], f);
+    } catch {
+      if (to <= from) return false;
+      const mid = Math.floor((from + to) / 2);
+      const left = await readIntake(from, mid);
+      if (!left) return false;
+      return readIntake(mid + 1, to);
+    }
+    for (const l of Array.isArray(logs) ? logs : []) {
+      const rid = lower(l?.topics?.[1]); const tx = lower(l?.transactionHash);
+      if (!/^0x[0-9a-f]{64}$/.test(rid) || !/^0x[0-9a-f]{64}$/.test(tx)) continue;
+      if (lower(l.topics[0]) === T_COMPLETED) swarm.completed[tx] = rid; else swarm.requests[rid] = tx;
+    }
+    state.swarmTo = to; // contiguous: windows are read in order
+    return true;
+  };
   try {
     let b = Math.max(num(state.swarmTo) ?? SWARM_SNAPSHOT_TO, 0) + 1;
     while (b <= toBlock) {
       const e = Math.min(toBlock, b + 9999);
-      const logs = await rpcCall(rpcUrl, 'eth_getLogs', [{ address: INTAKE, fromBlock: '0x' + b.toString(16), toBlock: '0x' + e.toString(16), topics: [[T_COMPLETED, T_REQUESTED]] }], f);
-      for (const l of Array.isArray(logs) ? logs : []) {
-        const rid = lower(l?.topics?.[1]); const tx = lower(l?.transactionHash);
-        if (!/^0x[0-9a-f]{64}$/.test(rid) || !/^0x[0-9a-f]{64}$/.test(tx)) continue;
-        if (lower(l.topics[0]) === T_COMPLETED) swarm.completed[tx] = rid; else swarm.requests[rid] = tx;
-      }
-      state.swarmTo = e; b = e + 1;
+      if (!(await readIntake(b, e))) break;
+      b = e + 1;
     }
-  } catch { /* the rows stay person or app rows until the next read */ }
+  } catch { /* what was read is kept */ }
 
   // 4b'. the picture each new delivery made: its event's result (args.uri, ipfs://…/result.json)
   //      lists the job's files; the first image file is shown, as scripts/results.mjs does at build time.
@@ -529,7 +568,7 @@ export async function live(state = {}, opts = {}) {
   } catch { /* the row stays a swarm row without its picture until the next read */ }
 
   // 4c. who really acted: an address a new event names that has code (a helper such as multicall3)
-  //     is replaced by the wallet that sent the transaction. Bounded; never throws.
+  //     is replaced by the wallet that sent the transaction (already read in 4a). Bounded; never throws.
   const senders = { contracts: [], senders: {} };
   try {
     const cand = new Map();
@@ -546,8 +585,8 @@ export async function live(state = {}, opts = {}) {
     });
     const txs = [...new Set(senders.contracts.flatMap((a) => [...cand.get(a)]))].slice(0, 150);
     await pool(txs, 4, async (t) => {
-      const tx = await rpcCall(rpcUrl, 'eth_getTransactionByHash', [t], f);
-      const from = lower(tx?.from);
+      let from = txInfo.get(t)?.from;
+      if (!from) { const tx = await rpcCall(rpcUrl, 'eth_getTransactionByHash', [t], f); from = lower(tx?.from); }
       if (ADDR.test(from)) senders.senders[t] = from;
     });
   } catch { /* names stay as read */ }

@@ -730,7 +730,8 @@ export function renderHome(root, opts = {}) {
     ol.groupSig = groupsSig(feed);
     ol.regroup = (m) => groupsSig(filterFeed(mergePeople(groupFeed(items, apps), apps, m), filter, apps, m));
     sec.appendChild(ol);
-    const more = typeof opts.onMore === 'function' ? moreButton(doc, feed.length - start - list.length, STEP, opts.onMore) : null;
+    const left = feed.length - start - list.length;
+    const more = typeof opts.onMore === 'function' ? (left > 0 ? moreButton(doc, left, STEP, opts.onMore) : opts.hasOlder ? olderButton(doc, opts.onMore) : null) : null;
     if (more) sec.appendChild(more);
   } else {
     sec.appendChild(h(doc, 'p', { class: 'empty' }, filter === 'all' ? 'nothing in the feed yet' : 'nothing like that in the feed yet'));
@@ -739,6 +740,13 @@ export function renderHome(root, opts = {}) {
   strip.syncNudges?.();
   placeSide(root, homeSide(doc, opts.state || opts, apps, media, names, now));
   return { apps: ranked.length, items: feed.length, launches: feed.filter((i) => i.kind === 'launch').length, shown: list.length };
+}
+
+/** "show older": the next page of history (data/page/{n}.json), fetched only on this click. */
+export function olderButton(doc, more, text = 'show older') {
+  const b = h(doc, 'button', { type: 'button', class: 'show-more' }, text);
+  b.addEventListener?.('click', () => more());
+  return h(doc, 'div', { class: 'more-row' }, b);
 }
 
 // ---------- home: filters and the side column ----------
@@ -772,12 +780,15 @@ let sideWho = 'users';
 export function homeSide(doc, state, apps, media, names, now) {
   const views = globalThis.appcaster?.views;
   const aside = h(doc, 'aside', { class: 'side', 'aria-label': 'more on appcaster' });
-  if (views && state && Array.isArray(state.events) && state.historyReady !== false) {
+  if (views && state && Array.isArray(state.events)) {
     const box = h(doc, 'section', { class: 'box', 'aria-labelledby': 'side-active' }, h(doc, 'h2', { class: 'box-title', id: 'side-active' }, 'most active this week'));
     const sw = filterChips(doc, [{ key: 'users', label: 'top users' }, { key: 'builders', label: 'builders' }], sideWho,
       (k) => { sideWho = k; globalThis.appcaster?.redraw?.(); }, 'who');
     box.appendChild(sw);
-    const ranked = sideWho === 'builders' ? views.rankBuilders(state, 'week') : views.rankPeople(state, 'week');
+    const side = state.pre?.home?.side;
+    const ranked = sideWho === 'builders'
+      ? (state.pre?.people || Array.isArray(state.orders) || !side ? views.rankBuilders(state, 'week') : side.builders)
+      : (state.pre?.people || !side ? views.rankPeople(state, 'week') : side.users);
     if (ranked && ranked.length) {
       box.appendChild(h(doc, 'ol', { class: 'top-list' }, ...ranked.slice(0, 5).map((r, i) => h(doc, 'li', { class: 'top-row' },
         h(doc, 'span', { class: 'rank label' }, String(i + 1)),
@@ -909,6 +920,28 @@ function keepPlace(root, strip, sec, bar) {
 
 // ---------- startup (browser only) ----------
 
+/** One record in IndexedDB ("appcaster" / "live"): get or put. Never throws; null when unavailable. */
+export function idb(win, op, value) {
+  return new Promise((res) => {
+    try {
+      const open = win.indexedDB?.open?.('appcaster', 1);
+      if (!open) return res(null);
+      open.onupgradeneeded = () => { try { open.result.createObjectStore('live'); } catch { /* exists */ } };
+      open.onerror = () => res(null);
+      open.onsuccess = () => {
+        try {
+          const db = open.result;
+          const tx = db.transaction('live', op === 'put' ? 'readwrite' : 'readonly');
+          const st = tx.objectStore('live');
+          const r = op === 'put' ? st.put(value, 'cursor') : st.get('cursor');
+          r.onsuccess = () => { res(op === 'put' ? true : r.result ?? null); db.close(); };
+          r.onerror = () => { res(null); db.close(); };
+        } catch { res(null); }
+      };
+    } catch { res(null); }
+  });
+}
+
 async function getJson(paths) {
   for (const p of paths) {
     try {
@@ -1028,25 +1061,27 @@ export async function start(root, win = globalThis) {
   const drawPage = () => {
     state.now = clock();
     if (!state.loaded) { waiting(state.historyError ? 'snapshot unavailable' : 'loading snapshot…'); return; }
-    if (!state.historyReady && (!isHome() || homePage() > 1)) {
-      waiting(state.historyError ? 'full history unavailable · try again to load these rows and counts' : 'loading full history for these rows and counts…');
-      return;
+    {
+      const need = routeFile();
+      if (need && !need.ready) { loadRoute(need.rel); waiting(pre.failed.has(need.rel) ? 'could not load this page · try again' : 'loading this page…'); return; }
     }
     const hash = String(win.location?.hash || '');
     const route = cur().route;
     if (!isHome() && typeof route === 'function') {
-      try { if (route(hash, root, state) === true) return; } catch { /* fall back to home */ }
+      try { if (route(hash, root, state) === true) return; } catch (e) { if (globalThis.APPCASTER_DEBUG) throw e; /* fall back to home */ }
     }
     let partial = {};
-    if (preview && !state.historyReady) {
-      const launches = buildFeed(state.apps, []).length - buildFeed(appsAtCutoff(catalogue, state.snapTo, asOf), []).length;
-      partial = { activity: previewActivity(preview, newerEvents, state.now), shown: STEP,
-        feedItems: buildFeed(state.apps, state.events).slice(0, preview.limit),
-        totalItems: preview.totalItems + visibleEvents(newerEvents).length + launches };
+    if (pre.home) {
+      // only rows newer than the oldest home page read so far: no gap where a page is not read yet
+      const floor = homeFloor();
+      const items = buildFeed(state.apps, state.events).filter((i) => floor == null || (i.block != null && i.block >= floor));
+      homeCount = items.length;
+      partial = { activity: previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now), feedItems: items,
+        hasOlder: nextHomePage() != null };
     }
-    renderHome(root, { ...state, ...partial, state, filter: homeFilter, onFilter: (k) => { homeFilter = k; homeShown = STEP; if (!state.historyReady && k !== 'all') loadHistory(); draw(); },
+    renderHome(root, { ...state, ...partial, state, filter: homeFilter, onFilter: (k) => { homeFilter = k; homeShown = STEP; draw(); },
       shown: homeShown, startPage: homePage(), onRetry: refresh,
-      onMore: () => { homeShown += STEP; if (!state.historyReady) loadHistory(); draw(); } });
+      onMore: () => { homeShown += STEP; if (homeCount - homeShown < 2 * STEP) loadNextPage(); draw(); } });
   };
 
   // ENS names for every wallet shown on the page being viewed (checked both ways, ens.mjs).
@@ -1099,48 +1134,101 @@ export async function start(root, win = globalThis) {
     epoch++; newerEvents = []; newerApps = {}; delete state.liveTo;
     liveStatus = null; liveTried = false;
   }
-  function inspectMetadata(meta) {
-    metadata = meta;
-    if (preview && !sameCutoff(preview, meta)) {
-      // Never merge a preview from a different snapshot with the full history.
-      preview = null; state.firstScreen = null; baseEvents = [];
-      state.loaded = false; resetLive(); rebuild();
-      if (ready) draw();
+  // ---------- split data (scripts/split.mjs): every page reads only its own small file ----------
+  const pre = { home: null, app: {}, wallet: {}, people: null, apps: null, pages: new Set(), pageMin: {}, flights: new Map(), failed: new Set() };
+  state.pre = pre;
+  let homeCount = 0;
+  const addFile = (d) => {
+    if (!d || !Array.isArray(d.events)) return;
+    baseEvents = mergeEvents(baseEvents, d.events.filter((e) => e && (state.snapTo == null || (num(e.block) != null && num(e.block) <= state.snapTo))));
+    if (d.media && typeof d.media === 'object') state.media = { ...d.media, ...state.media };
+  };
+  const getData = (rel) => {
+    if (!pre.flights.has(rel)) {
+      pre.failed.delete(rel);
+      pre.flights.set(rel, getJson([`./data/${rel}`]).then((d) => {
+        if (!d || (snapshot && !sameCutoff(d, snapshot))) { pre.failed.add(rel); pre.flights.delete(rel); return null; }
+        return d;
+      }));
     }
+    return pre.flights.get(rel);
+  };
+  const totalPages = () => num((pre.home || snapshot)?.pages) ?? 1;
+  const nextHomePage = () => { let n = 1; while (pre.pages.has(n)) n++; return n < totalPages() ? n : null; };
+  const homeFloor = () => {
+    if (nextHomePage() == null) return null;
+    let n = 0; while (pre.pages.has(n + 1)) n++;
+    return pre.pageMin[n] ?? null;
+  };
+  const minBlock = (evs) => evs.reduce((m, e) => Math.min(m, num(e?.block) ?? m), Infinity);
+  async function loadPage(n) {
+    if (pre.pages.has(n)) return true;
+    const d = await getData(`page/${n}.json`);
+    if (!d) return false;
+    pre.pages.add(n); pre.pageMin[n] = minBlock(d.events); addFile(d);
+    rebuild(); if (ready) draw();
+    return true;
   }
-  async function adoptHistory(request) {
-    const snap = await request;
-    if (snap) {
-      const same = preview && sameCutoff(preview, snap);
-      const changed = snapshot && !sameCutoff(snapshot, snap);
-      if (changed) resetLive();
-      snapshot = snap;
-      asOf = num(snap.toTime) ?? (same ? preview.asOf : snapshotTime(snap, catalogue));
-      state.snapTo = num(snap.toBlock);
-      baseEvents = snap.events.filter((e) => e && (state.snapTo == null || (num(e.block) != null && num(e.block) <= state.snapTo)));
-      // Full history is authoritative even if a preview had the same cutoff but
-      // a different event count/content. No preview event is retained separately.
-      preview = null; state.firstScreen = null; state.loaded = true;
-      state.historyReady = true; state.historyError = false;
-      rebuild();
-    } else {
-      state.historyError = true; updateStatus();
+  function loadNextPage() { const n = nextHomePage(); return n == null ? Promise.resolve(false) : loadPage(n); }
+  // the next older page an app or wallet still needs (listed in its own file), or null
+  const olderOf = (view) => {
+    const d = view?.app ? pre.app[leadOf(state.apps, String(view.app).toLowerCase())] : view?.wallet ? pre.wallet[String(view.wallet).toLowerCase()] : null;
+    return (d?.older || []).find((n) => !pre.pages.has(n)) ?? null;
+  };
+  state.olderOf = olderOf;
+  state.loadOlder = (view) => { const n = olderOf(view); return n == null ? Promise.resolve(false) : loadPage(n); };
+  const routeFile = () => {
+    const hsh = String(win.location?.hash || '').toLowerCase();
+    let m;
+    if ((m = /^#\/app\/(0x[0-9a-f]{40})/.exec(hsh))) {
+      const lead = leadOf(state.apps, m[1]);
+      return { rel: `app/${lead}.json`, ready: Boolean(pre.app[lead]) || !state.apps[lead] };
     }
-    if (ready) {
-      draw();
-      if (state.loaded && !liveTried && !inflight && typeof cur().live === 'function') refresh();
+    if ((m = /^#\/profile\/(0x[0-9a-f]{40})/.exec(hsh))) return { rel: `wallet/${m[1]}.json`, ready: Boolean(pre.wallet[m[1]]) };
+    if (/^#\/people/.test(hsh)) return { rel: 'people.json', ready: Boolean(pre.people) };
+    if (/^#\/apps/.test(hsh)) return { rel: 'apps.json', ready: Boolean(pre.apps) };
+    return { rel: 'home.json', ready: Boolean(pre.home) };
+  };
+  const routeBusy = new Set();
+  async function loadRoute(rel) {
+    if (routeBusy.has(rel) || pre.failed.has(rel)) return;
+    routeBusy.add(rel);
+    const d = await getData(rel).finally(() => routeBusy.delete(rel));
+    let m;
+    if ((m = /^wallet\/(0x[0-9a-f]{40})\.json$/.exec(rel))) {
+      // a wallet with nothing in the snapshot has no file: its page shows what the live read finds
+      pre.wallet[m[1]] = d || { stats: null, events: [], older: [] }; pre.failed.delete(rel);
+    } else if (!d) { if (ready) draw(); return; }
+    else if ((m = /^app\/(0x[0-9a-f]{40})\.json$/.exec(rel))) pre.app[m[1]] = d;
+    else if (rel === 'people.json') pre.people = d;
+    else if (rel === 'home.json') { pre.home = d; pre.pages.add(0); pre.pageMin[0] = minBlock(d.events); }
+    else if (rel === 'apps.json') pre.apps = d;
+    if (d && !state.loaded) {
+      // the first file read gives the snapshot's cutoff (every file of one build carries the same)
+      snapshot = d; asOf = num(d.asOf) ?? snapshotTime(d, catalogue); state.snapTo = num(d.toBlock);
+      state.loaded = true; state.historyReady = true; state.historyError = false;
     }
-    return state.historyReady;
+    addFile(d); rebuild();
+    if (ready) draw();
   }
-  function loadHistory() {
-    if (state.historyReady) return Promise.resolve(true);
-    if (!historyFlight) {
-      state.historyError = false; updateStatus();
-      historyFlight = adoptHistory(getSnapshot(['./events.json', './data/events.json'], inspectMetadata))
-        .finally(() => { historyFlight = null; });
-      state.history = historyFlight;
-    }
-    return historyFlight;
+  state.retryRoute = () => { const need = routeFile(); if (need) { pre.failed.delete(need.rel); loadRoute(need.rel); } };
+  // ---------- the live read's cursor and finds, kept in the browser (IndexedDB) ----------
+  const liveKept = { swarm: { completed: {}, requests: {} }, results: {}, senders: { contracts: [], senders: {} }, media: {} };
+  const snapKey = () => `${state.snapTo}:${String(snapshot?.blockHash || '').toLowerCase()}`;
+  function keepLive() {
+    idb(win, 'put', { key: snapKey(), liveTo: state.liveTo, swarmTo: state.swarmTo ?? null, events: newerEvents.slice(-5000), apps: newerApps, ...liveKept, at: clock() });
+  }
+  async function restoreLive() {
+    const kept = await idb(win, 'get');
+    if (!kept || kept.key !== snapKey() || num(kept.liveTo) == null || !Array.isArray(kept.events)) return false;
+    newerEvents = mergeEvents(newerEvents, kept.events.filter((e) => e && num(e.block) != null && num(e.block) > state.snapTo));
+    if (kept.apps && typeof kept.apps === 'object') newerApps = { ...kept.apps, ...newerApps };
+    for (const k of ['swarm', 'results', 'senders', 'media']) if (kept[k] && typeof kept[k] === 'object') liveKept[k] = kept[k];
+    addSwarm(liveKept.swarm); addResults(liveKept.results); addSenders(liveKept.senders);
+    state.media = { ...liveKept.media, ...state.media };
+    state.liveTo = num(kept.liveTo); if (num(kept.swarmTo) != null) state.swarmTo = num(kept.swarmTo);
+    rebuild();
+    return true;
   }
   function refresh() {
     if (!inflight) inflight = doRefresh().finally(() => {
@@ -1150,19 +1238,12 @@ export async function start(root, win = globalThis) {
     return inflight;
   }
   async function doRefresh() {
-    if (!state.historyReady && !historyFlight) loadHistory();
     if (!catalogueLoaded) {
-      const [apps, media, written] = await Promise.all([
-        getJson(['./apps.json', './data/apps.json']), getJson(['./media.json', './data/media.json']), getJson(['./written.json']),
-      ]);
-      if (written && typeof written === 'object' && !Array.isArray(written)) state.written = written;
-      if (apps && typeof apps === 'object' && !Array.isArray(apps)) {
-        catalogue = overlayWritten(apps, state.written); catalogueLoaded = true;
-      }
-      if (media && typeof media === 'object' && !Array.isArray(media)) state.media = { ...media, ...state.media };
+      const cat = await getJson(['./data/catalogue.json']);
+      if (cat?.apps && typeof cat.apps === 'object') { catalogue = overlayWritten(cat.apps, state.written); catalogueLoaded = true; state.media = { ...(cat.media || {}), ...state.media }; }
       rebuild();
     }
-    if (!state.loaded) { await state.history; if (!state.loaded) { draw(); return; } }
+    if (!state.loaded) { draw(); return; }
     const live = cur().live;
     if (typeof live !== 'function') { draw(); return; }
     liveTried = true;
@@ -1179,17 +1260,20 @@ export async function start(root, win = globalThis) {
       const events = Array.isArray(fresh?.events) ? fresh.events.filter((ev) => ev &&
         (state.snapTo == null || (num(ev.block) != null && num(ev.block) > state.snapTo))) : [];
       newerEvents = mergeEvents(newerEvents, events);
-      if (fresh?.media && typeof fresh.media === 'object') state.media = { ...state.media, ...fresh.media };
+      if (fresh?.media && typeof fresh.media === 'object') { state.media = { ...state.media, ...fresh.media }; Object.assign(liveKept.media, fresh.media); }
       if (fresh?.names && typeof fresh.names === 'object') state.names = { ...(state.names || {}), ...fresh.names };
-      if (fresh?.swarm) addSwarm(fresh.swarm);
-      if (fresh?.results) addResults(fresh.results);
-      if (fresh?.senders) addSenders(fresh.senders);
+      if (fresh?.swarm) { addSwarm(fresh.swarm); Object.assign(liveKept.swarm.completed, fresh.swarm.completed || {}); Object.assign(liveKept.swarm.requests, fresh.swarm.requests || {}); }
+      if (fresh?.results) { addResults(fresh.results); Object.assign(liveKept.results, fresh.results); }
+      if (fresh?.senders) { addSenders(fresh.senders); liveKept.senders.contracts = [...new Set([...liveKept.senders.contracts, ...(fresh.senders.contracts || [])])]; Object.assign(liveKept.senders.senders, fresh.senders.senders || {}); }
+      if (input.swarmTo != null) state.swarmTo = input.swarmTo;
+      if (input.txInfo) state.txInfo = input.txInfo;
       if (input.abis) state.abis = input.abis;
       if (input.blockTimes) state.blockTimes = input.blockTimes;
       const to = num(fresh?.toBlock) ?? num(input.liveTo);
       if (to != null) state.liveTo = to;
       liveStatus = { state: 'live', text: `live · snapshot${cutoffText()}` };
       rebuild();
+      keepLive();
     } catch {
       if (readEpoch !== epoch) { refreshNeeded = true; return; }
       liveStatus = { state: 'error', text: `live data failed · showing the snapshot${cutoffText()}` };
@@ -1198,7 +1282,7 @@ export async function start(root, win = globalThis) {
     draw();
   }
   state.retry = refresh;
-  state.loadHistory = loadHistory;
+  state.loadHistory = loadNextPage;
   // A picture that resolves after the feed was grouped can make consecutive items equal (same
   // app, sentence and full set of pictures): when the drawn grouping would change, redraw.
   // The redraw keeps every unaffected row's element (adoptRows), so focus and open toggles stay.
@@ -1244,30 +1328,22 @@ export async function start(root, win = globalThis) {
   hook('live', () => { if (state.loaded && !liveTried) refresh(); });
   ns.state = state; ns.refresh = refresh; ns.renderHome = renderHome; ns.redraw = draw; ns.namesSoon = () => namesOnPage();
 
-  const sendersRequest = getJson(['./senders.json']).then((s) => { addSenders(s); if (ready) { rebuild(); draw(); } }).catch(() => {});
-  state.senders = sendersRequest;
-  const firstRequest = getJson(['./first-screen.json']);
-  const fullRequest = getSnapshot(['./events.json', './data/events.json'], inspectMetadata);
-  const [apps, media, written] = await Promise.all([
-    getJson(['./apps.json', './data/apps.json']), getJson(['./media.json', './data/media.json']), getJson(['./written.json']),
-  ]);
+  // The home page reads data/catalogue.json and data/home.json only (scripts/split.mjs); other
+  // pages read their own file when they open. Nothing reads events.json any more.
+  // the home page's own file is asked for at once, beside the catalogue; other pages read theirs
+  // as soon as the catalogue says which app a contract belongs to
+  if (isHome()) getData('home.json');
+  const [cat, written] = await Promise.all([getJson(['./data/catalogue.json']), getJson(['./written.json'])]);
   if (written && typeof written === 'object' && !Array.isArray(written)) state.written = written;
-  catalogue = overlayWritten(apps && typeof apps === 'object' && !Array.isArray(apps) ? apps : {}, state.written);
-  catalogueLoaded = Boolean(apps && typeof apps === 'object' && !Array.isArray(apps));
-  if (media && typeof media === 'object' && !Array.isArray(media)) state.media = media;
-  const firstResult = firstRequest.then((first) => ({ first }));
-  const choice = await Promise.race([firstResult, fullRequest.then((full) => ({ full }))]);
-  if (choice.first && validFirstScreen(choice.first, catalogue) && (!metadata || sameCutoff(choice.first, metadata))) {
-    preview = choice.first; state.firstScreen = preview;
-    snapshot = preview; asOf = preview.asOf; state.snapTo = preview.toBlock;
-    state.limit = preview.limit; baseEvents = preview.events; state.loaded = true;
-    rebuild();
-    historyFlight = adoptHistory(fullRequest).finally(() => { historyFlight = null; });
-    state.history = historyFlight;
-  } else {
-    state.history = adoptHistory(fullRequest);
-    await state.history;
-  }
+  catalogueLoaded = Boolean(cat?.apps && typeof cat.apps === 'object' && !Array.isArray(cat.apps));
+  catalogue = overlayWritten(catalogueLoaded ? cat.apps : {}, state.written);
+  state.media = { ...(cat?.media || {}) };
+  rebuild();
+  await loadRoute(routeFile().rel);
+  if (!state.loaded) await loadRoute('home.json');
+  if (!state.loaded) state.historyError = true;
+  rebuild();
+  state.history = Promise.resolve(state.loaded);
   ready = true;
   if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = draw; o.renderHome = renderHome; o.namesSoon = ns.namesSoon; }
   draw();
@@ -1316,7 +1392,9 @@ export async function start(root, win = globalThis) {
     await catchUpOrders();
   };
   state.ordersRetry = () => { loadOrders(); };
-  loadOrders();
+  const needsOrders = () => /^#\/(profile\/|people\?(?:.*&)?who=builders)/.test(String(win.location?.hash || ''));
+  if (needsOrders()) loadOrders();
+  win.addEventListener?.('hashchange', () => { if (needsOrders() && !Array.isArray(state.orders)) loadOrders(); });
   win.addEventListener?.('hashchange', () => {
     homeShown = STEP; failedNames.clear(); visit++; // a new route visit asks again for names that failed
     draw(); win.scrollTo?.(0, 0);
@@ -1328,7 +1406,10 @@ export async function start(root, win = globalThis) {
       target.focus?.({ preventScroll: true });
     } catch { /* no focus in this environment */ }
   });
-  // start() resolves after the first paint/live attempt, not after full history.
+  // The live catch-up starts after the first items are on screen, never before. A return visit
+  // continues from the last block read (IndexedDB), so only newer blocks are read.
+  await new Promise((r) => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => (win.setTimeout || setTimeout)(r, 0)) : setTimeout(r, 0)));
+  if (state.loaded && await restoreLive().catch(() => false)) draw();
   if (state.loaded && typeof cur().live === 'function') await refresh();
   return state;
 }

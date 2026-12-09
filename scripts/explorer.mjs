@@ -1,7 +1,7 @@
 // Build-time: who made each app, read from the imd explorer (https://explorer.imd.fun).
 // For every launch: search /api/search?q={launch slug}, open each job hit, keep the first job whose
 // page lists one of the launch's contract addresses, and read its "ordered by" link
-// (/wallet/{address}/ordered). That wallet is the launch's maker. The same page gives the app's site
+// (/wallet/{address}/ordered, or plain /wallet/{address} for a wallet without a seat). That wallet is the launch's maker. The same page gives the app's site
 // when the catalogue has none. No matching job: no maker (nothing is guessed).
 // Then, for every maker and every Intake payer, the wallet's /wallet/{address}/ordered page gives the
 // jobs the explorer credits to it (id, title, time), following the page's rel="next" links to the
@@ -73,7 +73,9 @@ await pool(toMatch, 6, async (L) => {
     const low = html.toLowerCase();
     if (!L.contracts.some((c) => low.includes(c))) continue;
     const i = html.indexOf('feed-payer');
-    const m = i >= 0 ? /\/wallet\/(0x[0-9a-fA-F]{40})\/ordered/.exec(html.slice(i, i + 3000)) : null;
+    // the explorer writes the link two ways: /wallet/{address}/ordered for a wallet with a seat and
+    // plain /wallet/{address} for one without (job 6682cb8c…, "Release changeme"); both are read
+    const m = i >= 0 ? /\/wallet\/(0x[0-9a-fA-F]{40})(?:\/ordered)?(?=["'?#/<\s])/.exec(html.slice(i, i + 3000)) : null;
     if (!m) continue;
     const sites = {};
     for (const x of html.matchAll(/https:\/\/[a-z0-9-]+\.imd\.site\/?(?=["<\s\\])/g)) { const k = x[0].replace(/\/$/, ''); sites[k] = (sites[k] || 0) + 1; }

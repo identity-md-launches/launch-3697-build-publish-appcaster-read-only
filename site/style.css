@@ -601,3 +601,25 @@ svg.mark { vertical-align: middle; }
 a.shot.shot-icon > img, .shot-lg.shot-icon > img { width: 56px; height: 56px; max-width: none; object-fit: contain; }
 .shot-sm.shot-icon > img { width: 32px; height: 32px; max-width: none; object-fit: contain; }
 @media (max-width: 719px) { .shot-sm.shot-icon > img { width: 28px; height: 28px; } }
+
+/* ---- speed and loose-ends pass ---- */
+/* a token with a video: its poster with a play button; the video replaces it only on click */
+.pic.mint-pic { position: relative; }
+.pic .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 56px;
+  border: 1px solid #fff; border-radius: 50%; background: rgba(0, 0, 0, .72); color: #fff; font: 600 var(--fs-m)/1 var(--mono);
+  cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0 0 0 4px; }
+.pic .play:hover { background: #000; }
+.pic .play:focus-visible { outline: 2px solid #BFE3FF; outline-offset: 2px; }
+.pic video { display: block; width: 100%; height: auto; background: #000; }
+/* letter tiles (apps with no icon): the same 20px square as a real icon, letter centred, on the text's middle */
+.mark.icon.letter, .icon.letter.mark { width: 20px; height: 20px; box-sizing: border-box; font-size: 11px; line-height: 1;
+  vertical-align: middle; align-self: center; position: relative; top: -1px; }
+.mark-lg.icon.letter { width: 24px; height: 24px; font-size: 12px; }
+img.mark { vertical-align: middle; position: relative; top: -1px; }
+/* footer labels: full at desktop widths, short at phone widths so the row never wraps */
+.lab-short { display: none; }
+@media (max-width: 600px) {
+  .lab-long { display: none; }
+  .lab-short { display: inline; }
+  .item .quiet { white-space: nowrap; }
+}

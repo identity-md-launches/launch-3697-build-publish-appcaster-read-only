@@ -156,7 +156,9 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   }
   img.setAttribute('src', list[0]);
   fig.className = 'pic mint-pic loading';
-  setChildren(fig, [img]);
+  const vsrc = m && typeof m === 'object' ? videoSrc(m.video) : null;
+  setChildren(fig, vsrc ? [img, playButton(fig, vsrc, list[0], label)] : [img]);
+  if (vsrc) sayVideo(fig);
   // The wait per gateway starts once the picture is on screen (lazy pictures do not load before).
   const IO = globalThis.IntersectionObserver;
   if (eager || typeof IO !== 'function') { seen = true; arm(); }
@@ -167,6 +169,55 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
     } catch { seen = true; arm(); }
   }
   return true;
+}
+
+/** A video address the page may play: ipfs:// (through the gateway) or https, .mp4 or .webm. */
+export const VIDEO_GATEWAY = 'https://imd-ipfs.xyz/ipfs/';
+export function videoSrc(u) {
+  if (typeof u !== 'string') return null;
+  const s = u.trim();
+  const m = /^ipfs:\/\/(?:ipfs\/)?([A-Za-z0-9]{46,}\/[A-Za-z0-9._\-/]+\.(?:mp4|webm))$/i.exec(s);
+  if (m) return VIDEO_GATEWAY + m[1];
+  return /^https:\/\/[^\s"'<>]+\.(mp4|webm)$/i.test(s) ? s : null;
+}
+/**
+ * The poster stays until the visitor presses play: only then is a <video> made (controls, sound
+ * off, never autoplay before the click, nothing preloaded), in place of the poster.
+ */
+function playButton(fig, src, poster, label) {
+  const doc = fig.ownerDocument;
+  const b = doc.createElement('button');
+  b.setAttribute('type', 'button');
+  b.className = 'play';
+  b.setAttribute('aria-label', `play the video${label ? ` of ${label}` : ''}`);
+  b.textContent = '▶';
+  b.addEventListener?.('click', (e) => {
+    e.preventDefault?.(); e.stopPropagation?.();
+    const v = doc.createElement('video');
+    v.setAttribute('controls', '');
+    v.setAttribute('playsinline', '');
+    v.setAttribute('preload', 'none');
+    v.muted = true; v.setAttribute('muted', '');
+    if (poster) v.setAttribute('poster', poster);
+    v.setAttribute('src', src);
+    fig.className = 'pic mint-pic has-video';
+    setChildren(fig, [v]);
+    try { const p = v.play?.(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch { /* controls remain */ }
+    v.focus?.();
+  });
+  return b;
+}
+/** The item's sentence says "took its video" when what was taken is a video. Plain text only. */
+function sayVideo(fig) {
+  const li = fig.closest?.('li') || null;
+  const run = () => {
+    const host = fig.closest?.('li') || li;
+    if (!host || !host.ownerDocument?.createTreeWalker) return false;
+    const w = host.ownerDocument.createTreeWalker(host, 4);
+    let n; while ((n = w.nextNode())) if (n.nodeValue && n.nodeValue.includes('its picture')) n.nodeValue = n.nodeValue.replace('took its picture', 'took its video');
+    return true;
+  };
+  if (!run()) globalThis.setTimeout?.(run, 0);
 }
 
 /** A new figure for a mint with known media (null m -> text card). */

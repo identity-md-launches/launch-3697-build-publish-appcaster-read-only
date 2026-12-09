@@ -385,13 +385,17 @@ function subLine(doc, it, name, now, extra, view = null, apps = null) {
   return p;
 }
 
+/** A label with a full form (1280) and a short form (390), so the footer row never wraps. */
+function twoWay(doc, long, short) {
+  return [h(doc, 'span', { class: 'lab-long' }, long), h(doc, 'span', { class: 'lab-short', 'aria-hidden': 'true' }, short)];
+}
 /** The item's footer row: open {app} · transaction · request transaction (swarm) · extra controls. */
 function quietLinks(doc, site, name, tx, request = null, ...extra) {
   const t = txUrl(tx);
   const r = request ? jobUrl(request) : null;
   if (!site && !t && !r && !extra.some(Boolean)) return null;
   return h(doc, 'p', { class: 'quiet' },
-    site ? link(doc, site, `open ${name}`, 'q', true) : null,
+    site ? (() => { const a = link(doc, site, '', 'q', true); a.replaceChildren?.(...twoWay(doc, `open ${name}`, 'open site')); a.setAttribute('aria-label', `open ${name}`); return a; })() : null,
     t ? link(doc, t, 'transaction', 'q', true) : null,
     r ? link(doc, r, 'request transaction', 'q', true) : null, ...extra);
 }
@@ -472,12 +476,14 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
         h(doc, 'span', { 'data-time': num(r.time) }, timeText(r.time, now)),
         txUrl(r.tx) ? ' · ' : null, txUrl(r.tx) ? link(doc, txUrl(r.tx), 'transaction', 'q', true) : null))));
   const label = `show the ${n} separate transactions`;
-  const btn = h(doc, 'button', { type: 'button', class: 'fold more-mints merged-toggle', 'aria-expanded': 'false' }, label);
+  const btn = h(doc, 'button', { type: 'button', class: 'fold more-mints merged-toggle', 'aria-expanded': 'false', 'aria-label': label }, ...twoWay(doc, label, `${n} separate`));
   btn.addEventListener?.('click', () => {
     const open = btn.getAttribute('aria-expanded') === 'true';
     if (open) rows.setAttribute('hidden', ''); else rows.removeAttribute('hidden');
     btn.setAttribute('aria-expanded', String(!open));
-    btn.textContent = open ? label : `hide the ${n} separate transactions`;
+    const now = open ? label : `hide the ${n} separate transactions`;
+    btn.replaceChildren?.(...twoWay(doc, now, open ? `${n} separate` : 'hide'));
+    btn.setAttribute('aria-label', now);
   });
   return h(doc, 'li', { class: `item merged who-${it.who || 'person'}`, 'data-key': groupKey(it), 'data-tx': lc(it.tx) },
     h(doc, 'div', { class: 'row' },

@@ -1,0 +1,1 @@
+[{"anonymous":false,"inputs":[{"indexed":true,"internalType":"address","name":"garden","type":"address"},{"indexed":true,"internalType":"uint256","name":"candleId","type":"uint256"},{"indexed":true,"internalType":"address","name":"author","type":"address"},{"indexed":false,"internalType":"string","name":"text","type":"string"}],"name":"LegacyWishPublished","type":"event"}]
