@@ -107,7 +107,7 @@ test('the export stays under the file limit; the build step fails above 4000', a
 
 // ---- review: a wallet the group cap trims to zero kept events still reaches its history pages ----
 import { overlayWritten, overlayMakers, foldSites } from '../site/home.mjs';
-import { renderProfile } from '../site/views.mjs';
+import { renderProfile } from '../site/views-profile.mjs';
 
 // a small DOM: enough for renderProfile to build and place a page, and for a test to read it
 class El {

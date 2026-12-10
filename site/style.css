@@ -665,9 +665,11 @@ img.mark { vertical-align: middle; position: relative; top: -1px; }
 .line-row { display: flex; gap: 12px; align-items: center; min-width: 0; }
 .site-thumb { flex: none; display: block; width: 64px; height: 40px; border: 1px solid var(--rule); background: #f2f2f2; overflow: hidden; line-height: 0; }
 .site-thumb img { width: 64px; height: 40px; object-fit: cover; object-position: top; }
-/* one line, always: a long name is cut with an ellipsis rather than wrapping the row to two lines */
+/* one line, always: the whole update stays readable, and a sentence wider than the row scrolls sideways
+   (no ellipsis, no hidden words; the scrollbar is hidden like the feed's filter strip) */
 .site-line .sentence { font-size: var(--fs-s); color: var(--ink); flex: 1 1 auto; min-width: 0; margin: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.site-line .sentence::-webkit-scrollbar { display: none; }
 .site-line .sentence .site-nm, .site-line .sentence .nm { white-space: nowrap; }
 .site-line .site-name { overflow-wrap: normal; }
 .site-line .site-name { font-size: var(--fs-s); }
@@ -675,7 +677,9 @@ img.mark { vertical-align: middle; position: relative; top: -1px; }
 /* a later row about a picture shown large elsewhere: a 64px thumbnail right of the sentence */
 .pic-thumb { flex: none; margin: 0 0 0 auto; width: 64px; height: 64px; background: #f2f2f2; overflow: hidden; line-height: 0; }
 .pic-thumb img { width: 64px; height: 64px; object-fit: cover; }
-.item.has-thumb .row .body { flex: 1 1 auto; }
+.item.has-thumb .row { display: flex; align-items: flex-start; gap: 12px; }
+.item.has-thumb .row .body { flex: 1 1 auto; min-width: 0; }
+.item.has-thumb .row .pic-thumb { flex: none; }
 .times { font: 600 var(--fs-s)/1 var(--mono); color: var(--mute); white-space: nowrap; }
 /* "show each": person, what, the time on the right; the whole line links to its transaction */
 .each-lines { list-style: none; margin: 8px 0 0 var(--indent); padding: 0; border-top: 1px solid var(--line, #e3e3e3); }
@@ -712,8 +716,16 @@ a.each-line:hover .each-what, a.each-line:focus-visible .each-what { text-decora
 .site-list-row .name .site-ico { margin-right: 6px; }
 @media (max-width: 680px) { .site-head .shot-lg { width: 100%; } .versions { border-left: 0; border-right: 0; } }
 .app-head.site-head { grid-template-columns: 420px minmax(0, 1fr); }
-/* below 900 wide the facts beside a 420px screenshot would be too narrow: one column */
-@media (max-width: 899px) { .app-head.site-head { grid-template-columns: minmax(0, 1fr); } }
+/* below 1100 wide the page is one 600px column: the facts beside a 420px screenshot would be too
+   narrow there, so the card stacks (the same breakpoint as the home grid's side column) */
+@media (max-width: 1099px) { .app-head.site-head { grid-template-columns: minmax(0, 1fr); } }
 .app-head.site-head > * { min-width: 0; }
 /* apps page: the period tabs ride in the sort row (two control rows, never three) */
-.chip-rows .chips .tabs { margin: 0 0 0 8px; border-bottom: 0; flex-wrap: wrap; }
+.chip-rows .chips .tabs { margin: 0 0 0 8px; border-bottom: 0; flex-wrap: nowrap; flex: none; }
+/* the sort row and its period tabs are one line; on a narrow screen it scrolls sideways, as the feed filter strip does */
+.chip-rows .chips.sort-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; flex-basis: auto; }
+.chip-rows .chips.sort-row::-webkit-scrollbar { display: none; }
+.chip-rows .chips.sort-row > * { flex: none; white-space: nowrap; }
+/* a picture without a stored size keeps a square frame while it loads and if it fails: the row never changes height */
+.pic.unsized { aspect-ratio: 1 / 1; }
+.pic.unsized img { width: 100%; height: 100%; object-fit: contain; }

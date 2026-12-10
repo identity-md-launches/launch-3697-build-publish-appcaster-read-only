@@ -10,9 +10,9 @@
 import { keccak256 } from './codec/keccak.mjs';
 import { rpcCall, getBlock, DEFAULT_RPC } from './chain.mjs';
 
-export const INTAKE = '0xa43e6f75ee006411f79ac1c84120606c2330de82';
+import { INTAKE, TOPIC_REQUESTED } from './intake-ids.mjs';
+export { INTAKE, TOPIC_REQUESTED };
 export const INTAKE_BLOCK = 26164897;
-export const TOPIC_REQUESTED = keccak256('Requested(bytes32,address,bytes32,bytes,address,bytes4,address,uint256)');
 export const TOPIC_PAID = keccak256('Paid(bytes32,address,address,uint256)');
 export const TEXT_MAX = 140; // characters of the ask shown
 export const WINDOW = 10000; // blocks per eth_getLogs

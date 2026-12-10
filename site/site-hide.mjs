@@ -7,7 +7,8 @@ export function hideReason(s) {
   if ((s.n || 1) > 1) return null;
   const label = `${s.name || ''} ${String(s.host || '').split('.')[0]}`.toLowerCase();
   if (/test|preview/.test(label)) return 'test';
-  if (RANDOM_ID.test(String(s.host || '').split('.')[0])) return 'random';
+  // a random id in the address or in the label ("fr-e09dc114" as either)
+  if (RANDOM_ID.test(String(s.host || '').split('.')[0]) || String(s.name || '').trim().split(/\s+/).some((w) => RANDOM_ID.test(w))) return 'random';
   return null;
 }
 /** Sets s.hide = 1 on the hidden sites (clears it on the rest) and returns the list. */

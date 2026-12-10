@@ -2,7 +2,7 @@
 // GET https://api.imd.fun/sites), merged into one list that the apps page, a site's page and the
 // feed all read. No DOM here.
 
-import { markHidden, hideReason } from './site-hide.mjs';
+import { markHidden } from './site-hide.mjs';
 
 let base = null;        // the built catalogue once read: {sites: [...], ...}
 let failed = false;     // the last read of data/sites.json failed
@@ -88,10 +88,6 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
     const thumb = rows.find((r) => r.thumb)?.thumb || cat?.thumb || [...(cat?.versions || [])].reverse().find((v) => v[2])?.[2] || null;
     return { icon, thumb, n: cat?.n ?? null };
   };
-  // the hide rule for a site the build did not know: one version, the same rule as the build's,
-  // and a label another site already carries with more versions
-  const labels = new Map();
-  for (const [host, nm] of known) { const k = String(nm || '').trim().toLowerCase(); if (k) labels.set(k, host); }
   for (const [h, { head, list }] of fresh) {
     const vs = list.map((x) => [x.jobId, Math.floor(Date.parse(x.namedAt || x.createdAt) / 1000) || null, 0]).sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0));
     const name = known.get(h) || head.label || h.split('.')[0];
@@ -102,9 +98,9 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
     let ups = vs;
     if (!known.has(h)) {
       // the first publication (no screenshot in the feed: the full one loads only on the site's page)
-      const dup = labels.get(String(name).trim().toLowerCase());
-      const hide = vs.length === 1 && (hideReason({ name, host: h, n: 1 }) || (dup && dup !== h));
-      out.push({ ...base, id: `new:${h}`, k: 'new', t: vs[0][1], maker: null, thumb: null, job: vs[0][0], n: 1, ...(hide ? { hide: 1 } : {}) });
+      // its preview (the same artifact the site page shows) as the publication's large screenshot; none: a letter tile
+      const pv = shot ? `https://api.imd.fun/artifacts/${shot}` : null;
+      out.push({ ...base, id: `new:${h}`, k: 'new', t: vs[0][1], maker: null, thumb: pv, job: vs[0][0], n: 1 });
       ups = vs.slice(1);
     }
     const byDay = new Map();
@@ -119,8 +115,37 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
       } else out.push({ ...base, id, k: 'upd', t: last[1], n: ds.length, thumb: b0.thumb, job: last[0] });
     }
   }
+  // one visibility for the "new sites" box and Apps → Sites: the hide rule over the built and live sites
+  // together, ranked by version count (then newest), worked out again after every live merge
+  const hidden = mergedHidden(meta.known || []);
+  for (let i = 0; i < out.length; i++) {
+    const r = out[i];
+    if (!r || r.k !== 'new' || !r.host || !hidden.has(r.host)) continue;
+    const hide = hidden.get(r.host);
+    if (!!r.hide !== hide) { out[i] = { ...r }; if (hide) out[i].hide = 1; else delete out[i].hide; }
+  }
   if (fresh.size) changed();
   return out.sort((a, b) => (b.t ?? 0) - (a.t ?? 0));
+}
+
+/**
+ * host -> hidden, from markHidden over every site: the built ones (meta.known: [host, name, versions, last])
+ * with the versions read live added, and the sites only the live read knows. The merged catalogue
+ * (sitesList) runs the same rule over the same sites, so both surfaces hide the same ones.
+ */
+export function mergedHidden(knownList) {
+  const all = new Map();
+  for (const k of knownList || []) {
+    if (!Array.isArray(k) || !k[0]) continue;
+    all.set(k[0], { host: k[0], name: k[1], n: Number(k[2]) || 1, last: Number(k[3]) || 0 });
+  }
+  for (const l of live.values()) {
+    const b = all.get(l.host);
+    const last = Math.max(...l.versions.map((v) => v[1] ?? 0), 0);
+    if (b) all.set(l.host, { ...b, n: b.n + l.versions.length, last: Math.max(b.last, last) });
+    else all.set(l.host, { host: l.host, name: l.name, n: l.versions.length, last });
+  }
+  return new Map(markHidden([...all.values()]).map((s) => [s.host, !!s.hide]));
 }
 
 /** For tests. */

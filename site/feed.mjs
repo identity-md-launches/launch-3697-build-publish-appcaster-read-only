@@ -133,7 +133,11 @@ export function groupFeed(items, apps) {
     }
     if (it.kind !== 'event') { out.push(it); continue; }
     const tx = lc(it.tx);
-    const key = TX_RE.test(tx) ? tx : `solo:${out.length}`;
+    // an event a built plan covers joins the transaction group the plan names (plan.tx), drawn as built;
+    // only events read after the build (and a launch's own deployment transaction) group by their hash
+    const ek = evKey(it);
+    const planned = PLANNED.has(ek) && !(byTx.get(tx)?.kind === 'launch');
+    const key = planned ? (PLAN_TX.has(ek) ? `plan:${PLAN_TX.get(ek)}` : `planev:${ek}`) : TX_RE.test(tx) ? tx : `solo:${out.length}`;
     let g = byTx.get(key);
     if (!g) {
       g = { kind: 'tx', tx: it.tx, block: it.block, time: it.time, logIndex: it.logIndex, events: [], sources: [] };
@@ -369,6 +373,8 @@ export function foldPictures(groups) { return groups; }
  * The same picture = the same image address (the token's tokenURI image read at build time, m.img).
  */
 export function picKeyOf(g, media) {
+  // a swarm work row ("the swarm made a picture for {app}", one job) names its picture by the token image address it matches
+  if (g && g.kind === 'swarmrow') return g.k === 'pic' && g.n === 1 && typeof g.img === 'string' && g.img ? canonImg(g.img) : null;
   if (!g || g.kind !== 'tx') return null;
   if (g.who === 'swarm' && !(g.mints || []).length) { const r = resultPic(g.tx); return canonImg(r?.img || r?.src) || null; }
   const e = (g.mints || []).find((x) => mintId(x) != null);
@@ -387,7 +393,7 @@ export function placePictures(page, all, media) {
     const k = key(g); if (!k) continue;
     const c = maker.get(k);
     // the swarm's row wins; otherwise the oldest row that shows it (the feed is newest first)
-    if (!c || c.who !== 'swarm') maker.set(k, g);
+    if (!c || !(c.who === 'swarm' || c.kind === 'swarmrow')) maker.set(k, g);
   }
   const onPage = new Set(page);
   const big = new Map();
@@ -587,7 +593,8 @@ export function resultFigure(doc, it, name) {
 export function sizedFigure(doc, cls, im, w, hgt) {
   const ok = Number.isSafeInteger(w) && Number.isSafeInteger(hgt) && w > 0 && hgt > 0;
   if (ok) { im.setAttribute('width', String(w)); im.setAttribute('height', String(hgt)); }
-  const fig = h(doc, 'figure', { class: cls }, im);
+  // no stored size (a live picture whose size could not be read): a square frame is held while it loads
+  const fig = h(doc, 'figure', { class: ok ? cls : `${cls} unsized` }, im);
   // through the CSSOM: the page's CSP (style-src 'self') refuses a style attribute
   if (ok && fig.style) fig.style.aspectRatio = `${w} / ${hgt}`;
   return fig;
@@ -690,7 +697,8 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
       p.appendChild(siteName(doc, r));
     } else { p.appendChild(siteName(doc, r)); p.appendChild(doc.createTextNode(t.text)); }
     if (!big) {
-      p.appendChild(doc.createTextNode(' · ')); p.appendChild(when);
+      // an update already says its day ("was updated 2 times today"): no age suffix on the quiet line
+      if (r.k !== 'upd') { p.appendChild(doc.createTextNode(' · ')); p.appendChild(when); }
       const th = r.thumb ? h(doc, 'a', { href: `#/site/${r.host}`, class: 'site-thumb', tabindex: '-1', 'aria-hidden': 'true' },
         h(doc, 'img', { src: r.thumb, alt: '', width: '64', height: '40', loading: 'lazy', decoding: 'async' })) : null;
       return h(doc, 'li', { class: `item site-row site-line${r.k === 'upd' ? ' upd' : ''}`, 'data-key': `swarmrow:${r.id}` },
@@ -713,10 +721,15 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
   if (o && apps && apps[o]) p.appendChild(appNameMark(doc, apps, o, appName(apps, o)));
   else if (o) p.appendChild(walletName(doc, o, names));
   if (t.tail) p.appendChild(doc.createTextNode(t.tail));
-  let pic = null;
-  if (r.thumb) pic = sizedFigure(doc, 'pic shot-pic work-pic', img(doc, r.thumb, 'picture the swarm made'), r.w, r.h);
-  return h(doc, 'li', { class: 'item work-row who-swarm', 'data-key': `swarmrow:${r.id}` },
-    h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, h(doc, 'p', { class: 'sub' }, when))),
+  let pic = null; let th = null;
+  if (r.thumb && r.picMode === 'thumb') {
+    // the picture is shown large on another row on the page (its maker's): a 64px thumbnail right of the sentence
+    const im = img(doc, r.thumb, 'picture the swarm made');
+    im.setAttribute('width', '64'); im.setAttribute('height', '64'); im.setAttribute('loading', 'lazy'); im.setAttribute('decoding', 'async');
+    th = h(doc, 'figure', { class: 'pic-thumb' }, im);
+  } else if (r.thumb) pic = sizedFigure(doc, 'pic shot-pic work-pic', img(doc, r.thumb, 'picture the swarm made'), r.w, r.h);
+  return h(doc, 'li', { class: `item work-row who-swarm${th ? ' has-thumb' : ''}`, 'data-key': `swarmrow:${r.id}` },
+    h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, h(doc, 'p', { class: 'sub' }, when)), th),
     pic,
     r.job ? h(doc, 'p', { class: 'quiet' }, link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'explorer job', 'q', true)) : null);
 }
@@ -884,10 +897,18 @@ export function moreButton(doc, left, step, more) {
 const evKey = (e) => `${lc(e?.tx)}|${num(e?.logIndex) ?? 0}`;
 const PLANNED = new Set(); // event keys a built plan covers
 const PLAN_ROW = new Map(); // event key -> row id
+const PLAN_TX = new Map(); // event key -> transaction group id (plan.tx)
 let planN = 0;
 export function registerPlan(events, plan) {
-  if (!Array.isArray(events) || !plan || !Array.isArray(plan.rows)) return false;
+  if (!Array.isArray(events) || !plan || !Array.isArray(plan.rows) || !Array.isArray(plan.tx)) return false;
   for (const e of events) PLANNED.add(evKey(e));
+  for (const t of plan.tx) {
+    if (!Array.isArray(t) || t.length < 2) continue;
+    // a transaction another file's plan already named keeps its id (home.json and an app file overlap)
+    const had = t.map((i) => events[i] && PLAN_TX.get(evKey(events[i]))).find((x) => x != null);
+    const id = had ?? ++planN;
+    for (const i of t) if (events[i]) PLAN_TX.set(evKey(events[i]), id);
+  }
   for (const u of plan.rows) {
     if (!Array.isArray(u) || u.length < 2) continue;
     const id = ++planN;
@@ -895,7 +916,7 @@ export function registerPlan(events, plan) {
   }
   return true;
 }
-export function resetPlans() { PLANNED.clear(); PLAN_ROW.clear(); planN = 0; }
+export function resetPlans() { PLANNED.clear(); PLAN_ROW.clear(); PLAN_TX.clear(); planN = 0; }
 /** Build-time: the plan of a file's events, from the same functions the page draws with. */
 export function makePlan(events, groups) {
   const at = new Map((events || []).map((e, i) => [evKey(e), i]));
@@ -932,7 +953,6 @@ export function groupPlanned(groups, apps) {
   // groups the plan does not cover, oldest first, each joining the row it matches
   const rows = []; // [{key, unit}]
   for (const u of byId.values()) rows.push({ key: actionKey(u.members[0], apps), unit: u });
-  const newest = (u) => Math.max(...u.members.map((m) => num(m.time) ?? 0));
   const loose = [];
   for (const g of list) if (!covered(g) && actionKey(g, apps)) loose.push(g);
   for (const g of [...list].reverse()) if (covered(g) && actionKey(g, apps) && !units.has(g)) rows.push({ key: actionKey(g, apps), unit: null, g });
@@ -942,9 +962,13 @@ export function groupPlanned(groups, apps) {
     for (const r of rows) {
       if (r.key !== k) continue;
       const ms = r.unit ? r.unit.members : [r.g];
-      if (Math.abs(t - Math.max(...ms.map((m) => num(m.time) ?? 0))) > DAY) continue;
+      // the row's whole span, oldest to newest member with the new event, stays within the window:
+      // 24 hours for several people, one hour for one person's identical sentence
+      const ts = [...ms.map((m) => num(m.time) ?? 0), t];
+      const span = Math.max(...ts) - Math.min(...ts);
+      if (span > DAY) continue;
       const actors = new Set([...ms.map((m) => m.actor), g.actor]);
-      if (actors.size < 2 && !(actorText(ms[0]) === actorText(g) && Math.abs(t - newest({ members: ms })) <= HOUR)) continue;
+      if (actors.size < 2 && !(ms.every((m) => actorText(m) === actorText(g)) && span <= HOUR)) continue;
       hit = r; break;
     }
     if (hit) {

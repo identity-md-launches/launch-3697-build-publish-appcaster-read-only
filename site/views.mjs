@@ -32,7 +32,7 @@ export const PAGE = 50; // rows of a history or ranking drawn at once
 export const GROUP_ROWS = 5; // rows per app on a profile's overview
 export const GROUP_PAGE = 20; // app groups per profile overview page
 
-const lc = (a) => String(a ?? '').toLowerCase();
+export const lc = (a) => String(a ?? '').toLowerCase();
 const ADDR_LC = /^0x[0-9a-f]{40}$/;
 
 function parseQuery(q) {
@@ -81,12 +81,12 @@ export function makerOf(app) {
   return typeof app.madeBy === 'string' && ADDR_LC.test(app.madeBy) ? app.madeBy : null;
 }
 
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const newer = (c, e) => c.snapTo != null && (num(e?.block) ?? -1) > c.snapTo;
 /** Build-time rows (apps as [app, n] pairs) back into the shape the renderers use. */
 const fromPre = (rows) => (rows || []).map((r) => ({ ...r, apps: new Map(r.apps || []) }));
 
-function ctx(state) {
+export function ctx(state) {
   const s = state && typeof state === 'object' ? state : {};
   return {
     apps: s.apps && typeof s.apps === 'object' ? s.apps : {},
@@ -166,7 +166,7 @@ export function pageHref(base, query, p) {
 
 // Navigation between pages; null when everything fits on one.
 // labels: [first, previous, next, last]
-function pager(doc, pg, base, query = [], labels = ['newest', '← newer', 'older →', 'oldest'], noun = 'rows') {
+export function pager(doc, pg, base, query = [], labels = ['newest', '← newer', 'older →', 'oldest'], noun = 'rows') {
   if (pg.pages <= 1) return null;
   const go = (p, text, rel) => (p >= 1 && p <= pg.pages && p !== pg.pageNo
     ? h(doc, 'a', { href: pageHref(base, query, p), class: 'btn', rel }, text)
@@ -180,10 +180,10 @@ function pager(doc, pg, base, query = [], labels = ['newest', '← newer', 'olde
 }
 
 // How many rows each list shows; "show 50 more" raises it until the route changes.
-const shownBy = new Map();
+export const shownBy = new Map();
 export function shownFor(key) { return shownBy.get(key) ?? STEP; }
 if (typeof window !== 'undefined') window.addEventListener?.('hashchange', () => shownBy.clear());
-function redrawSoon() { try { globalThis.appcaster?.redraw?.(); } catch { /* next background read redraws */ } }
+export function redrawSoon() { try { globalThis.appcaster?.redraw?.(); } catch { /* next background read redraws */ } }
 
 // Grouped feed rows (one per transaction), the first `shown`, plus "show 50 more".
 // A legacy "?page=N" link (50 ungrouped rows a page) starts at the group holding that old
@@ -195,7 +195,7 @@ export function byFilter(groups, filter, media) {
   if (filter === 'pictures') return groups.filter((g) => hasPicture(g, media));
   return groups;
 }
-function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge = false, view = null, filter = null) {
+export function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge = false, view = null, filter = null) {
   // merge: several people doing the same thing show once (home and app pages; never a profile)
   let groups = merge ? groupPlanned(groupFeed(items, c.apps), c.apps) : groupFeed(items, c.apps);
   groups = byFilter(groups, filter, c.media);
@@ -222,7 +222,7 @@ function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge
   return [back, ol, older || moreButton(doc, left, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })];
 }
 
-function page(doc, c, cls, label, ...parts) {
+export function page(doc, c, cls, label, ...parts) {
   const sec = h(doc, 'section', { class: `feed view ${cls}`, 'aria-label': label });
   for (const p of parts.flat()) if (p) sec.appendChild(p);
   sec.viewSig = viewSig(sec); // before the status line goes in: it is not content
@@ -254,7 +254,7 @@ export function viewSig(node, out = []) {
 // drawn page (focus, open "more" toggles, loaded pictures) and swaps only its status
 // line, as Home does. Otherwise the new page goes in and focus returns to the same
 // control in the same feed row, if one had it.
-function place(root, sec) {
+export function place(root, sec) {
   const kids = Array.from(root.childNodes || []);
   const old = kids.length === 1 ? kids[0] : null;
   if (old && old !== sec && old.viewSig !== undefined && old.viewSig === sec.viewSig && old.className === sec.className &&
@@ -271,7 +271,7 @@ function place(root, sec) {
   return sec;
 }
 
-function setTitle(doc, t) { try { if ('title' in doc) doc.title = `${t} · appcaster`; } catch { /* no title */ } }
+export function setTitle(doc, t) { try { if ('title' in doc) doc.title = `${t} · appcaster`; } catch { /* no title */ } }
 
 // ---------- app ----------
 
@@ -306,7 +306,7 @@ export const APP_FILTERS = [
   { key: 'all', label: 'everything' }, { key: 'people', label: 'people' },
   { key: 'swarm', label: 'swarm' }, { key: 'pictures', label: 'with pictures' },
 ];
-const WEEK_S = 7 * 24 * 3600;
+export const WEEK_S = 7 * 24 * 3600;
 const HIDDEN_EV = ['Approval', 'ApprovalForAll', 'Transfer', 'BatchMetadataUpdate', 'MetadataUpdate'];
 
 const PREP = new Set(['on', 'in', 'of', 'at', 'from', 'to', 'for', 'with', 'through', 'into', 'after', 'by', 'about']);
@@ -510,82 +510,6 @@ export function appRows(c, period = 'week') {
   }
   return rows;
 }
-export function renderApps(root, state, sort = null, filter = 'apps', period = 'week', all = false) {
-  const doc = root.ownerDocument;
-  const c = ctx(state);
-  setTitle(doc, 'apps');
-  // show: apps (default) / sites / all; sort: most active / newest / a to z
-  // ("apps with a site", an older link, shows apps with the site ones first)
-  if (!['apps', 'sites', 'all', 'site'].includes(filter)) filter = 'apps';
-  const show = filter === 'site' ? 'apps' : filter;
-  const per = PERIODS.find((x) => x.key === period) || PERIODS[1];
-  let rows = appRows(c, per.key);
-  const total = rows.length;
-  if (filter === 'site') rows = rows.filter((r) => r.site);
-  // sites (data/sites.json, read on this page only): a hosted site linked to no app
-  const sd = sitesData();
-  // the directory lists every stored site, appcaster's own included (only the feed leaves it out)
-  const sitesAll = show === 'all' || show === 'sites' ? (sd?.sites || []) : [];
-  // hidden by default: one-version test / preview / random-id sites and older copies of a shared label
-  const hiddenN = sitesAll.filter((x) => x.hide).length;
-  const siteRows = sitesAll.filter((x) => all || !x.hide).map((x) => ({ ...x, isSite: true, recent: 0 }));
-  if (show === 'sites') rows = [];
-  // no sort in the address: sites newest first, apps and all most active first; a chosen sort is kept
-  // ("most active" on sites orders by the newest update)
-  if (!sort) sort = show === 'sites' ? 'new' : 'active';
-  const by = { active: (x, y) => (y.recent - x.recent) || (y.n - x.n), new: (x, y) => (y.n - x.n),
-    az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
-  rows.sort(by[sort] || by.active);
-  if (siteRows.length) {
-    const sby = { active: (x, y) => (y.last ?? 0) - (x.last ?? 0), new: (x, y) => (y.first ?? 0) - (x.first ?? 0), az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
-    siteRows.sort(sby[sort] || sby.active);
-    // newest: apps by launch time and sites by first publication, one list
-    const born = (r) => (r.isSite ? num(r.first) : num(r.app?.launchTime)) ?? 0;
-    rows = sort === 'az' ? [...rows, ...siteRows].sort(by.az)
-      : sort === 'new' ? [...rows, ...siteRows].sort((x, y) => born(y) - born(x) || (y.n ?? 0) - (x.n ?? 0))
-        : [...rows, ...siteRows];
-  }
-  const href = (so, fi, pe = per.key, al = false) => {
-    // the sort each list falls back to is left out of the address; any other is written
-    const q = [so !== (fi === 'sites' ? 'new' : 'active') ? `sort=${so}` : null, fi !== 'apps' ? `filter=${fi}` : null,
-      so === 'active' && fi !== 'sites' && pe !== 'week' ? `period=${pe}` : null, al ? 'all=1' : null].filter(Boolean);
-    return q.length ? `#/apps?${q.join('&')}` : '#/apps';
-  };
-  const tabs = (label, list, on, mk) => h(doc, 'nav', { class: 'chips', 'aria-label': label },
-    h(doc, 'span', { class: 'chips-label' }, label),
-    ...list.map(([k, t]) => h(doc, 'a', { href: mk(k), class: `chip${k === on ? ' on' : ''}`, 'aria-current': k === on ? 'true' : null }, t)));
-  const key = `apps:${sort}:${filter}:${per.key}:${all ? 1 : 0}`;
-  const when = per.key === 'week' ? 'this week' : per.key === 'all' ? 'of all time' : `in the ${per.label}`;
-  // the period tabs only when the order is "most active" and the list is not sites only
-  const periodTabs = sort === 'active' && show !== 'sites' ? h(doc, 'nav', { class: 'tabs', 'aria-label': 'period' },
-    ...PERIODS.map((x) => h(doc, 'a', { href: href('active', filter, x.key), class: `tab${x.key === per.key ? ' on' : ''}`, 'aria-current': x.key === per.key ? 'page' : null }, x.tab))) : null;
-  const n = shownFor(key);
-  // one label per row: the "app" / "site" tag only when the list mixes both
-  const mixed = show === 'all';
-  const list = h(doc, 'ol', { class: 'app-rows' }, ...rows.slice(0, n).map((r) => (r.isSite ? siteRow(doc, c, r, mixed) : appRow(doc, c, { ...r, when }, mixed))));
-  // the header counts follow the view
-  const weekAgo = c.now - WEEK_S;
-  // updated: a version after the first publication, within the week (a first publication is not an update)
-  const updated = (sd?.sites || []).filter((x) => (x.n || 1) > 1 && (x.last ?? 0) > (x.first ?? 0) && (x.last ?? 0) >= weekAgo).length;
-  const appCount = `${plural(total, 'app')} on Ethereum · ${plural(appRows(c, per.key).filter((r) => r.recent).length, 'app')} active ${when}`;
-  const siteCount = sd ? `${plural(sitesAll.length || (sd.sites || []).length, 'site')} · ${updated} updated this week` : 'reading the sites list…';
-  const counts = show === 'sites' ? siteCount : show === 'all' ? `${appCount}${sd ? ` · ${siteCount}` : ''}` : appCount;
-  const showAll = !all && hiddenN > 0 ? h(doc, 'p', { class: 'quiet pad show-all' },
-    link(doc, href(sort, filter, per.key, true), `show all ${plural(sitesAll.length, 'site')}`, 'q')) : null;
-  place(root, page(doc, c, 'apps-view', 'apps',
-    h(doc, 'div', { class: 'head' }, h(doc, 'div', { class: 'head-body' },
-      h(doc, 'h1', { class: 'title' }, 'apps'),
-      h(doc, 'p', { class: 'label counts' }, counts))),
-    h(doc, 'div', { class: 'chip-rows' },
-      tabs('show', [['apps', 'apps'], ['sites', 'sites'], ['all', 'all']], show, (k) => href(k === 'sites' && sort === 'active' ? 'new' : sort, k)),
-      // the period tabs sit in the sort row, so there are only ever two control rows
-      (() => { const t = tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter)); if (periodTabs) t.appendChild(periodTabs); return t; })()),
-    (show === 'sites' || show === 'all') && !sd && !rows.length ? sitesPending(doc) : rows.length ? list : h(doc, 'p', { class: 'empty' }, show === 'sites' ? 'no sites like that' : 'no apps like that'),
-    show === 'all' && !sd && rows.length ? sitesPending(doc) : null,
-    moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }),
-    showAll));
-  return { apps: rows.length, total, sort, filter: show, period: per.key, hidden: all ? 0 : hiddenN };
-}
 const isOwnSite = (x) => /^appcaster(?:-|\.)/.test(String(x?.host || ''));
 /** An app as one row: small screenshot (when it has one), icon, name, one line, chips, activity. */
 export function appRow(doc, c, r, mixed = false) {
@@ -611,7 +535,7 @@ export function sitesData() {
   return sitesList();
 }
 /** While the sites list is not read: "reading…", or "could not load" with a retry of the sites file. */
-function sitesPending(doc) {
+export function sitesPending(doc) {
   if (sitesState() === 'error') {
     const b = h(doc, 'button', { type: 'button', class: 'btn' }, 'try again');
     b.addEventListener?.('click', () => { if (typeof fetch === 'function') retrySites(fetch); redrawSoon(); });
@@ -619,7 +543,7 @@ function sitesPending(doc) {
   }
   return h(doc, 'p', { class: 'empty', role: 'status' }, 'reading the sites list…');
 }
-const ARTIFACT = (hash) => (/^[0-9a-f]{64}$/.test(hash || '') ? `https://api.imd.fun/artifacts/${hash}` : null);
+export const ARTIFACT = (hash) => (/^[0-9a-f]{64}$/.test(hash || '') ? `https://api.imd.fun/artifacts/${hash}` : null);
 const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 /** "5 dec 2026" */
 export const dateText = (t) => { if (!t) return 'date unknown'; const d = new Date(t * 1000); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
@@ -641,12 +565,10 @@ export function siteRow(doc, c, r, mixed = false) {
 }
 function swarmMarkOrNull(doc) { return h(doc, 'span', { class: 'mark-lg' }); }
 /** The site's own favicon (read from its page at build time), or a letter tile. */
-function siteIcon(doc, r, cls = 'site-ico') {
+export function siteIcon(doc, r, cls = 'site-ico') {
   return r.icon ? h(doc, 'img', { class: cls, src: r.icon, alt: '', width: '20', height: '20', loading: 'lazy', decoding: 'async' })
     : h(doc, 'span', { class: `${cls} letter`, 'aria-hidden': 'true' }, (Array.from(String(r.name || r.host || '?').trim())[0] || '?').toUpperCase());
 }
-const VERSIONS_SHOWN = 5;
-let allVersions = '';
 const TRANSPARENT = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 let seenIO = null; const seenFns = new WeakMap();
 /** Runs fn once, when el first intersects the viewport (at once where IntersectionObserver is missing). */
@@ -656,58 +578,6 @@ export function whenSeen(el, fn) {
   seenFns.set(el, fn); seenIO.observe(el);
 }
 /** A site's page: screenshot, name, open site, made by, first published, number of versions, the versions. */
-export function renderSite(root, state, host) {
-  const doc = root.ownerDocument;
-  const c = ctx(state);
-  const sd = sitesData();
-  const s = sd ? sd.sites.find((x) => x.host === host) : null;
-  setTitle(doc, s ? s.name : 'site');
-  if (!sd) { place(root, page(doc, c, 'site-view', 'site', sitesPending(doc))); return { site: null }; }
-  if (!s) { place(root, page(doc, c, 'site-view', 'site', h(doc, 'p', { class: 'empty' }, 'no site with that address in the list'), h(doc, 'div', { class: 'links pad' }, link(doc, '#/apps?filter=sites', 'all sites', 'btn')))); return { site: null }; }
-  const full = ARTIFACT(s.shot);
-  const shot = s.thumb || full;
-  const vs = [...s.versions].reverse();
-  const known = s.n <= s.versions.length;
-  const open = allVersions === s.host;
-  const shownVs = open ? vs : vs.slice(0, VERSIONS_SHOWN);
-  // the same white card as an app page: the screenshot left (420px), the facts right
-  let pic = null;
-  if (shot) {
-    const im = img(doc, s.thumb || full, `screenshot of ${s.name}`);
-    im.setAttribute('width', '320'); im.setAttribute('height', '200');
-    // the small copy first; the full screenshot replaces it when there is one
-    if (s.thumb && full && typeof Image === 'function') { const big = new Image(); big.onload = () => im.setAttribute('src', full); big.src = full; }
-    pic = h(doc, 'figure', { class: 'shot-lg site-shot' }, im);
-  } else pic = h(doc, 'div', { class: 'shot-lg shot-icon site-shot', 'aria-hidden': 'true' }, siteIcon(doc, s, 'site-ico-xl'));
-  const head = h(doc, 'div', { class: 'head app-head site-head' }, pic,
-    h(doc, 'div', { class: 'head-body' },
-      h(doc, 'h1', { class: 'title nm' }, siteIcon(doc, s, 'site-ico site-ico-lg'), h(doc, 'span', null, s.name)),
-      h(doc, 'p', { class: 'label addr' }, s.host),
-      h(doc, 'dl', { class: 'facts site-facts' },
-        s.maker ? h(doc, 'dt', null, 'made by') : null,
-        s.maker ? h(doc, 'dd', null, walletLink(doc, s.maker, c.names)) : null,
-        h(doc, 'dt', null, known ? 'first published' : 'oldest version read'),
-        h(doc, 'dd', null, dateText(s.first)),
-        h(doc, 'dt', null, 'versions'),
-        h(doc, 'dd', null, String(s.n))),
-      h(doc, 'div', { class: 'links' }, link(doc, s.url, 'open site', 'btn primary', true))));
-  const more = !open && vs.length > VERSIONS_SHOWN ? (() => {
-    const b = h(doc, 'button', { type: 'button', class: 'fold more-mints' }, `show all ${vs.length}`);
-    b.addEventListener?.('click', () => { allVersions = s.host; redrawSoon(); });
-    return h(doc, 'p', { class: 'quiet pad' }, b);
-  })() : null;
-  place(root, page(doc, c, 'site-view site-page', s.name, head,
-    h(doc, 'h2', { class: 'section-title' }, 'versions'),
-    // the newest 5, each "{date} · {job title}" linking to the explorer job
-    h(doc, 'ol', { class: 'versions' }, ...shownVs.map((v) => h(doc, 'li', null,
-      link(doc, `https://explorer.imd.fun/jobs/${v[0]}`, `${dateText(v[1])} · ${v[3] ? String(v[3]) : 'explorer job'}`, 'version-link', true)))),
-    more,
-    s.n > vs.length ? h(doc, 'p', { class: 'quiet pad' }, `${s.n - vs.length} earlier ${s.n - vs.length === 1 ? 'version is' : 'versions are'} listed on the explorer`) : null));
-  return { site: s.host };
-}
-
-// A ranking with `checking`: the number of first-seen addresses it left out while their
-// wallet check is pending (the page says so rather than claiming they are not there).
 function withChecking(list, ok) { list.checking = ok.checking(); return list; }
 const checkingText = (n) => `checking ${n === 1 ? 'one more address' : `${n} more addresses`} for wallets…`;
 
@@ -857,7 +727,7 @@ export function jobsOf(c, addr) {
 }
 
 // which by-app groups the visitor opened or closed, kept until the page is reloaded
-const openGroups = new Map();
+export const openGroups = new Map();
 
 // ---------- ordered (jobs ordered from the swarm, Intake contract) ----------
 
@@ -908,7 +778,7 @@ export function builtJobs(addr, orders, jobList = null) {
   const extra = mine.filter((o) => !matched.has(o)).map((o) => ({ ...o, job: false }));
   return [...jobs, ...extra].sort((x, y) => (num(y.time) ?? -1) - (num(x.time) ?? -1));
 }
-function orderedView(doc, c, addr, made, ordered0) {
+export function orderedView(doc, c, addr, made, ordered0) {
   const jl = jobsOf(c, addr);
   const ordered = ordered0 || jl.length ? builtJobs(addr, ordered0 || [], jl) : null;
   const out = [];
@@ -999,126 +869,6 @@ export function explorerJob(o, orders = null) {
   keys.add(`${lc(o.tx)}:${num(o.i) ?? 0}`);
   if (keys.size !== 1) return null;
   return { ...job, d: Math.abs(job.at - t) };
-}
-
-function groupLabel(g) {
-  return [g.made ? 'made it' : null, plural(g.count, 'event')].filter(Boolean).join(' · ');
-}
-
-export function renderProfile(root, state, addr, pageNo = 1, only = null, view = 'latest') {
-  const doc = root.ownerDocument;
-  const c = ctx(state);
-  const label = walletLabel(addr, c.names);
-  setTitle(doc, label);
-  const { made, did, groups, isApp, total, mints: preMints } = profileData(state, addr);
-  // The zero address and known token/protocol contracts are not people.
-  const zero = lc(addr) === '0x' + '0'.repeat(40);
-  const contract = !isApp && !zero && isKnownContract(addr);
-  const kind = isApp || contract ? 'contract' : zero ? null : 'wallet';
-  const mints = preMints ?? did.filter(isMint).length;
-  const facts = [
-    made.length ? `made ${plural(made.length, 'app')}` : null,
-    plural(total ?? did.length, 'event'),
-    mints ? plural(mints, 'mint') : null,
-    groups.filter((g) => g.count).length ? `in ${plural(groups.filter((g) => g.count).length, 'app')}` : null,
-  ].filter(Boolean).join(' · ');
-  const head = h(doc, 'div', { class: 'head profile-head' },
-    avatar(doc, addr, 'avatar avatar-lg'),
-    h(doc, 'div', { class: 'head-body' },
-      h(doc, 'h1', { class: 'title', 'data-wallet': isWallet(c.apps, addr) ? lc(addr) : null }, label),
-      label !== shortAddr(addr) ? h(doc, 'p', { class: 'label addr' }, shortAddr(addr)) : null,
-      isApp ? h(doc, 'p', { class: 'label' }, 'this address is the app ', link(doc, `#/app/${addr}`, appName(c.apps, addr), 'name')) : null,
-      zero ? h(doc, 'p', { class: 'label' }, 'the zero address is not a wallet: it stands for "nobody" in mints and burns') : null,
-      contract ? h(doc, 'p', { class: 'label' }, 'this address is a contract (a token or protocol), not a person') : null,
-      h(doc, 'p', { class: 'label counts' }, facts),
-      kind ? h(doc, 'p', { class: 'label-links' }, link(doc, etherscanAddr(addr), `${kind} on etherscan ↗`, 'q', true)) : null));
-  const base = `#/profile/${addr}`;
-
-  // one app's full history for this person, paged
-  const g1 = only ? groups.find((g) => g.app === only) : null;
-  if (only) {
-    const name = appName(c.apps, only);
-    const parts = [head,
-      h(doc, 'div', { class: 'links pad' }, link(doc, `${base}?view=apps`, '← all apps', 'btn')),
-      h(doc, 'h2', { class: 'section-title' }, link(doc, `#/app/${only}`, name, 'name'),
-        g1 ? h(doc, 'span', { class: 'label' }, groupLabel(g1)) : null)];
-    const feed = g1 ? g1.feed : [];
-    const pg = pageOf(feed.length, pageNo);
-    parts.push(itemsList(doc, feed, c, `nothing in ${name} in this snapshot`, `profile:${addr}:${only}:${pageNo}`, pageNo, `${base}?app=${only}`, false, { wallet: addr, app: only }));
-    place(root, page(doc, c, 'profile-view', label, ...parts));
-    return { groups: groups.length, events: did.length, made: made.length, app: only, rows: feed.length, page: pg.pageNo, pages: pg.pages };
-  }
-
-  // two views: everything newest first (default), or grouped by app
-  const tab = (key, text, href) => h(doc, 'a', { href, class: `tab${view === key ? ' on' : ''}`, 'aria-current': view === key ? 'page' : null }, text);
-  const ordered = ordersOf(c, addr);
-  const toggle = h(doc, 'nav', { class: 'tabs', 'aria-label': 'profile view' },
-    // by app from the snapshot's counts too: a wallet whose group kept none of its events still has apps
-    tab('latest', 'latest', base), did.length || groups.some((g) => g.count) ? tab('apps', 'by app', `${base}?view=apps`) : null,
-    (ordered && ordered.length) || made.length || jobsOf(c, addr).length ? tab('built', 'built', `${base}?view=built`) : null);
-  if (view === 'built') {
-    place(root, page(doc, c, 'profile-view', label, head, toggle, ...orderedView(doc, c, addr, made, ordered)));
-    return { groups: groups.length, events: did.length, made: made.length, view: 'built', orders: ordered ? ordered.length : null };
-  }
-  if (view !== 'apps') {
-    const feed = buildFeed(made.length ? Object.fromEntries(made.map((a) => [a, c.apps[a]])) : {}, did);
-    place(root, page(doc, c, 'profile-view', label, head, toggle,
-      itemsList(doc, feed, c, 'nothing made or done in this snapshot', `profile:${addr}:latest`, 1, null, false, { wallet: addr })));
-    return { groups: groups.length, events: did.length, made: made.length, view: 'latest', rows: feed.length };
-  }
-
-  // by app: each app with its newest rows and a link to the rest
-  const parts = [head, toggle];
-  const pg = pageOf(groups.length, pageNo, GROUP_PAGE);
-  if (!groups.length) parts.push(h(doc, 'p', { class: 'empty' }, 'nothing made or done in this snapshot'));
-  const nav = pager(doc, pg, base, ['view=apps'], ['first', '← back', 'more apps →', 'last'], 'apps');
-  parts.push(nav);
-  let shown = 0;
-  groups.slice(pg.start, pg.end).forEach((g, idx) => {
-    const name = appName(c.apps, g.app);
-    const grouped = groupFeed(g.feed, c.apps);
-    // Groups start collapsed (app name and count in the black header), except the first one.
-    const key = `${lc(addr)}:${g.app}`;
-    const open = openGroups.has(key) ? openGroups.get(key) : idx === 0 && pg.pageNo === 1;
-    const bodyId = `grp-${lc(addr).slice(2, 8)}-${g.app.slice(2, 12)}`;
-    const body = h(doc, 'div', { class: 'group-body', id: bodyId, hidden: open ? null : '' });
-    let built = false;
-    const build = () => {
-      if (built) return; built = true;
-      const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), grouped.slice(0, GROUP_ROWS), c.apps, c.media, c.names, c.now, { view: { wallet: addr, app: g.app } });
-      const rest = grouped.length - GROUP_ROWS;
-      // events counted in the snapshot but not loaded (moved to the wallet's history pages by the group cap)
-      const unread = g.count > (g.events?.length ?? 0) && Boolean(c.olderOf && c.olderOf({ wallet: addr, app: g.app }) != null);
-      body.appendChild(g.feed.length ? ol : h(doc, 'p', { class: 'empty' }, unread ? 'older activity not loaded yet' : 'nothing yet'));
-      body.appendChild(h(doc, 'p', { class: 'quiet group-links' },
-        unread ? link(doc, `${base}?app=${g.app}`, `all events in ${name}`, 'q')
-          : rest > 0 ? link(doc, `${base}?app=${g.app}`, `all ${grouped.length} in ${name}`, 'q') : null,
-        link(doc, `#/app/${g.app}`, `${name} app page`, 'q')));
-    };
-    if (open) { build(); shown += Math.min(GROUP_ROWS, grouped.length); }
-    const gapp = c.apps[g.app] || {};
-    const gsrc = previewOf(g.app, gapp, c.media);
-    const gline = cleanDesc(gapp.description, name, gapp.name, gapp.launchSlug);
-    const btn = h(doc, 'button', { type: 'button', class: 'group-toggle app-row', 'aria-expanded': String(open), 'aria-controls': bodyId },
-      gsrc ? h(doc, 'span', { class: 'shot-sm' }, img(doc, gsrc, '')) : null,
-      h(doc, 'span', { class: 'app-row-body' },
-        h(doc, 'span', { class: 'name nm' }, appIcon(doc, c.apps, g.app), h(doc, 'span', null, name)),
-        gline ? h(doc, 'span', { class: 'line' }, gline) : null),
-      h(doc, 'span', { class: 'count label' }, groupLabel(g)),
-      h(doc, 'span', { class: 'arrow', 'aria-hidden': 'true' }, '▾'));
-    btn.addEventListener?.('click', () => {
-      const now = btn.getAttribute('aria-expanded') !== 'true';
-      if (now) { build(); body.removeAttribute('hidden'); } else body.setAttribute('hidden', '');
-      btn.setAttribute('aria-expanded', String(now));
-      openGroups.set(key, now);
-      globalThis.appcaster?.namesSoon?.();
-    });
-    parts.push(h(doc, 'section', { class: 'group', 'aria-label': name },
-      h(doc, 'h2', { class: 'section-title group-head' }, btn), body));
-  });
-  if (nav) parts.push(pager(doc, pg, base, ['view=apps'], ['first', '← back', 'more apps →', 'last'], 'apps'));
-  place(root, page(doc, c, 'profile-view', label, ...parts));
-  return { groups: groups.length, events: did.length, made: made.length, page: pg.pageNo, pages: pg.pages, shown };
 }
 
 // ---------- people ----------
@@ -1316,15 +1066,36 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
 
 // ---------- router ----------
 
+const PARTS = { apps: () => import('./views-apps.mjs'), site: () => import('./views-site.mjs'), profile: () => import('./views-profile.mjs') };
+const PARTS_READ = {};
+const partFlight = {};
+/** Read one page chunk (apps, site, profile) once; a failed read is asked again on the next visit. */
+export function loadPart(k) {
+  if (PARTS_READ[k]) return Promise.resolve(PARTS_READ[k]);
+  return (partFlight[k] ||= PARTS[k]().then((m) => { PARTS_READ[k] = m; return m; }, (e) => { partFlight[k] = null; throw e; }));
+}
+/** All three page chunks (tests, and a visitor already on one of those pages). */
+export function loadParts() { return Promise.all(Object.keys(PARTS).map(loadPart)); }
 export function route(hash, root, state) {
   const r = parseRoute(hash);
   if (!r || !root) return false;
   const doc = root.ownerDocument;
   if (r.page === 'app') renderApp(root, state, r.addr, r.pageNo, r.tx);
-  else if (r.page === 'profile') renderProfile(root, state, r.addr, r.pageNo, r.app || null, r.view);
+  else if (PARTS[r.page]) {
+    // the apps, site and profile pages are each their own chunk: drawn once it is read
+    const m = PARTS_READ[r.page];
+    if (!m) {
+      const c = ctx(state);
+      if (!root.querySelector?.('.part-wait')) place(root, page(doc, c, 'part-wait', 'loading', h(doc, 'p', { class: 'empty' }, 'loading this page…')));
+      loadPart(r.page).then(() => redrawSoon(), () => {
+        place(root, page(doc, ctx(state), 'part-wait part-failed', 'not loaded', h(doc, 'p', { class: 'empty' }, 'could not load this page'),
+          h(doc, 'div', { class: 'links pad' }, link(doc, String(globalThis.location?.hash || '#/'), 'try again', 'btn'))));
+      });
+    } else if (r.page === 'profile') m.renderProfile(root, state, r.addr, r.pageNo, r.app || null, r.view);
+    else if (r.page === 'apps') m.renderApps(root, state, r.sort, r.filter, r.period, r.all);
+    else m.renderSite(root, state, r.host);
+  }
   else if (r.page === 'people') renderPeople(root, state, r.period, r.who);
-  else if (r.page === 'apps') renderApps(root, state, r.sort, r.filter, r.period, r.all);
-  else if (r.page === 'site') renderSite(root, state, r.host);
   else {
     const c = ctx(state);
     setTitle(doc, 'not found');
@@ -1340,7 +1111,7 @@ export function register(win = globalThis) {
   if (!win) return null;
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   ns.route = route;
-  ns.views = { builderCount, renderApps, appRows, renderApp, renderProfile, renderPeople, rankPeople, rankBuilders, topUsers, ordersOf, profileData, appData, parseRoute, attributedPerson, makerOf, pageOf };
+  ns.views = { builderCount, appRows, renderApp, renderPeople, rankPeople, rankBuilders, topUsers, ordersOf, profileData, appData, parseRoute, attributedPerson, makerOf, pageOf, loadPart, loadParts };
   if (typeof ns.redraw === 'function') { try { ns.redraw(); } catch { /* home redraws on its own */ } }
   return ns;
 }

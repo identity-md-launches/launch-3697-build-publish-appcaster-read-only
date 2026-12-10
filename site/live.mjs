@@ -18,7 +18,7 @@ import { pictureCandidates, looksLikeEnsName } from './names.mjs';
 // Steps 5-6 never throw: a failed mint read leaves that mint without a picture, a missing or
 // failing ens.mjs leaves names out.
 
-import { INTAKE, TOPIC_REQUESTED as T_REQUESTED } from './orders.mjs';
+import { INTAKE, TOPIC_REQUESTED as T_REQUESTED } from './intake-ids.mjs';
 import { keccak256 } from './codec/keccak.mjs';
 import { swarmSnap } from './home.mjs';
 const T_COMPLETED = keccak256('Completed(bytes32,uint8,bytes32,string,bool)');
@@ -31,6 +31,7 @@ export const IPFS_GATEWAY = 'https://imd-ipfs.xyz/ipfs/';
 export const ARWEAVE_GATEWAY = 'https://arweave.net/';
 export const MAX_NAMES = 40;
 export const MAX_MINTS = 24;
+export const MAX_POSTS = 14; // node POSTs one live pass may send
 const ZERO = '0x0000000000000000000000000000000000000000';
 const ADDR = /^0x[0-9a-f]{40}$/;
 const SEL_TOKEN_URI = '0xc87b56dd'; // tokenURI(uint256)
@@ -464,6 +465,12 @@ export async function live(state = {}, opts = {}) {
   const readEv = opts.readEvents || chainReadEvents;
   const getBlk = opts.getBlock || chainGetBlock;
   const known = state.apps && typeof state.apps === 'object' ? state.apps : {};
+  // the node budget of one pass (point 11: under 15 node calls on home): every JSON-RPC POST counts
+  // (rpcStats); the optional reads after the events stop asking once it is spent, and what they did
+  // not read (mint pictures, names, senders) is asked on a later pass
+  const posts0 = rpcStats.posts;
+  const maxPosts = opts.maxPosts ?? MAX_POSTS;
+  const nodeLeft = () => maxPosts - (rpcStats.posts - posts0);
 
   // 1. launches missing from apps.json (throws)
   const apps = await readNewLaunches(known, { fetch: f, api: opts.api || API });
@@ -527,6 +534,7 @@ export async function live(state = {}, opts = {}) {
     const want = [...new Set(events.map((ev) => lower(ev?.tx)).filter((t) => /^0x[0-9a-f]{64}$/.test(t) && !txInfo.has(t)))]
       .slice(0, opts.maxTxs ?? 200);
     await pool(want, 4, async (t) => {
+      if (nodeLeft() <= 3) return; // kept for the Intake read and the mint pictures
       const tx = await rpcCall(rpcUrl, 'eth_getTransactionByHash', [t], f);
       if (tx && typeof tx === 'object') txInfo.set(t, { from: lower(tx.from), to: lower(tx.to) });
     });
@@ -565,7 +573,7 @@ export async function live(state = {}, opts = {}) {
   };
   try {
     let b = Math.max(num(state.swarmTo) ?? (Number(swarmSnap()?.toBlock) || 0), 0) + 1;
-    while (b <= toBlock) {
+    while (b <= toBlock && nodeLeft() > 0) {
       const e = Math.min(toBlock, b + 9999);
       if (!(await readIntake(b, e))) break;
       b = e + 1;
@@ -597,7 +605,8 @@ export async function live(state = {}, opts = {}) {
         try { const r = await f(u); if (r && r.ok) { body = await r.json(); break; } } catch { /* next gateway */ }
       }
       const out = body ? liveResultPicture(body, d) : null;
-      if (out) results[tx] = out;
+      // the picture's width and height before the row is drawn, so its space is reserved (point 3)
+      if (out) { const dim = await (opts.probeDims || probeDims)(out.src); if (dim) { out.w = dim[0]; out.h = dim[1]; } results[tx] = out; }
       else if (!body) pending[tx] = d; // fetch failed: asked again next time
     });
   } catch { /* the row stays a swarm row without its picture until the next read */ }
@@ -614,6 +623,7 @@ export async function live(state = {}, opts = {}) {
     const checked = state.codeChecked instanceof Set ? state.codeChecked : (state.codeChecked = new Set());
     const list = [...cand.keys()].filter((a) => !checked.has(a)).slice(0, 120);
     await pool(list, 4, async (a) => {
+      if (nodeLeft() <= 2) return; // asked on a later pass (not marked checked)
       const c = await rpcCall(rpcUrl, 'eth_getCode', [a, 'latest'], f);
       checked.add(a);
       if (typeof c === 'string' && c !== '0x' && !/^0xef0100/i.test(c)) senders.contracts.push(a); // EIP-7702 wallets stay wallets
@@ -621,6 +631,7 @@ export async function live(state = {}, opts = {}) {
     const txs = [...new Set(senders.contracts.flatMap((a) => [...cand.get(a)]))].slice(0, 150);
     await pool(txs, 4, async (t) => {
       let from = txInfo.get(t)?.from;
+      if (!from && nodeLeft() <= 2) return;
       if (!from) { const tx = await rpcCall(rpcUrl, 'eth_getTransactionByHash', [t], f); from = lower(tx?.from); }
       if (ADDR.test(from)) senders.senders[t] = from;
     });
@@ -635,6 +646,7 @@ export async function live(state = {}, opts = {}) {
     .filter((m) => !have[`mint:${m.app}:${m.id}`])
     .slice(0, opts.maxMints ?? MAX_MINTS);
   await pool(mints, 4, async (m) => {
+    if (nodeLeft() <= 0) return; // read on a later pass
     const got = await mintMedia(m.app, m.id, { rpcUrl, fetch: f });
     if (got) media[`mint:${m.app}:${m.id}`] = got;
   });
@@ -642,7 +654,7 @@ export async function live(state = {}, opts = {}) {
   // 6. ENS names for wallets on screen (never throws)
   const screen = [...events, ...(Array.isArray(state.events) ? state.events : [])];
   const wallets = walletsOnScreen(screen, allApps, opts.maxNames ?? MAX_NAMES, state.names || {});
-  const names = wallets.length ? await readNames(wallets, { rpcUrl, loadEns: opts.loadEns || defaultLoadEns }) : {};
+  const names = wallets.length && nodeLeft() > 0 ? await readNames(wallets, { rpcUrl, loadEns: opts.loadEns || defaultLoadEns }) : {};
 
   state.liveTo = toBlock;
   state.pendingResults = pending;
@@ -663,7 +675,25 @@ export function liveResultPicture(result, { cid, path }) {
     /^image\/(png|jpeg|webp|gif)$/i.test(String(x.mediaType || '')));
   if (!f || !RESULT_URI.test(`ipfs://${cid}/${path}`)) return null;
   const base = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
-  return { src: `${IPFS_GATEWAY}${cid}/${base}${f.path}`, name: String(f.name || f.path.split('/').pop().replace(/\.[a-z]+$/i, '') || 'result').slice(0, 40) };
+  const out = { src: `${IPFS_GATEWAY}${cid}/${base}${f.path}`, name: String(f.name || f.path.split('/').pop().replace(/\.[a-z]+$/i, '') || 'result').slice(0, 40),
+    img: `ipfs://${cid}/${base}${f.path}` };
+  // the job the result answers (its explorer id), so a "the swarm made a picture" row of the same job is dropped
+  if (typeof result.jobId === 'string' && JOB_ID.test(result.jobId)) out.job = result.jobId.toLowerCase();
+  return out;
+}
+const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** An image's natural width and height, read by loading it (the browser keeps it cached for the row); null without a DOM or on failure. */
+export function probeDims(src, timeoutMs = 12000) {
+  const I = globalThis.Image;
+  if (typeof I !== 'function' || typeof src !== 'string') return Promise.resolve(null);
+  return new Promise((res) => {
+    const im = new I(); let done = false;
+    const end = (v) => { if (!done) { done = true; res(v); } };
+    const t = setTimeout(() => end(null), timeoutMs);
+    im.onload = () => { clearTimeout(t); end(im.naturalWidth > 0 && im.naturalHeight > 0 ? [im.naturalWidth, im.naturalHeight] : null); };
+    im.onerror = () => { clearTimeout(t); end(null); };
+    im.decoding = 'async'; im.src = src;
+  });
 }
 
 // ------------------------------------------------------------------ registration
@@ -673,8 +703,9 @@ export function register(win) {
   setRpcBatching(true); // the browser sends its node calls as JSON-RPC batches
   const ns = (win.appcaster = win.appcaster || {});
   ns.rpcStats = rpcStats;
-  ns.live = (state) => {
-    if (!inFlight) inFlight = live(state).finally(() => { inFlight = null; });
+  // the caller's options (maxNames: 0 before the visitor engages) travel with the read
+  ns.live = (state, opts = {}) => {
+    if (!inFlight) inFlight = live(state, opts).finally(() => { inFlight = null; });
     return inFlight;
   };
   // if the snapshot already shows and home.mjs checked for a reader before this loaded, start it now

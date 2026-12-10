@@ -867,12 +867,13 @@ export async function loadOlderSwarm(state, fetchImpl = globalThis.fetch) {
 }
 /** The site and swarm work rows, read after the first items are drawn; then one live sites call. */
 export async function loadSwarmRows(state, draw, fetchImpl = globalThis.fetch) {
-  if (!Array.isArray(state.swarmRows)) {
+  if (!state.swarmMeta) {
+    // the full list (home.json's first-screen rows only stand in for it); no list, no live sites read
     try {
       const r = await fetchImpl('./data/swarm-feed.json');
-      if (r.ok) { const d = await r.json(); state.swarmRows = Array.isArray(d.rows) ? d.rows : []; state.swarmMeta = d; draw(); }
+      if (r.ok) { const d = await r.json(); state.swarmRows = Array.isArray(d.rows) ? d.rows : []; state.swarmMeta = d; draw(); } else return;
     } catch { return; }
-  }
+  } else draw();
   try {
     // the live sites read: its supersededBy chains go into the sites catalogue (apps page, site pages)
     // and into the feed as a first publication and per-day update rows, merged with the built ones
@@ -1244,7 +1245,11 @@ export async function start(root, win = globalThis) {
   };
   let homeShown = STEP; let homeFilter = 'all';
   let viewsFlight = null;
-  const loadViews = () => (viewsFlight ||= import('./views.mjs').then((m) => m, (e) => { viewsFlight = null; throw e; }));
+  let walletOpts = null;
+  const loadViews = () => (viewsFlight ||= import('./views.mjs').then((m) => {
+    import('./wallets.mjs').then((w) => w.setWalletOptions(walletOpts || {})).catch(() => {});
+    return m;
+  }, (e) => { viewsFlight = null; throw e; }));
   // ENS lookups (and the 43 KB ens chunk) wait until the visitor does something or opens another page:
   // the first screen shows the build's verified names (site/names.json) and short addresses
   let engaged = !/^#?\/?(?:\?.*)?$/.test(String(win.location?.hash || ''));
@@ -1607,7 +1612,13 @@ export async function start(root, win = globalThis) {
   // as soon as the catalogue says which app a contract belongs to
   // home.json carries the catalogue (written.json already laid over), so the home page reads that one file
   let cat = null;
-  if (isHome()) cat = (await Promise.all([getData('home.json'), knownFlight, swarmFlight]))[0]?.catalogue || null;
+  if (isHome()) {
+    // the first draw waits for home.json only: its own first-screen site and swarm rows (swarmFirst) stand in
+    // until data/swarm-feed.json is read
+    const d0 = (await Promise.all([getData('home.json'), knownFlight]))[0];
+    cat = d0?.catalogue || null;
+    if (!Array.isArray(state.swarmRows) && Array.isArray(d0?.swarmFirst)) state.swarmRows = d0.swarmFirst;
+  }
   else await knownFlight;
   if (!cat) cat = await getJson(['./data/catalogue.json']);
   catalogueLoaded = Boolean(cat?.apps && typeof cat.apps === 'object' && !Array.isArray(cat.apps));
@@ -1641,7 +1652,8 @@ export async function start(root, win = globalThis) {
   // 'reading' (catching up), 'paused' (window budget used), 'partial' (a read failed),
   // 'live' (read up to the chain head), 'error' (the snapshot itself failed).
   const fetchOpt = win.fetch ? { fetch: win.fetch.bind(win) } : {};
-  import('./wallets.mjs').then((w) => w.setWalletOptions(fetchOpt)).catch(() => {});
+  // the wallet checks belong to the people, app and profile pages: their module loads with those pages, not home
+  walletOpts = fetchOpt;
   let ordersMod = null; let ordersBusy = false;
   const ordersRedraw = () => { if (ready) draw(); };
   const catchUpOrders = async () => {

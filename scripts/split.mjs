@@ -150,7 +150,9 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     for (const [id, t] of Object.entries(await rd('job-titles.json').catch(() => ({})))) if (!titles.has(id) && typeof t === 'string' && t) titles.set(id, t);
     const resultsIn = await rd('results.json').catch(() => ({}));
     const delivered = new Set(Object.values(resultsIn || {}).map((r) => r && r.job).filter((j) => typeof j === 'string'));
-    const sw = sitesIn ? swarmData(sitesIn, slim, appMedia, { icons: iconsIn.icons || {}, shots: iconsIn.shots || {}, titles, delivered }) : null;
+    // a work picture's bytes (sha256) -> the tokenURI image address of the same picture (scripts/pic-alias.mjs)
+    const alias = await rd('pic-alias.json').catch(() => ({}));
+    const sw = sitesIn ? swarmData(sitesIn, slim, appMedia, { icons: iconsIn.icons || {}, shots: iconsIn.shots || {}, titles, delivered, alias }) : null;
     if (sw) {
       // the stored width and height of every large row picture, so its space is reserved before it loads
       const dims = await mediaDims(Object.fromEntries([...sw.feed.rows, ...sw.pages.flat()].filter((r) => r.thumb).map((r, i) => [i, { src: r.thumb }])), site);
@@ -172,7 +174,11 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     F.setFeedMedia(media);
     const planFor = (evs) => F.makePlan(evs, F.mergePeople(F.groupFeed(H.buildFeed(apps, evs), apps), apps));
     const homePlan = planFor(folded.slice(0, PAGE_SIZE));
-    await put('home.json', { ...meta, activity, catalogue: cat, plan: homePlan, events: home, media: mediaFor(home),
+    // the site and swarm work rows the first screen needs (as new as its first 40 events), so the first draw
+    // never waits for data/swarm-feed.json; the full list replaces them once read (the same rows, plus older ones)
+    const firstT = Math.min(...home.slice(0, 40).map((e) => Number(e.time)).filter(Number.isFinite));
+    const swarmFirst = sw && Number.isFinite(firstT) ? sw.feed.rows.filter((r) => (r.t ?? 0) >= firstT).slice(0, 30) : [];
+    await put('home.json', { ...meta, activity, catalogue: cat, plan: homePlan, swarmFirst, events: home, media: mediaFor(home),
       side: { users: people.users.week.slice(0, 5), builders: people.builders.week.slice(0, 5) } });
     for (let n = 1; n < pages; n++) {
       const evs = sorted.slice(n * PAGE_SIZE, (n + 1) * PAGE_SIZE);
@@ -302,7 +308,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
  */
 export function swarmData(src, apps, media, extra = {}) {
   const thumbs = src.thumbs || {};
-  const icons = extra.icons || {}; const shots = extra.shots || {}; const titles = extra.titles || new Map(); const delivered = extra.delivered || new Set();
+  const icons = extra.icons || {}; const shots = extra.shots || {}; const titles = extra.titles || new Map(); const delivered = extra.delivered || new Set(); const alias = extra.alias || {};
   const leads = new Map();
   for (const [a, x] of Object.entries(apps)) if (x?.launchNumber != null && !leads.has(String(x.launchNumber))) leads.set(String(x.launchNumber), a);
   const appHosts = new Set();
@@ -350,7 +356,9 @@ export function swarmData(src, apps, media, extra = {}) {
     // a job whose result was delivered to an app already has its "the swarm painted…" row
     if (w.job && delivered.has(w.job)) continue;
     const k = `${w.orderer}|${w.kind}|${day(w.at)}`;
-    if (!work.has(k)) work.set(k, { id: `work:${k}`, k: w.kind === 'picture' ? 'pic' : 'report', t: w.at, n: 0, orderer: w.orderer, title: w.title, job: w.job, thumb: w.pic ? thumbs[w.pic] || null : null });
+    if (!work.has(k)) work.set(k, { id: `work:${k}`, k: w.kind === 'picture' ? 'pic' : 'report', t: w.at, n: 0, orderer: w.orderer, title: w.title, job: w.job, thumb: w.pic ? thumbs[w.pic] || null : null,
+      // the same picture as a token's: its tokenURI image address (read at build time, matched by the file's sha256)
+      ...(w.pic && typeof alias[w.pic] === 'string' ? { img: alias[w.pic] } : {}) });
     work.get(k).n++;
   }
   rows.push(...work.values());
@@ -360,7 +368,7 @@ export function swarmData(src, apps, media, extra = {}) {
   for (let i = FEED_ROWS; i < rows.length; i += PAGE_SIZE) pages.push(rows.slice(i, i + PAGE_SIZE));
   return {
     list: { readAt: src.readAt, buildBlock: src.buildBlock, counts: src.counts, kinds: src.kinds, sites },
-    feed: { readAt: src.readAt, buildBlock: src.buildBlock, appHosts: [...appHosts], known: sites.map((s) => [s.host, s.name]), rows: rows.slice(0, FEED_ROWS), pages: pages.length, total: rows.length },
+    feed: { readAt: src.readAt, buildBlock: src.buildBlock, appHosts: [...appHosts], known: sites.map((s) => [s.host, s.name, s.n || 1, s.last ?? null]), rows: rows.slice(0, FEED_ROWS), pages: pages.length, total: rows.length },
     pages,
   };
 }

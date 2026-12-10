@@ -16,7 +16,10 @@ export const LIVE_RESULTS = new Map();
 export function addResults(data) {
   for (const [t, r] of Object.entries(data || {})) {
     if (!/^0x[0-9a-f]{64}$/.test(lc(t)) || !r || typeof r.src !== 'string' || !/^https:\/\//.test(r.src)) continue;
-    LIVE_RESULTS.set(lc(t), { src: r.src, name: typeof r.name === 'string' ? r.name.slice(0, 40) : 'result' });
+    const dim = (v) => (Number.isSafeInteger(v) && v > 0 && v < 10000 ? v : null);
+    LIVE_RESULTS.set(lc(t), { src: r.src, name: typeof r.name === 'string' ? r.name.slice(0, 40) : 'result',
+      w: dim(r.w), h: dim(r.h), job: typeof r.job === 'string' && /^[0-9a-f-]{36}$/.test(r.job) ? r.job : null,
+      img: typeof r.img === 'string' && /^ipfs:\/\//.test(r.img) ? r.img : null });
   }
 }
 

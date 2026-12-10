@@ -170,7 +170,8 @@ test('routes: "ordered" view, builders switch; "← all apps" goes to by app', (
   assert.equal(parseRoute('#/people?who=builders&period=month').who, 'builders');
   assert.equal(parseRoute('#/people?who=builders&period=month').period, 'month');
   assert.equal(parseRoute('#/people').who, 'users');
-  const src = readFileSync(new URL('../site/views.mjs', import.meta.url), 'utf8');
+  // the profile page is its own chunk (site/views-profile.mjs)
+  const src = readFileSync(new URL('../site/views-profile.mjs', import.meta.url), 'utf8');
   assert.match(src, /link\(doc, `\$\{base\}\?view=apps`, '← all apps'/);
 });
 
