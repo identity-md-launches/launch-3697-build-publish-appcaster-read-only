@@ -272,7 +272,8 @@ export function pictureKey(g, media) {
   return [...srcs].sort().join('|');
 }
 export function namesParts(actors, max = NAMES_SHOWN) {
-  const shown = actors.slice(0, max);
+  // up to three people are all named; with more, the two newest and "and N more" ("{a}, {b} and 3 more")
+  const shown = actors.length <= max ? actors : actors.slice(0, 2);
   const more = actors.length - shown.length;
   const out = [];
   shown.forEach((a, i) => {
@@ -369,13 +370,14 @@ export function foldPictures(groups) { return groups; }
  */
 export function picKeyOf(g, media) {
   if (!g || g.kind !== 'tx') return null;
-  if (g.who === 'swarm' && !(g.mints || []).length) return canonImg(resultPic(g.tx)?.src) || null;
+  if (g.who === 'swarm' && !(g.mints || []).length) { const r = resultPic(g.tx); return canonImg(r?.img || r?.src) || null; }
   const e = (g.mints || []).find((x) => mintId(x) != null);
   if (!e) return null;
   const m = media?.[`mint:${srcOf(e)}:${mintId(e)}`];
   // scripts/token-images.mjs gives every token of one image address the same cached file, and a painted
   // door the swarm's delivered result file, so the cached file names the picture for the mint and the swarm row alike
-  return m && typeof m === 'object' && typeof m.src === 'string' && m.src ? canonImg(m.src) : null;
+  // the image address the tokenURI names (m.img), so a cached .webp and the live address are one picture
+  return m && typeof m === 'object' && (typeof m.img === 'string' && m.img ? canonImg(m.img) : typeof m.src === 'string' && m.src ? canonImg(m.src) : null) || null;
 }
 export function placePictures(page, all, media) {
   const keys = new Map();
@@ -579,8 +581,16 @@ export function resultFigure(doc, it, name) {
   if (it?.who !== 'swarm') return null;
   const r = resultPic(it.tx);
   if (!r) return null;
-  return h(doc, 'div', { class: 'pics' },
-    h(doc, 'figure', { class: 'pic result-pic' }, img(doc, r.src, `${r.name} the swarm made for ${name}`)));
+  return h(doc, 'div', { class: 'pics' }, sizedFigure(doc, 'pic result-pic', img(doc, r.src, `${r.name} the swarm made for ${name}`), r.w, r.h));
+}
+/** A figure whose picture's space is reserved from its stored width and height before it loads. */
+export function sizedFigure(doc, cls, im, w, hgt) {
+  const ok = Number.isSafeInteger(w) && Number.isSafeInteger(hgt) && w > 0 && hgt > 0;
+  if (ok) { im.setAttribute('width', String(w)); im.setAttribute('height', String(hgt)); }
+  const fig = h(doc, 'figure', { class: cls }, im);
+  // through the CSSOM: the page's CSP (style-src 'self') refuses a style attribute
+  if (ok && fig.style) fig.style.aspectRatio = `${w} / ${hgt}`;
+  return fig;
 }
 
 /** A picture as a 64px square thumbnail (a cached mint picture, or the swarm's result), or null. */
@@ -704,7 +714,7 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
   else if (o) p.appendChild(walletName(doc, o, names));
   if (t.tail) p.appendChild(doc.createTextNode(t.tail));
   let pic = null;
-  if (r.thumb) { const im = img(doc, r.thumb, 'picture the swarm made'); pic = h(doc, 'figure', { class: 'pic shot-pic' }, im); }
+  if (r.thumb) pic = sizedFigure(doc, 'pic shot-pic work-pic', img(doc, r.thumb, 'picture the swarm made'), r.w, r.h);
   return h(doc, 'li', { class: 'item work-row who-swarm', 'data-key': `swarmrow:${r.id}` },
     h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, h(doc, 'p', { class: 'sub' }, when))),
     pic,
@@ -862,4 +872,93 @@ export function moreButton(doc, left, step, more) {
   const b = h(doc, 'button', { type: 'button', class: 'show-more' }, `show ${Math.min(step, left)} more`);
   b.addEventListener?.('click', () => more());
   return h(doc, 'div', { class: 'more-row' }, b);
+}
+
+/**
+ * The grouping worked out at build time (scripts/split.mjs writes `plan` into data/home.json and each
+ * data/app/{lead}.json): plan.tx lists the events (indices into the file's events) that share one
+ * transaction, plan.rows the rows of point 2 (several people, or one person "×N"): each row the index of
+ * one event of each member transaction, newest first. The snapshot's rows are drawn from it as built;
+ * only events read after the build are matched against the same rule (reconcile below).
+ */
+const evKey = (e) => `${lc(e?.tx)}|${num(e?.logIndex) ?? 0}`;
+const PLANNED = new Set(); // event keys a built plan covers
+const PLAN_ROW = new Map(); // event key -> row id
+let planN = 0;
+export function registerPlan(events, plan) {
+  if (!Array.isArray(events) || !plan || !Array.isArray(plan.rows)) return false;
+  for (const e of events) PLANNED.add(evKey(e));
+  for (const u of plan.rows) {
+    if (!Array.isArray(u) || u.length < 2) continue;
+    const id = ++planN;
+    for (const i of u) if (events[i]) PLAN_ROW.set(evKey(events[i]), id);
+  }
+  return true;
+}
+export function resetPlans() { PLANNED.clear(); PLAN_ROW.clear(); planN = 0; }
+/** Build-time: the plan of a file's events, from the same functions the page draws with. */
+export function makePlan(events, groups) {
+  const at = new Map((events || []).map((e, i) => [evKey(e), i]));
+  const idx = (g) => at.get(evKey((g.sources || [g])[0]));
+  const tx = []; const rows = [];
+  for (const g of groups || []) {
+    for (const r of g.merged ? g.rows : [g]) {
+      const s = (r.sources || []).map((x) => at.get(evKey(x))).filter((i) => i != null);
+      if (s.length > 1) tx.push(s);
+    }
+    if (g.merged) { const u = g.rows.map(idx).filter((i) => i != null); if (u.length > 1) rows.push(u); }
+  }
+  return { v: 1, tx, rows };
+}
+/**
+ * Transaction groups (groupFeed's output, newest first) into the rows of point 2: the built plan for the
+ * snapshot's events, the rule of mergePeople for every group the plan does not cover (a newer event joins
+ * an existing row only when the app, the action and the object match within 24 hours, or one person's
+ * identical sentence within an hour). Without a plan it is mergePeople.
+ */
+export function groupPlanned(groups, apps) {
+  const list = groups || [];
+  const covered = (g) => g && g.kind === 'tx' && (g.sources || []).length > 0 && g.sources.every((s) => PLANNED.has(evKey(s)));
+  if (!PLANNED.size || !list.some(covered)) return mergePeople(list, apps);
+  const units = new Map(); // group -> unit {members: [groups]}
+  const byId = new Map();
+  for (const g of list) {
+    if (!covered(g)) continue;
+    const id = PLAN_ROW.get(evKey(g.sources[0]));
+    if (id == null) continue;
+    if (!byId.has(id)) byId.set(id, { members: [] });
+    const u = byId.get(id); u.members.push(g); units.set(g, u);
+  }
+  // groups the plan does not cover, oldest first, each joining the row it matches
+  const rows = []; // [{key, unit}]
+  for (const u of byId.values()) rows.push({ key: actionKey(u.members[0], apps), unit: u });
+  const newest = (u) => Math.max(...u.members.map((m) => num(m.time) ?? 0));
+  const loose = [];
+  for (const g of list) if (!covered(g) && actionKey(g, apps)) loose.push(g);
+  for (const g of [...list].reverse()) if (covered(g) && actionKey(g, apps) && !units.has(g)) rows.push({ key: actionKey(g, apps), unit: null, g });
+  for (const g of loose.reverse()) {
+    const k = actionKey(g, apps); const t = num(g.time) ?? 0;
+    let hit = null;
+    for (const r of rows) {
+      if (r.key !== k) continue;
+      const ms = r.unit ? r.unit.members : [r.g];
+      if (Math.abs(t - Math.max(...ms.map((m) => num(m.time) ?? 0))) > DAY) continue;
+      const actors = new Set([...ms.map((m) => m.actor), g.actor]);
+      if (actors.size < 2 && !(actorText(ms[0]) === actorText(g) && Math.abs(t - newest({ members: ms })) <= HOUR)) continue;
+      hit = r; break;
+    }
+    if (hit) {
+      if (!hit.unit) { hit.unit = { members: [hit.g] }; units.set(hit.g, hit.unit); }
+      hit.unit.members.push(g); units.set(g, hit.unit);
+    } else rows.push({ key: k, unit: null, g });
+  }
+  const out = []; const done = new Set();
+  for (const g of list) {
+    const u = units.get(g);
+    if (!u || u.members.length < 2) { out.push(g); continue; }
+    if (done.has(u)) continue;
+    done.add(u);
+    out.push(peopleRow([...u.members].sort((a, b) => (num(b.time) ?? 0) - (num(a.time) ?? 0) || list.indexOf(a) - list.indexOf(b))));
+  }
+  return out;
 }

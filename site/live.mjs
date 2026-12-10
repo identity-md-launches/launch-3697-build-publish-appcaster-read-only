@@ -642,7 +642,7 @@ export async function live(state = {}, opts = {}) {
   // 6. ENS names for wallets on screen (never throws)
   const screen = [...events, ...(Array.isArray(state.events) ? state.events : [])];
   const wallets = walletsOnScreen(screen, allApps, opts.maxNames ?? MAX_NAMES, state.names || {});
-  const names = await readNames(wallets, { rpcUrl, loadEns: opts.loadEns || defaultLoadEns });
+  const names = wallets.length ? await readNames(wallets, { rpcUrl, loadEns: opts.loadEns || defaultLoadEns }) : {};
 
   state.liveTo = toBlock;
   state.pendingResults = pending;

@@ -2,6 +2,8 @@
 // GET https://api.imd.fun/sites), merged into one list that the apps page, a site's page and the
 // feed all read. No DOM here.
 
+import { markHidden, hideReason } from './site-hide.mjs';
+
 let base = null;        // the built catalogue once read: {sites: [...], ...}
 let failed = false;     // the last read of data/sites.json failed
 let flight = null;
@@ -46,7 +48,9 @@ export function sitesList() {
     out.push({ host: l.host, url: l.url, name: l.name, maker: null, by: null, first: vs[0]?.[1] ?? null, last: vs[vs.length - 1]?.[1] ?? null,
       n: vs.length, walked: true, versions: vs, thumb: null, shot: l.shot, live: true });
   }
-  merged = { ...base, sites: out.sort((a, b) => (b.last ?? 0) - (a.last ?? 0)) };
+  // the hide rule again over built and live sites together (a live version can lift a hidden site,
+  // a live one-version preview is hidden); copies, so the built catalogue keeps its own marks
+  merged = { ...base, sites: markHidden(out.map((s) => ({ ...s }))).sort((a, b) => (b.last ?? 0) - (a.last ?? 0)) };
   return merged;
 }
 
@@ -76,16 +80,31 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
     fresh.get(h).list.push(x);
   }
   const out = [...builtRows];
+  // what the build knows of a site: its favicon and its newest small screenshot (built rows newest first)
+  const builtOf = (h) => {
+    const cat = base?.sites?.find((s) => s.host === h) || null;
+    const rows = builtRows.filter((r) => r && r.host === h).sort((a, b) => (b.t ?? 0) - (a.t ?? 0));
+    const icon = cat?.icon || rows.find((r) => r.icon)?.icon || null;
+    const thumb = rows.find((r) => r.thumb)?.thumb || cat?.thumb || [...(cat?.versions || [])].reverse().find((v) => v[2])?.[2] || null;
+    return { icon, thumb, n: cat?.n ?? null };
+  };
+  // the hide rule for a site the build did not know: one version, the same rule as the build's,
+  // and a label another site already carries with more versions
+  const labels = new Map();
+  for (const [host, nm] of known) { const k = String(nm || '').trim().toLowerCase(); if (k) labels.set(k, host); }
   for (const [h, { head, list }] of fresh) {
     const vs = list.map((x) => [x.jobId, Math.floor(Date.parse(x.namedAt || x.createdAt) / 1000) || null, 0]).sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0));
     const name = known.get(h) || head.label || h.split('.')[0];
     const shot = /^[0-9a-f]{64}$/.test(head.previewHash || '') ? head.previewHash : null;
     live.set(h, { host: h, url: `https://${h}`, name, versions: vs, shot });
-    const base = { host: h, name, url: `https://${h}` };
+    const b0 = builtOf(h);
+    const base = { host: h, name, url: `https://${h}`, ...(b0.icon ? { icon: b0.icon } : {}) };
     let ups = vs;
     if (!known.has(h)) {
       // the first publication (no screenshot in the feed: the full one loads only on the site's page)
-      out.push({ ...base, id: `new:${h}`, k: 'new', t: vs[0][1], maker: null, thumb: null, job: vs[0][0], n: 1 });
+      const dup = labels.get(String(name).trim().toLowerCase());
+      const hide = vs.length === 1 && (hideReason({ name, host: h, n: 1 }) || (dup && dup !== h));
+      out.push({ ...base, id: `new:${h}`, k: 'new', t: vs[0][1], maker: null, thumb: null, job: vs[0][0], n: 1, ...(hide ? { hide: 1 } : {}) });
       ups = vs.slice(1);
     }
     const byDay = new Map();
@@ -95,8 +114,9 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
       const i = out.findIndex((r) => r.id === id);
       if (i >= 0) {
         const r = out[i];
-        out[i] = { ...r, n: r.n > 0 ? r.n + ds.length : 0, t: Math.max(r.t ?? 0, last[1] ?? 0), job: last[0] };
-      } else out.push({ ...base, id, k: 'upd', t: last[1], n: ds.length, thumb: null, job: last[0] });
+        out[i] = { ...r, n: r.n > 0 ? r.n + ds.length : 0, t: Math.max(r.t ?? 0, last[1] ?? 0), job: last[0], icon: r.icon || base.icon, thumb: r.thumb || b0.thumb };
+        if (!out[i].icon) delete out[i].icon;
+      } else out.push({ ...base, id, k: 'upd', t: last[1], n: ds.length, thumb: b0.thumb, job: last[0] });
     }
   }
   if (fresh.size) changed();

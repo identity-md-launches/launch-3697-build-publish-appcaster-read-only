@@ -6,7 +6,7 @@ import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampT
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
-import { groupFeed, mergePeople, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName } from './feed.mjs';
+import { groupFeed, mergePeople, groupPlanned, registerPlan, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 import { addLiveSites } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
@@ -78,7 +78,9 @@ export function resultPic(tx) {
   const t = String(tx ?? '').toLowerCase();
   const r = RESULTS?.[t] ?? LIVE_RESULTS.get(t);
   const src = r && typeof r.src === 'string' ? safeUrl(r.src, { relative: true }) : null;
-  return src ? { src, name: typeof r.name === 'string' ? r.name : 'result' } : null;
+  if (!src) return null;
+  const dim = (v) => (Number.isSafeInteger(v) && v > 0 && v < 10000 ? v : null);
+  return { src, name: typeof r.name === 'string' ? r.name : 'result', img: typeof r.img === 'string' ? r.img : null, w: dim(r.w), h: dim(r.h), job: typeof r.job === 'string' ? r.job : null };
 }
 /**
  * Whether a feed group shows a picture: 'yes' (a swarm result picture or a mint whose picture is
@@ -660,8 +662,10 @@ export function etherscanAddr(a) {
 // The status line every page shows; 'try again' once live data (or the snapshot) failed.
 export function statusBar(doc, st, onRetry) {
   if (!st || !st.text) return null;
-  footStatus(doc, st);
-  if (st.state !== 'error') return null;
+  // one stable slot: the status, and "try again" after a failure, live in the footer line; nothing is
+  // inserted above the feed, so a failed read never moves the rows (the message is never shown twice)
+  footStatus(doc, st, onRetry);
+  if (st.state !== 'error' || doc?.getElementById?.('status-line')) return null;
   const bar = h(doc, 'div', { class: `status page-status ${st.state || ''}`, role: 'status' }, h(doc, 'span', null, String(st.text)));
   if (st.state === 'error' && typeof onRetry === 'function') {
     const b = h(doc, 'button', { type: 'button', class: 'btn retry' }, 'try again');
@@ -674,11 +678,22 @@ export function statusBar(doc, st, onRetry) {
 }
 
 // The small status line at the bottom of every page ("live · snapshot to block …").
-export function footStatus(doc, st) {
+export function footStatus(doc, st, onRetry = null) {
   const el = doc?.getElementById?.('status-line');
   if (!el) return;
   const text = String(st?.text || '');
-  if (el.textContent !== text) el.textContent = text;
+  const retry = st?.state === 'error' && typeof onRetry === 'function';
+  el.retryFn = retry ? onRetry : null;
+  const sig = `${retry ? 1 : 0}|${text}`;
+  if (el.getAttribute?.('data-sig') === sig) return;
+  el.setAttribute?.('data-sig', sig);
+  el.textContent = text;
+  if (retry) {
+    const b = h(doc, 'button', { type: 'button', class: 'btn retry foot-retry' }, 'try again');
+    b.addEventListener?.('click', () => el.retryFn?.());
+    el.appendChild(doc.createTextNode(' '));
+    el.appendChild(b);
+  }
 }
 
 // written.json (contract -> {description, siteUrl, templates}) laid over apps.json.
@@ -754,7 +769,7 @@ export function renderHome(root, opts = {}) {
   const total = appGroups(apps).length;
   let strip = appStrip(doc, ranked, media, total);
   const items = opts.feedItems || buildFeed(apps, events);
-  const all = withSwarmRows(mergePeople(groupFeed(items, apps), apps), opts.swarmRows, apps);
+  const all = withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps);
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
   const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0);
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
@@ -783,7 +798,7 @@ export function renderHome(root, opts = {}) {
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
     // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
     ol.groupSig = groupsSig(feed);
-    ol.regroup = (m) => groupsSig(filterFeed(withSwarmRows(mergePeople(groupFeed(items, apps), apps), opts.swarmRows, apps), filter, apps, m));
+    ol.regroup = (m) => groupsSig(filterFeed(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps), filter, apps, m));
     sec.appendChild(ol);
     const left = feed.length - start - list.length;
     // "show 50 more" counts the rows still hidden as drawn (grouped); "show older" always reads the next page
@@ -815,8 +830,10 @@ export function deliveredWork(r, groups, apps) {
   if (!r || r.k !== 'pic') return false;
   const o = String(r.orderer || '').toLowerCase();
   if (!o || !apps || !apps[o]) return false;
-  const lead = leadOf(apps, o);
-  return (groups || []).some((g) => g && g.kind === 'tx' && g.who === 'swarm' && (g.app === o || g.app === lead) && Math.abs((num(g.time) ?? 0) - (num(r.t) ?? 0)) <= 86400);
+  // the same job only: the work row's explorer job against the job id its delivered result names
+  // (site/results.json "job", read from the result.json at build time); an unmatched picture stays
+  if (r.n > 1 || typeof r.job !== 'string' || !r.job) return false;
+  return (groups || []).some((g) => g && g.kind === 'tx' && g.who === 'swarm' && [g.tx, ...(g.rows || []).map((x) => x?.tx)].some((t) => resultPic(t)?.job === r.job));
 }
 export function withSwarmRows(groups, rows, apps = null) {
   if (!Array.isArray(rows) || !rows.length) return groups;
@@ -900,7 +917,7 @@ export function availableFilters(list, groups, test) {
 export function filterChips(doc, list, on, onPick, label) {
   const box = h(doc, 'div', { class: 'chips', role: 'group', 'aria-label': label });
   for (const f of list) {
-    const b = h(doc, 'button', { type: 'button', class: `chip${f.key === on ? ' on' : ''}`, 'aria-pressed': String(f.key === on) }, f.label);
+    const b = h(doc, 'button', { type: 'button', class: `chip${f.key === on ? ' on' : ''}`, 'aria-pressed': String(f.key === on), 'data-filter': f.key }, f.label);
     b.addEventListener?.('click', () => { if (typeof onPick === 'function') onPick(f.key); });
     box.appendChild(b);
   }
@@ -1043,6 +1060,11 @@ function keepPlace(root, strip, sec, bar) {
   const was = captureFocus(root, oldStrip);
   const oldCards = oldStrip?.querySelector?.('.cards');
   const scrollLeft = oldCards ? oldCards.scrollLeft : 0;
+  // the feed's filter row (one sideways-scrolling row on a phone): its scroll and the focused chip, by its key
+  const oldChips = oldSec?.querySelector?.(':scope > .chips');
+  const chipsLeft = oldChips ? oldChips.scrollLeft : 0;
+  const active = root.ownerDocument?.activeElement;
+  const chipKey = active && oldChips && oldChips.contains?.(active) ? active.getAttribute?.('data-filter') : null;
   if (oldStrip && oldStrip.homeSig === strip.homeSig) strip = oldStrip;
   if (oldSec && oldSec.homeSig === sec.homeSig) {
     // Swap only the status line; the rows are never detached (detaching drops focus).
@@ -1062,7 +1084,15 @@ function keepPlace(root, strip, sec, bar) {
   }
   const cards = strip.querySelector?.('.cards');
   if (cards && cards !== oldCards && scrollLeft) cards.scrollLeft = scrollLeft;
-  const match = restoreFocus(root, was, was?.inStrip ? strip : sec);
+  const chips = sec.querySelector?.(':scope > .chips');
+  if (chips && chips !== oldChips) {
+    if (chipsLeft) chips.scrollLeft = chipsLeft;
+    const on = chips.querySelector?.('[aria-pressed="true"]');
+    const r = on?.getBoundingClientRect?.(); const box = chips.getBoundingClientRect?.();
+    if (r && box && (r.left < box.left || r.right > box.right)) chips.scrollLeft += r.left < box.left ? r.left - box.left - 12 : r.right - box.right + 12;
+    if (chipKey) { const b = chips.querySelector?.(`[data-filter="${chipKey}"]`); if (b) { try { b.focus({ preventScroll: true }); } catch { /* not focusable */ } } }
+  }
+  const match = chipKey ? null : restoreFocus(root, was, was?.inStrip ? strip : sec);
   if (match && was.inStrip && cards) {
     // The same card may have moved: bring it back into the strip's view.
     const card = match.closest?.('.card');
@@ -1215,6 +1245,11 @@ export async function start(root, win = globalThis) {
   let homeShown = STEP; let homeFilter = 'all';
   let viewsFlight = null;
   const loadViews = () => (viewsFlight ||= import('./views.mjs').then((m) => m, (e) => { viewsFlight = null; throw e; }));
+  // ENS lookups (and the 43 KB ens chunk) wait until the visitor does something or opens another page:
+  // the first screen shows the build's verified names (site/names.json) and short addresses
+  let engaged = !/^#?\/?(?:\?.*)?$/.test(String(win.location?.hash || ''));
+  const engage = () => { if (engaged) return; engaged = true; try { namesOnPage(); } catch { /* names stay as built */ } };
+  for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll', 'hashchange']) win.addEventListener?.(ev, engage, { once: true, passive: true });
   const draw = () => { drawPage(); markNav(); namesOnPage(); };
   const markNav = () => {
     const hsh = String(win.location?.hash || '');
@@ -1266,7 +1301,7 @@ export async function start(root, win = globalThis) {
   let visit = 0;
   const settled = (a) => Boolean(ensMod && ensMod.isSettled(a));
   async function namesOnPage() {
-    if (namesBusy || !win.document) return;
+    if (namesBusy || !win.document || (!engaged && !ensMod)) return;
     const doc = win.document;
     const onPage = () => [...new Set(Array.from(doc.querySelectorAll?.('[data-wallet]') || []).map((e) => e.getAttribute('data-wallet')))];
     const want = onPage().filter((a) => isAddress(a) && !settled(a) && !inflightNames.has(a) && !failedNames.has(a));
@@ -1405,6 +1440,7 @@ export async function start(root, win = globalThis) {
       snapshot = d; asOf = num(d.asOf) ?? snapshotTime(d, catalogue); state.snapTo = num(d.toBlock);
       state.loaded = true; state.historyReady = true; state.historyError = false;
     }
+    if (d && d.plan && Array.isArray(d.events)) registerPlan(d.events, d.plan);
     addFile(d); rebuild();
     if (ready) draw();
   }
@@ -1485,7 +1521,7 @@ export async function start(root, win = globalThis) {
       // on success, and only if the underlying snapshot has not changed meanwhile.
       if (!(state.txInfo instanceof Map)) state.txInfo = new Map(); // shared with the read, kept in IndexedDB
       const input = { ...state };
-      const fresh = await live(input);
+      const fresh = await live(input, engaged ? {} : { maxNames: 0 });
       if (readEpoch !== epoch) { refreshNeeded = true; return; }
       if (fresh?.apps && typeof fresh.apps === 'object') newerApps = { ...newerApps, ...fresh.apps };
       const events = Array.isArray(fresh?.events) ? fresh.events.filter((ev) => ev &&

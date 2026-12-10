@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const RPC = process.env.RPC_URL || 'https://rpc.mevblocker.io';
-const GATEWAYS = ['https://ipfs.io/ipfs/', 'https://dweb.link/ipfs/', 'https://w3s.link/ipfs/'];
+const GATEWAYS = ['https://imd-ipfs.xyz/ipfs/', 'https://ipfs.io/ipfs/', 'https://dweb.link/ipfs/', 'https://w3s.link/ipfs/'];
 const APPS = process.argv.slice(2).length ? process.argv.slice(2) : ['0xa6c835f3791bea91820267155e1291b752128376'];
 const mediaFile = resolve(root, 'site/media.json');
 const raw = JSON.parse(await readFile(mediaFile, 'utf8'));

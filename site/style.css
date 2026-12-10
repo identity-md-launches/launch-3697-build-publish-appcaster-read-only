@@ -341,7 +341,7 @@ svg.mark { vertical-align: middle; }
 /* views (app, apps, profile, people) sit in main.home too: they span its columns, centred, 600px wide;
    the app page holds its own 600px feed and 320px side, so it takes both columns' width */
 .home > .view { grid-column: 1 / -1; width: 100%; max-width: var(--feed); margin-left: auto; margin-right: auto; }
-.home > .view.app-view, .home > .view.people-view { max-width: calc(var(--feed) + var(--side) + 24px); }
+.home > .view.app-view, .home > .view.site-view, .home > .view.people-view { max-width: calc(var(--feed) + var(--side) + 24px); }
 @media (min-width: 1100px) {
   .home { grid-template-columns: minmax(0, var(--feed)) var(--side); }
   .home > .side { position: sticky; top: 16px; }
@@ -665,7 +665,11 @@ img.mark { vertical-align: middle; position: relative; top: -1px; }
 .line-row { display: flex; gap: 12px; align-items: center; min-width: 0; }
 .site-thumb { flex: none; display: block; width: 64px; height: 40px; border: 1px solid var(--rule); background: #f2f2f2; overflow: hidden; line-height: 0; }
 .site-thumb img { width: 64px; height: 40px; object-fit: cover; object-position: top; }
-.site-line .sentence { font-size: var(--fs-s); color: var(--ink); }
+/* one line, always: a long name is cut with an ellipsis rather than wrapping the row to two lines */
+.site-line .sentence { font-size: var(--fs-s); color: var(--ink); flex: 1 1 auto; min-width: 0; margin: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.site-line .sentence .site-nm, .site-line .sentence .nm { white-space: nowrap; }
+.site-line .site-name { overflow-wrap: normal; }
 .site-line .site-name { font-size: var(--fs-s); }
 .site-line .when { font: var(--fs-xs)/1.4 var(--mono); color: var(--mute); white-space: nowrap; }
 /* a later row about a picture shown large elsewhere: a 64px thumbnail right of the sentence */
@@ -682,7 +686,7 @@ a.each-line:hover .each-what, a.each-line:focus-visible .each-what { text-decora
 .each-who { flex: none; font-weight: 600; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .each-who .mark { vertical-align: -4px; }
 .each-what { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.each-time { flex: none; margin-left: auto; white-space: nowrap; color: var(--mute); font: var(--fs-xs)/1.4 var(--mono); }
+.each-time { flex: none; margin-left: auto; white-space: nowrap; color: var(--ink); font: var(--fs-s)/1.4 var(--sans); }
 .item .pic img[width][height] { height: auto; }
 
 /* ---------- phone (390px): filter chips scroll sideways in one row; strip cards 150px ---------- */
@@ -708,4 +712,8 @@ a.each-line:hover .each-what, a.each-line:focus-visible .each-what { text-decora
 .site-list-row .name .site-ico { margin-right: 6px; }
 @media (max-width: 680px) { .site-head .shot-lg { width: 100%; } .versions { border-left: 0; border-right: 0; } }
 .app-head.site-head { grid-template-columns: 420px minmax(0, 1fr); }
+/* below 900 wide the facts beside a 420px screenshot would be too narrow: one column */
 @media (max-width: 899px) { .app-head.site-head { grid-template-columns: minmax(0, 1fr); } }
+.app-head.site-head > * { min-width: 0; }
+/* apps page: the period tabs ride in the sort row (two control rows, never three) */
+.chip-rows .chips .tabs { margin: 0 0 0 8px; border-bottom: 0; flex-wrap: wrap; }

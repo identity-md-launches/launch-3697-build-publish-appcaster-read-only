@@ -22,7 +22,7 @@ import {
 import { walletName, appNameMark } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { placePictures } from './feed.mjs';
-import { groupFeed, mergePeople, foldPictures, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
+import { groupFeed, mergePeople, groupPlanned, foldPictures, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
 import { avatar } from './names.mjs';
 import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-store.mjs';
 import { CONTRACT_BLOCK } from './contracts.mjs';
@@ -62,7 +62,7 @@ export function parseRoute(hash) {
   }
   m = s.match(/^\/site\/([a-z0-9][a-z0-9.-]{0,120})$/);
   if (m) return { page: 'site', host: m[1] };
-  if (s === '/apps') return { page: 'apps', sort: ['active', 'new', 'az'].includes(q.sort) ? q.sort : 'active', filter: ['site', 'all', 'sites'].includes(q.filter) ? q.filter : 'apps', period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week', all: q.all === '1' };
+  if (s === '/apps') return { page: 'apps', sort: ['active', 'new', 'az'].includes(q.sort) ? q.sort : null, filter: ['site', 'all', 'sites'].includes(q.filter) ? q.filter : 'apps', period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week', all: q.all === '1' };
   if (s === '/people') return { page: 'people', pageNo, period: PERIODS.some((p) => p.key === q.period) ? q.period : 'week', who: q.who === 'builders' ? 'builders' : 'users' };
   if (/^\/(app|profile)\//.test(s)) return { page: 'bad', what: s.startsWith('/app/') ? 'app' : 'wallet' };
   return null;
@@ -197,7 +197,7 @@ export function byFilter(groups, filter, media) {
 }
 function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge = false, view = null, filter = null) {
   // merge: several people doing the same thing show once (home and app pages; never a profile)
-  let groups = merge ? mergePeople(foldPictures(groupFeed(items, c.apps), c.media), c.apps, c.media) : groupFeed(items, c.apps);
+  let groups = merge ? groupPlanned(groupFeed(items, c.apps), c.apps) : groupFeed(items, c.apps);
   groups = byFilter(groups, filter, c.media);
   const n = shownFor(key);
   // the next older history page this app or wallet still needs (asked before the empty check: a
@@ -213,7 +213,7 @@ function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge
     // A lazy picture can make two neighbours equal: home.mjs asks regroup() after each one
     // resolves and redraws when the grouping changed (place() keeps the unaffected rows).
     ol.groupSig = groupsSig(groups);
-    ol.regroup = (media) => groupsSig(byFilter(merge ? mergePeople(foldPictures(groupFeed(items, c.apps), media), c.apps, media) : groupFeed(items, c.apps), filter, media));
+    ol.regroup = (media) => groupsSig(byFilter(merge ? groupPlanned(groupFeed(items, c.apps), c.apps) : groupFeed(items, c.apps), filter, media));
   }
   const back = start > 0 && base ? h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${pageNo} of the old list · `, link(doc, base, 'back to newest', 'q')) : null;
   const left = groups.length - start - n;
@@ -390,7 +390,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   const d = appData(state, addr);
   // a picture's thumbnail opens its item: draw enough rows to include it, then scroll to it
   if (tx) {
-    const at = mergePeople(groupFeed(d.feed, c.apps), c.apps, c.media).findIndex((g) => (g.sources || []).some((s) => lc(s.tx) === tx) || lc(g.tx) === tx);
+    const at = groupPlanned(groupFeed(d.feed, c.apps), c.apps).findIndex((g) => (g.sources || []).some((s) => lc(s.tx) === tx) || lc(g.tx) === tx);
     const key0 = `app:${addr}:${pageNo}:all`;
     // an older transaction: its history page (data/tx/{xx}.json says which) is read, then this redraws
     if (at < 0 && typeof state.findTx === 'function') state.findTx(tx).then((got) => { if (got) redrawSoon(); });
@@ -427,7 +427,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
         source ? link(doc, source, 'source', 'btn', true) : null)));
   void txUrl;
   // only the filters that would show something; one that empties (a picture read as text) falls back
-  const grouped = d.events ? mergePeople(groupFeed(d.feed, c.apps), c.apps, c.media) : [];
+  const grouped = d.events ? groupPlanned(groupFeed(d.feed, c.apps), c.apps) : [];
   const offered = availableFilters(APP_FILTERS, grouped, (g, k) => byFilter([g], k, c.media).length > 0);
   const filter = offered.some((f) => f.key === appFilter.get(addr)) ? appFilter.get(addr) : 'all';
   const chips = offered.length > 1 ? filterChips(doc, offered, filter, (k) => { appFilter.set(addr, k); redrawSoon(); }, 'feed filter') : null;
@@ -510,7 +510,7 @@ export function appRows(c, period = 'week') {
   }
   return rows;
 }
-export function renderApps(root, state, sort = 'active', filter = 'apps', period = 'week', all = false) {
+export function renderApps(root, state, sort = null, filter = 'apps', period = 'week', all = false) {
   const doc = root.ownerDocument;
   const c = ctx(state);
   setTitle(doc, 'apps');
@@ -524,23 +524,30 @@ export function renderApps(root, state, sort = 'active', filter = 'apps', period
   if (filter === 'site') rows = rows.filter((r) => r.site);
   // sites (data/sites.json, read on this page only): a hosted site linked to no app
   const sd = sitesData();
-  const sitesAll = show === 'all' || show === 'sites' ? (sd?.sites || []).filter((x) => !isOwnSite(x)) : [];
+  // the directory lists every stored site, appcaster's own included (only the feed leaves it out)
+  const sitesAll = show === 'all' || show === 'sites' ? (sd?.sites || []) : [];
   // hidden by default: one-version test / preview / random-id sites and older copies of a shared label
   const hiddenN = sitesAll.filter((x) => x.hide).length;
   const siteRows = sitesAll.filter((x) => all || !x.hide).map((x) => ({ ...x, isSite: true, recent: 0 }));
   if (show === 'sites') rows = [];
-  // sites have no activity count: on "sites" the default order is newest first
-  if (show === 'sites' && sort === 'active') sort = 'new';
+  // no sort in the address: sites newest first, apps and all most active first; a chosen sort is kept
+  // ("most active" on sites orders by the newest update)
+  if (!sort) sort = show === 'sites' ? 'new' : 'active';
   const by = { active: (x, y) => (y.recent - x.recent) || (y.n - x.n), new: (x, y) => (y.n - x.n),
     az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
   rows.sort(by[sort] || by.active);
   if (siteRows.length) {
     const sby = { active: (x, y) => (y.last ?? 0) - (x.last ?? 0), new: (x, y) => (y.first ?? 0) - (x.first ?? 0), az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
     siteRows.sort(sby[sort] || sby.active);
-    rows = sort === 'az' ? [...rows, ...siteRows].sort(by.az) : [...rows, ...siteRows];
+    // newest: apps by launch time and sites by first publication, one list
+    const born = (r) => (r.isSite ? num(r.first) : num(r.app?.launchTime)) ?? 0;
+    rows = sort === 'az' ? [...rows, ...siteRows].sort(by.az)
+      : sort === 'new' ? [...rows, ...siteRows].sort((x, y) => born(y) - born(x) || (y.n ?? 0) - (x.n ?? 0))
+        : [...rows, ...siteRows];
   }
   const href = (so, fi, pe = per.key, al = false) => {
-    const q = [so !== 'active' && !(fi === 'sites' && so === 'new') ? `sort=${so}` : null, fi !== 'apps' ? `filter=${fi}` : null,
+    // the sort each list falls back to is left out of the address; any other is written
+    const q = [so !== (fi === 'sites' ? 'new' : 'active') ? `sort=${so}` : null, fi !== 'apps' ? `filter=${fi}` : null,
       so === 'active' && fi !== 'sites' && pe !== 'week' ? `period=${pe}` : null, al ? 'all=1' : null].filter(Boolean);
     return q.length ? `#/apps?${q.join('&')}` : '#/apps';
   };
@@ -558,9 +565,10 @@ export function renderApps(root, state, sort = 'active', filter = 'apps', period
   const list = h(doc, 'ol', { class: 'app-rows' }, ...rows.slice(0, n).map((r) => (r.isSite ? siteRow(doc, c, r, mixed) : appRow(doc, c, { ...r, when }, mixed))));
   // the header counts follow the view
   const weekAgo = c.now - WEEK_S;
-  const updated = (sd?.sites || []).filter((x) => !isOwnSite(x) && (x.last ?? 0) >= weekAgo).length;
+  // updated: a version after the first publication, within the week (a first publication is not an update)
+  const updated = (sd?.sites || []).filter((x) => (x.n || 1) > 1 && (x.last ?? 0) > (x.first ?? 0) && (x.last ?? 0) >= weekAgo).length;
   const appCount = `${plural(total, 'app')} on Ethereum · ${plural(appRows(c, per.key).filter((r) => r.recent).length, 'app')} active ${when}`;
-  const siteCount = sd ? `${plural(sitesAll.length || (sd.sites || []).filter((x) => !isOwnSite(x)).length, 'site')} · ${updated} updated this week` : 'reading the sites list…';
+  const siteCount = sd ? `${plural(sitesAll.length || (sd.sites || []).length, 'site')} · ${updated} updated this week` : 'reading the sites list…';
   const counts = show === 'sites' ? siteCount : show === 'all' ? `${appCount}${sd ? ` · ${siteCount}` : ''}` : appCount;
   const showAll = !all && hiddenN > 0 ? h(doc, 'p', { class: 'quiet pad show-all' },
     link(doc, href(sort, filter, per.key, true), `show all ${plural(sitesAll.length, 'site')}`, 'q')) : null;
@@ -570,8 +578,8 @@ export function renderApps(root, state, sort = 'active', filter = 'apps', period
       h(doc, 'p', { class: 'label counts' }, counts))),
     h(doc, 'div', { class: 'chip-rows' },
       tabs('show', [['apps', 'apps'], ['sites', 'sites'], ['all', 'all']], show, (k) => href(k === 'sites' && sort === 'active' ? 'new' : sort, k)),
-      tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter))),
-    periodTabs,
+      // the period tabs sit in the sort row, so there are only ever two control rows
+      (() => { const t = tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter)); if (periodTabs) t.appendChild(periodTabs); return t; })()),
     (show === 'sites' || show === 'all') && !sd && !rows.length ? sitesPending(doc) : rows.length ? list : h(doc, 'p', { class: 'empty' }, show === 'sites' ? 'no sites like that' : 'no apps like that'),
     show === 'all' && !sd && rows.length ? sitesPending(doc) : null,
     moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }),

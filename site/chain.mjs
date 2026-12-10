@@ -77,7 +77,8 @@ async function flush(rpcUrl) {
   rpcStats.posts++;
   let res;
   try {
-    res = await q.fetchImpl(rpcUrl, {
+    const f = q.fetchImpl; // called bare: window.fetch refuses a receiver other than window
+    res = await f(rpcUrl, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(calls.map((c) => ({ jsonrpc: '2.0', id: c.id, method: c.method, params: c.params }))),
     });
