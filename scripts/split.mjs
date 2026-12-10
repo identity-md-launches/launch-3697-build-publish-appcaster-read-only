@@ -223,7 +223,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
         });
       }
       const forms = V.sentenceForms(state, g.lead, d.feed);
-      const week = d.feed.filter((e) => e.kind === 'event' && (H.num(e.time) ?? 0) >= asOf - WEEK).length;
+      const week = d.feed.filter((e) => e.kind === 'event' && (H.num(e.time) ?? 0) >= asOf - WEEK && !H.isTradeEvent(e, apps)).length; // plain trades never count
       const keep = idx.slice(0, PAGE_SIZE).map((i) => sorted[i]);
       const older = [...new Set(idx.slice(PAGE_SIZE).map((i) => pageOf.get(i)))].sort((x, y) => x - y);
       await put(`app/${g.lead}.json`, { ...meta, app: g.lead, stats: { events: d.events, mints: d.mints, people: d.people, week },

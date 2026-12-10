@@ -50,10 +50,12 @@ function argPart(v, apps) {
 // The media the feed is drawn with (fillList sets it): a token's own name can carry its printed number.
 let FEED_MEDIA = null;
 export function setFeedMedia(m) { FEED_MEDIA = m && typeof m === 'object' ? m : null; }
-/** The issue number printed on the issue's token ("The IMD Daily | Issue #49 | …" for issue id 48): from the
- * token's own name (cached media, or site/feed-tables.json built from it), else the offset the nearest issue token
- * of the same app prints. An app with no issue tokens of its own that names an issue (a paper route delivering
- * The IMD Daily) uses the issue tokens of the app that prints issue numbers, so every row says one number. */
+/** The issue number printed on the issue's token ("The IMD Daily | Issue #49 | …" for issue id 48): only from that
+ * token's own name (cached media, read live, or site/feed-tables.json built by scripts/issue-names.mjs from every
+ * issue the snapshot names). Nothing is inferred from a neighbouring issue: an issue whose name is not known yet
+ * is read live (setIssueReader) and, until then or when its name prints no number, the row shows the event's
+ * issue id. An app with no issue tokens of its own that names an issue (a paper route delivering The IMD Daily)
+ * uses the issue tokens of the app that prints issue numbers, so every row says one number. */
 const ISSUE_RE = /\bIssue\s*(?:#|no\.?)\s*(\d+)/i;
 const ISSUE_CACHE = new WeakMap();
 function issueTable(media) {
@@ -68,20 +70,32 @@ function issueTable(media) {
   if (media) ISSUE_CACHE.set(media, t);
   return t;
 }
+/** The issue number a token's own name prints, or null. */
+export function issueFromName(text) {
+  const n = typeof text === 'string' ? ISSUE_RE.exec(text.split('\n')[0])?.[1] : null;
+  return n ? Number(n) : null;
+}
+// (app, issue id) -> asked: an issue whose name is not in the table is read once, live (home.mjs start)
+let ISSUE_READER = null; const ISSUE_ASKED = new Set();
+export function setIssueReader(fn) { ISSUE_READER = typeof fn === 'function' ? fn : null; }
+/** Forget a media object's cached table (a token name was read live into it). */
+export function issueMediaChanged(media) { if (media) ISSUE_CACHE.delete(media); }
+function issueOwner(t, app) {
+  const own = app ? t[lc(app)] : null;
+  if (own && Object.keys(own).length) return [lc(app), own];
+  const best = Object.entries(t).sort((x, y) => Object.keys(y[1]).length - Object.keys(x[1]).length)[0];
+  return best || [null, null];
+}
 export function printedIssue(issueId, media = FEED_MEDIA, app = null) {
   const id = String(issueId);
   if (!/^\d+$/.test(id)) return null;
   const t = issueTable(media && typeof media === 'object' ? media : null);
-  let own = app ? t[lc(app)] : null;
-  if (!own || !Object.keys(own).length) own = Object.values(t).sort((x, y) => Object.keys(y).length - Object.keys(x).length)[0] || null;
+  const [owner, own] = issueOwner(t, app);
   if (!own) return null;
   if (own[id] != null) return String(own[id]);
-  let best = null;
-  for (const k of Object.keys(own)) {
-    const d = Math.abs(Number(k) - Number(id));
-    if (best == null || d < best[0]) best = [d, Number(own[k]) - Number(k)];
-  }
-  return best ? String(Number(id) + best[1]) : null;
+  const k = `${owner}:${id}`;
+  if (ISSUE_READER && !ISSUE_ASKED.has(k)) { ISSUE_ASKED.add(k); try { ISSUE_READER(owner, id); } catch { /* the row keeps the issue id */ } }
+  return null;
 }
 export function templateParts(tpl, ev, apps) {
   if (typeof tpl !== 'string' || !tpl) return null;
@@ -697,8 +711,11 @@ export function swarmRowText(r, now) {
   // n: 0 = the day of the update is known, the number of updates that day is not
   if (r.k === 'upd') {
     // what changed: the titles of that day's jobs (as the site page lists them), each cut at its first full stop or 40 characters
-    const ts = [...new Set((Array.isArray(r.jt) ? r.jt : []).map(cutTitle).filter(Boolean))];
-    const what = ts.length ? `: ${ts.slice(0, 3).join(' · ')}${ts.length > 3 ? ` and ${ts.length - 3} more` : ''}` : '';
+    // one title per job (two jobs with the same title are two updates); the remainder counts that day's jobs
+    const ts = (Array.isArray(r.jt) ? r.jt : []).map(cutTitle).filter(Boolean);
+    const jobs = Math.max(ts.length, Number(r.n) > 0 ? Number(r.n) : 0);
+    const shown = ts.slice(0, 3);
+    const what = shown.length ? `: ${shown.join(' · ')}${jobs > shown.length ? ` and ${jobs - shown.length} more` : ''}` : '';
     return { lead: null, text: ` was updated${r.n > 1 ? ` ${r.n} times` : ''}${dayWords(r.t, now)}${what}` };
   }
   if (r.k === 'pic') return { lead: null, text: `the swarm made ${plural(r.n, 'picture')} for `, who: r.orderer, tail: day };

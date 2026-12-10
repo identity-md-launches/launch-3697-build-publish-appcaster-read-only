@@ -7,7 +7,19 @@ import { markHidden } from './site-hide.mjs';
 let base = null;        // the built catalogue once read: {sites: [...], ...}
 let failed = false;     // the last read of data/sites.json failed
 let flight = null;
-let live = new Map();   // host -> {host, url, name, versions: [[job, at, 0]], shot}
+let live = new Map();   // host -> {host, url, name, versions: [[job, at, 0, title?]], shot}
+// job id -> title (plain text) of a version read live: the job's public record (GET https://api.imd.fun/jobs/{id}, its objective)
+const TITLES = new Map();
+/** Remember a live version's job title (whitespace collapsed, at most 120 characters, plain text). */
+export function setJobTitle(id, t) {
+  const s = Array.from(String(t ?? '').replace(/\s+/g, ' ').trim()).slice(0, 120).join('');
+  if (id && s) TITLES.set(String(id), s);
+}
+/** The live versions whose job title is not known yet (newest first). */
+export function untitledLiveJobs() {
+  return [...live.values()].flatMap((l) => l.versions).filter((v) => v[0] && !TITLES.has(v[0])).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)).map((v) => v[0]);
+}
+
 let merged = null;
 const listeners = new Set();
 export function onSites(fn) { listeners.add(fn); }
@@ -71,6 +83,7 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
   const appHosts = new Set(meta.appHosts || []);
   const known = new Map((meta.known || []).map((k) => [k[0], k[1]]));
   const buildBlock = Number(meta.buildBlock) || 0;
+  for (const [id, t] of Object.entries(meta.titles || {})) setJobTitle(id, t);
   const fresh = new Map(); // head host -> rows newer than the build
   for (const x of rows) {
     const head = headOf(x); const h = hostOf(head.url);
@@ -89,7 +102,7 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
     return { icon, thumb, n: cat?.n ?? null };
   };
   for (const [h, { head, list }] of fresh) {
-    const vs = list.map((x) => [x.jobId, Math.floor(Date.parse(x.namedAt || x.createdAt) / 1000) || null, 0]).sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0));
+    const vs = list.map((x) => { const v = [x.jobId, Math.floor(Date.parse(x.namedAt || x.createdAt) / 1000) || null, 0]; if (TITLES.has(x.jobId)) v.push(TITLES.get(x.jobId)); return v; }).sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0));
     const name = known.get(h) || head.label || h.split('.')[0];
     const shot = /^[0-9a-f]{64}$/.test(head.previewHash || '') ? head.previewHash : null;
     live.set(h, { host: h, url: `https://${h}`, name, versions: vs, shot });
@@ -110,9 +123,12 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
       const i = out.findIndex((r) => r.id === id);
       if (i >= 0) {
         const r = out[i];
-        out[i] = { ...r, n: r.n > 0 ? r.n + ds.length : 0, t: Math.max(r.t ?? 0, last[1] ?? 0), job: last[0], icon: r.icon || base.icon, thumb: r.thumb || b0.thumb };
+        // the day's titles: the built ones, then each live job's own (lj keeps the live jobs, so titles read later are added)
+        const bjt = Array.isArray(r.bjt) ? r.bjt : (Array.isArray(r.jt) ? r.jt : []);
+        const lj = [...(Array.isArray(r.lj) ? r.lj : []), ...ds.map((v) => v[0])];
+        out[i] = { ...r, n: r.n > 0 ? r.n + ds.length : 0, t: Math.max(r.t ?? 0, last[1] ?? 0), job: last[0], icon: r.icon || base.icon, thumb: r.thumb || b0.thumb, bjt, lj, jt: dayTitles(bjt, lj) };
         if (!out[i].icon) delete out[i].icon;
-      } else out.push({ ...base, id, k: 'upd', t: last[1], n: ds.length, thumb: b0.thumb, job: last[0] });
+      } else { const lj = ds.map((v) => v[0]); out.push({ ...base, id, k: 'upd', t: last[1], n: ds.length, thumb: b0.thumb, job: last[0], bjt: [], lj, jt: dayTitles([], lj) }); }
     }
   }
   // one visibility for the "new sites" box and Apps → Sites: the hide rule over the built and live sites
@@ -148,5 +164,26 @@ export function mergedHidden(knownList) {
   return new Map(markHidden([...all.values()]).map((s) => [s.host, !!s.hide]));
 }
 
+const dayTitles = (bjt, lj) => [...bjt, ...lj.map((j) => TITLES.get(j)).filter(Boolean)];
+/**
+ * Job titles read after the live merge: each live version keeps its title (the site page's
+ * "{date} · {job title}") and each update row its day's titles again. Returns the rows (new objects where changed).
+ */
+export function applyJobTitles(rows) {
+  let touched = false;
+  for (const l of live.values()) {
+    l.versions = l.versions.map((v) => { if (v[3] || !TITLES.has(v[0])) return v; touched = true; return [v[0], v[1], v[2], TITLES.get(v[0])]; });
+  }
+  const out = (rows || []).map((r) => {
+    if (!r || !Array.isArray(r.lj) || !r.lj.length) return r;
+    const jt = dayTitles(Array.isArray(r.bjt) ? r.bjt : [], r.lj);
+    if (Array.isArray(r.jt) && r.jt.length === jt.length && r.jt.every((t, i) => t === jt[i])) return r;
+    touched = true;
+    return { ...r, jt };
+  });
+  if (touched) changed();
+  return out;
+}
+
 /** For tests. */
-export function resetSites() { base = null; failed = false; flight = null; live = new Map(); merged = null; }
+export function resetSites() { base = null; failed = false; flight = null; live = new Map(); merged = null; TITLES.clear(); }

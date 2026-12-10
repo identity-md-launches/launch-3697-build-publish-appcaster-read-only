@@ -304,7 +304,7 @@ export function appData(state, addr) {
     // counts from the build (every event of the app), plus what the live read added since
     const fresh = events.filter((e) => newer(c, e));
     return { app, feed, events: p.events + fresh.length, launches: feed.length - events.length, contracts: group ? group.contracts : [a],
-      mints: p.mints + fresh.filter(isMint).length, people: p.people, week: p.week + fresh.length,
+      mints: p.mints + fresh.filter(isMint).length, people: p.people, week: p.week + fresh.filter((e) => !isTradeEvent(e, c.apps)).length, // plain trades never count
       maker: makerOf(app) || (group ? group.contracts.map((k) => makerOf(c.apps[k])).find(Boolean) : null) || null };
   }
   return {
@@ -364,6 +364,7 @@ export function sentenceForms(c, addr, feed) {
   const written = new Set(feed.filter((e) => e.kind === 'event' && !isMint(e) && tplOf(e)).map((e) => lc(e.tx)));
   for (const e of feed) {
     if (e.kind !== 'event' || (num(e.time) ?? 0) < c.now - WEEK_S) continue;
+    if (isTradeEvent(e, c.apps)) continue; // a plain token trade is not counted in "N this week"
     if (isMint(e) && written.has(lc(e.tx))) continue; // "opened a door and took its picture" already says it
     const key = isMint(e) ? '#mint' : `${srcOf(e)}:${e.event}`;
     if (!isMint(e)) { if (!tplOf(e)) continue; tpl[key] = tplOf(e); }
@@ -419,7 +420,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   const source = safeUrl(app.sourceRepoUrl) || (num(app.launchNumber) != null && /^[a-z0-9-]+$/.test(String(app.launchSlug || ''))
     ? `https://github.com/identity-md-launches/launch-${num(app.launchNumber)}-${app.launchSlug}` : null);
   const line = cleanDesc(app.description, name, app.name, app.launchSlug);
-  const week = d.week ?? d.feed.filter((e) => e.kind === 'event' && (num(e.time) ?? 0) >= c.now - WEEK_S).length;
+  const week = d.week ?? d.feed.filter((e) => e.kind === 'event' && (num(e.time) ?? 0) >= c.now - WEEK_S && !isTradeEvent(e, c.apps)).length;
   const facts = [
     plural(d.events, 'event'),
     week ? `${week} this week` : null,
@@ -799,7 +800,7 @@ export function orderedView(doc, c, addr, made, ordered0) {
     out.push(h(doc, 'h2', { class: 'section-title' }, 'apps made'),
       h(doc, 'ul', { class: 'made-cards' }, ...made.map((a) => appCard(doc, {
         addr: a, app: c.apps[a], name: launchTitle(c.apps, a, num(c.apps[a]?.launchNumber)),
-        recent: c.events.filter((e) => lc(e?.app) === a && (num(e.time) ?? 0) >= week && !HIDDEN_EV.includes(e.event)).length,
+        recent: c.events.filter((e) => lc(e?.app) === a && (num(e.time) ?? 0) >= week && !HIDDEN_EV.includes(e.event) && !isTradeEvent(e, c.apps)).length,
       }, c.media))));
   }
   if (made.length && ordered && !ordered.length && c.ordersStatus === 'live') return out;

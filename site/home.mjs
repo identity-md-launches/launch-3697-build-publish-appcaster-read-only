@@ -6,9 +6,9 @@ import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampT
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
-import { groupFeed, mergePeople, groupPlanned, registerPlan, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName } from './feed.mjs';
+import { groupFeed, mergePeople, groupPlanned, registerPlan, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged } from './feed.mjs';
 import { setupSearch } from './search.mjs';
-import { addLiveSites } from './sites-store.mjs';
+import { addLiveSites, untitledLiveJobs, setJobTitle, applyJobTitles } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
 import { setContracts } from './contracts.mjs';
 import RESULTS from './results.json' with { type: 'json' };
@@ -448,12 +448,13 @@ export function validFirstScreen(first, apps) {
 }
 
 // Exact rolling weekly counts without including old feed rows in the preview.
-export function previewActivity(first, newer, now) {
+export function previewActivity(first, newer, now, apps = null) {
   const counts = {};
   for (const [a, times] of Object.entries(first.activity)) {
     for (const [t, n] of times) if (t >= now - WEEK && t <= now + 3600) counts[a] = (counts[a] || 0) + n;
   }
   for (const ev of visibleEvents(newer)) {
+    if (apps && isTradeEvent(ev, apps)) continue; // a plain token trade never moves an app up the strip
     const t = num(ev.time); const a = ev.app.toLowerCase();
     if (t != null && t >= now - WEEK && t <= now + 3600) counts[a] = (counts[a] || 0) + 1;
   }
@@ -589,11 +590,14 @@ export function recheckMint(fig, app, key, m, got, label, ctx = {}) {
   const delivered = [...LIVE_RESULTS.values()].some((r) => r && canonImg(r.src) === c);
   const stale = m?.img ? canonImg(m.img) !== c : (set.size >= 2 || delivered);
   if (!stale) return false;
-  const now = { ...got, img: got.src };
+  // the new picture keeps the size known for it (the cached record's stored size; else the contract's
+  // stored size through fillMint's app), so the row holds its height while the new image loads
+  const sized = Number(got.w) > 0 && Number(got.h) > 0 ? {} : Number(m?.w) > 0 && Number(m?.h) > 0 ? { w: Number(m.w), h: Number(m.h) } : {};
+  const now = { ...got, ...sized, img: got.src };
   for (const [kk, e] of set) {
     if (e.done) continue;
     e.done = true;
-    fillMint(e.fig, now, { label: e.label });
+    fillMint(e.fig, now, { label: e.label, app });
     if (typeof e.ctx.onMedia === 'function') e.ctx.onMedia(kk, now);
   }
   return true;
@@ -777,7 +781,9 @@ export function renderHome(root, opts = {}) {
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
   // A legacy "#/?page=N" link starts at the group that held that old page's first row.
   const start = legacyStart(items, feed, opts.startPage);
-  const list = placePictures(feed.slice(start, start + shown), feed, media);
+  // the page as shown (a legacy "#/?page=N" slice too) keeps upkeep below its first three rows
+  const placed = placePictures(feed.slice(start, start + shown), feed, media);
+  const list = filter === 'all' ? upkeepBelowHead(placed) : placed;
   let sec = h(doc, 'section', { class: 'feed', 'aria-labelledby': 'feed-title' });
   const bar = statusBar(doc, opts.status, opts.onRetry);
   if (bar) sec.appendChild(bar);
@@ -831,11 +837,17 @@ export function deliveredWork(r, groups, apps) {
   // a row from an app's own delivery shows the same job or the same result picture: the work row goes
   const base = (u) => String(u || '').split(/[?#]/)[0].split('/').pop().replace(/\.[a-z0-9]+$/i, '').toLowerCase();
   const jobs = new Set([r.job, ...(Array.isArray(r.jobs) ? r.jobs : [])].filter((j) => typeof j === 'string' && j));
-  const pic = r.thumb ? base(r.thumb) : null;
+  // the same picture: one canonical image address (ipfs://cid/p and any gateway's /ipfs/cid/p are one), or the
+  // same build-time copy (files named by their content hash; a plain name like print.png alone proves nothing)
+  const img = canonImg(r.img || null);
+  const hashed = (u) => { const b = base(u); return /^[0-9a-f]{12,}$/.test(b) ? b : null; };
+  const pic = r.thumb ? hashed(r.thumb) : null;
   return (groups || []).some((g) => g && g.kind === 'tx' && [g.tx, ...(g.rows || []).map((x) => x?.tx)].some((t) => {
     const rp = t ? resultPic(t) : null;
     if (!rp) return false;
-    return (rp.job && jobs.has(rp.job)) || (pic && base(rp.src) === pic);
+    if (rp.job && jobs.has(rp.job)) return true;
+    if (img && (canonImg(rp.img) === img || canonImg(rp.src) === img)) return true;
+    return Boolean(pic && hashed(rp.src) === pic);
   }));
 }
 export function withSwarmRows(groups, rows, apps = null) {
@@ -886,7 +898,36 @@ export async function loadSwarmRows(state, draw, fetchImpl = globalThis.fetch) {
     const before = state.swarmRows;
     state.swarmRows = addLiveSites(live, state.swarmMeta || {}, state.swarmRows || []);
     if (state.swarmRows.length !== before.length || state.swarmRows.some((r, i) => r !== before[i])) draw();
+    await readLiveTitles(state, draw, fetchImpl);
   } catch { /* the built rows stay */ }
+}
+/**
+ * What a live update changed: each live version's job title from its public record (GET
+ * https://api.imd.fun/jobs/{id}, its objective, plain text), at most 12, two at a time; a 429 or a
+ * failure stops the reads and the rows keep the titles they have.
+ */
+export async function readLiveTitles(state, draw, fetchImpl = globalThis.fetch, max = 12) {
+  const ids = untitledLiveJobs().filter((id) => /^[0-9a-f-]{36}$/.test(id)).slice(0, max);
+  if (!ids.length) return 0;
+  let stop = false; let read = 0; let at = 0;
+  const one = async () => {
+    while (!stop && at < ids.length) {
+      const id = ids[at++];
+      try {
+        const r = await fetchImpl(`https://api.imd.fun/jobs/${id}`);
+        if (!r.ok) { if (r.status === 429) stop = true; continue; }
+        const j = await r.json();
+        const t = typeof j?.objective === 'string' ? j.objective : typeof j?.title === 'string' ? j.title : '';
+        if (t.trim()) { setJobTitle(id, t); read++; }
+      } catch { stop = true; }
+    }
+  };
+  await Promise.all([one(), one()]);
+  if (!read) return 0;
+  const before = state.swarmRows;
+  state.swarmRows = applyJobTitles(state.swarmRows || []);
+  if (state.swarmRows.some((r, i) => r !== before[i])) draw();
+  return read;
 }
 
 /** "show older": the next page of history (data/page/{n}.json), fetched only on this click. */
@@ -940,9 +981,14 @@ export function everythingFeed(groups, apps) {
     }
     out.push(g);
   }
+  return upkeepBelowHead(out);
+}
+/** Upkeep rows never among the first UPKEEP_HEAD rows of a list (a page, a legacy page slice): they wait below the third content row, in order. */
+export function upkeepBelowHead(list) {
+  const out = list || [];
   const head = []; const held = []; let i = 0;
   while (i < out.length && head.length < UPKEEP_HEAD) { (out[i].kind === 'upkeep' ? held : head).push(out[i]); i++; }
-  return [...head, ...held, ...out.slice(i)];
+  return held.length ? [...head, ...held, ...out.slice(i)] : out;
 }
 /** Events that count toward activity and rankings: visible, and not a plain token trade. */
 export const countable = (apps, events) => visibleEvents(events).filter((e) => !isTradeEvent(e, apps));
@@ -999,7 +1045,11 @@ export function homeSide(doc, state, apps, media, names, now) {
         h(doc, 'span', { class: 'rank label' }, String(i + 1)),
         h(doc, 'span', { class: 'nm' }, avatarMark(doc, r.addr), walletLink(doc, r.addr, names, 'name')),
         h(doc, 'span', { class: 'count label' }, sideWho === 'builders' ? v.builderCount(r) : `${r.count} ${r.count === 1 ? 'event' : 'events'}`)))));
-    } else box.appendChild(h(doc, 'p', { class: 'empty' }, ranked ? 'no one yet this week' : 'reading…'));
+    } else {
+      // no ranking read yet (a direct visit to the apps or sites list reads home.json after drawing): not an empty week
+      const read = Boolean(side || state.pre?.people || state.pre?.home);
+      box.appendChild(h(doc, 'p', { class: 'empty' }, ranked && read ? 'no one yet this week' : 'reading…'));
+    }
     box.appendChild(link(doc, sideWho === 'builders' ? '#/people?who=builders' : '#/people', 'all people →', 'box-link'));
     aside.appendChild(box);
   }
@@ -1322,6 +1372,8 @@ export async function start(root, win = globalThis) {
     {
       const need = routeFile();
       if (need && !need.ready) { loadRoute(need.rel); if (pre.failed.has(need.rel)) waiting('could not load this page', true); else waiting('loading this page…'); return; }
+      // the apps and sites lists show home's boxes: the week's ranking comes from home.json, read after the list is drawn
+      if (need && need.rel === 'apps.json' && !pre.home && !pre.people && !pre.failed.has('home.json')) loadRoute('home.json');
     }
     const hash = String(win.location?.hash || '');
     const route = cur().route;
@@ -1340,7 +1392,7 @@ export async function start(root, win = globalThis) {
       const floor = homeFloor();
       const items = buildFeed(state.apps, state.events).filter((i) => floor == null || (i.block != null && i.block >= floor));
       homeCount = items.length;
-      partial = { activity: previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now), feedItems: items,
+      partial = { activity: previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now, state.apps), feedItems: items,
         hasOlder: nextHomePage() != null };
     }
     renderHome(root, { ...state, ...partial, state, filter: homeFilter, onFilter: (k) => { homeFilter = k; homeShown = STEP; draw(); },
@@ -1648,6 +1700,18 @@ export async function start(root, win = globalThis) {
       },
     }));
   }
+  // an issue a row names whose token name is not in feed-tables.json (published since the build): its own
+  // tokenURI is read once and the rows are drawn again with the number its name prints (feed.mjs printedIssue)
+  let issueTimer = null;
+  setIssueReader((app, id) => {
+    if (!defaultLoader || typeof defaultLoader.get !== 'function') return;
+    defaultLoader.get(app, id).then((got) => {
+      if (issueFromName(got?.text) == null) return;
+      issueMediaChanged(state.media);
+      if (issueTimer || typeof win.setTimeout !== 'function') return;
+      issueTimer = win.setTimeout(() => { issueTimer = null; if (ready) draw(); }, 150);
+    }, () => {});
+  });
   const hook = (name, onSet) => {
     const d = Object.getOwnPropertyDescriptor(ns, name);
     if (d && (!d.configurable || d.get || d.set)) return;
