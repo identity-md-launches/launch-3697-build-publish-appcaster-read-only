@@ -342,7 +342,7 @@ svg.mark { vertical-align: middle; }
    the app page holds its own 600px feed and 320px side, so it takes both columns' width */
 .home > .view { grid-column: 1 / -1; width: 100%; max-width: var(--feed); margin-left: auto; margin-right: auto; }
 .home > .view.app-view, .home > .view.site-view, .home > .view.people-view { max-width: calc(var(--feed) + var(--side) + 24px); }
-@media (min-width: 1100px) {
+@media (min-width: 1000px) {
   .home { grid-template-columns: minmax(0, var(--feed)) var(--side); }
   .home > .side { position: sticky; top: 16px; }
 }
@@ -409,7 +409,7 @@ svg.mark { vertical-align: middle; }
 .btn.primary { background: #000; color: #fff; border-color: #000; }
 .btn.primary:hover { background: #333; }
 .cols { display: grid; grid-template-columns: minmax(0, var(--feed)); justify-content: center; gap: 24px; margin-top: 24px; align-items: start; }
-@media (min-width: 1100px) { .cols { grid-template-columns: minmax(0, var(--feed)) var(--side); } }
+@media (min-width: 1000px) { .cols { grid-template-columns: minmax(0, var(--feed)) var(--side); } }
 .col-side { display: grid; gap: 16px; min-width: 0; }
 
 /* apps page and app rows (also the profile's group headers) */
@@ -601,7 +601,7 @@ svg.mark { vertical-align: middle; }
 /* app page: top users take the full width (one line per person at 1280). Desktop: a band above the feed and
    the side column; narrower: after the side column, as before */
 .cols > .top-users { grid-column: 1 / -1; margin: 0; }
-@media (min-width: 1100px) { .cols > .top-users { grid-row: 1; } }
+@media (min-width: 1000px) { .cols > .top-users { grid-row: 1; } }
 /* no screenshot: the app's own icon sits centred on the grey block, never stretched to screenshot size */
 a.shot.shot-icon > img, .shot-lg.shot-icon > img { width: 56px; height: 56px; max-width: none; object-fit: contain; }
 .shot-sm.shot-icon > img { width: 32px; height: 32px; max-width: none; object-fit: contain; }
@@ -729,3 +729,21 @@ a.each-line:hover .each-what, a.each-line:focus-visible .each-what { text-decora
 /* a picture without a stored size keeps a square frame while it loads and if it fails: the row never changes height */
 .pic.unsized { aspect-ratio: 1 / 1; }
 .pic.unsized img { width: 100%; height: 100%; object-fit: contain; }
+
+/* ---- one width (twelfth pass): every page is one 944 px column pair, centred, with the header on the same
+   edges: the reading column (600) on the left, a 320 px right column; under 1000 px one column ---- */
+:root { --wrap: 976px; } /* 944 + 2 × 16 px padding */
+.home > .view, .home > .view.app-view, .home > .view.site-view, .home > .view.people-view { max-width: none; }
+.view.with-side > .side { margin-top: 24px; }
+@media (min-width: 1000px) {
+  .home { grid-template-columns: minmax(0, var(--feed)) var(--side); justify-content: space-between; }
+  .view.with-side { display: grid; grid-template-columns: minmax(0, var(--feed)) var(--side); column-gap: 24px; align-items: start; }
+  .view.with-side > .col-main { margin: 0; }
+  .view.with-side > .side { margin-top: 0; position: sticky; top: 16px; }
+}
+@media (max-width: 999px) { .home > .view { max-width: var(--feed); } .home > .view.app-view, .home > .view.site-view, .home > .view.people-view { max-width: var(--feed); } }
+/* a picture whose address is still being read holds its contract's stored size */
+.pic.placeholder.sized, .item .pic.placeholder.sized { max-height: none; }
+/* an app's folded upkeep: one quiet line */
+.item.upkeep-line .rawline { margin: 0; }
+@media (min-width: 1000px) { .profile-head .head-counts { display: none; } }

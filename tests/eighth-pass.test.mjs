@@ -41,7 +41,7 @@ test('Paper Route: multicall3 is never the deliverer; the sender is, and is the 
   const text = partsText(g.parts, null);
   assert.doesNotMatch(text, /0xca11/);
   assert.equal(g.actor, SENDER);
-  assert.match(text, /^0x48e4…6ec9 delivered issue 47 of Paper Route to /);
+  assert.match(text, /^0x48e4…6ec9 delivered issue 48 of Paper Route to /); // issue id 47 is printed "Issue #48" on its token
 });
 
 test('several deliveries in one transaction: one sentence, "and N more"', () => {
@@ -51,7 +51,7 @@ test('several deliveries in one transaction: one sentence, "and N more"', () => 
   const evs = [1, 2, 3, 4].map((n) => ({ kind: 'event', app: PAPER, block: 1, logIndex: n, tx, time: 1, event: 'Delivered',
     args: { issueId: '48', subscriber: sub(n + 4), deliverer: MULTICALL }, person: sub(n + 4) }));
   const [g] = groupFeed(withSenders(evs, apps), apps);
-  assert.equal(partsText(g.parts, null), `0x48e4…6ec9 delivered issue 48 of Paper Route to 0x5555…5555 and 3 more`);
+  assert.equal(partsText(g.parts, null), `0x48e4…6ec9 delivered issue 49 of Paper Route to 0x5555…5555 and 3 more`);
 });
 
 test('a live delivery\'s result picture: the first image file next to result.json', () => {

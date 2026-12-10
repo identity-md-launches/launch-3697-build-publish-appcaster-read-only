@@ -23,7 +23,7 @@ test('by app: a Paper Route delivery and the IMD Daily it minted stay one item i
   assert.equal(holding.length, 1, 'the transaction sits in exactly one app section');
   const items = groupFeed(holding[0].feed, apps).filter((g) => lc(g.tx) === T);
   assert.equal(items.length, 1);
-  assert.match(partsText(items[0].parts, null), /issue 47 of Paper Route/); // the delivery's own sentence
+  assert.match(partsText(items[0].parts, null), /issue 48 of Paper Route/); // the delivery's own sentence
 });
 
 test('people: every visible event in the period counts, not one per transaction', () => {

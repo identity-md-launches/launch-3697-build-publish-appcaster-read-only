@@ -1,3 +1,4 @@
+import TABLES from './feed-tables.json' with { type: 'json' };
 import { pictureCandidates } from './names.mjs';
 // appcaster mint pictures: an image-only source check, the whole-picture figure with a
 // square plain-text fallback, and a deduplicated, bounded loader for mints entering view.
@@ -92,8 +93,16 @@ export function textCard(doc, text, label) {
 }
 
 /** A grey box that holds a picture's place while it is looked up or loads. */
-export function placeholder(doc, label = '') {
-  const fig = el(doc, 'figure', 'pic placeholder');
+/** The stored picture size of a contract's tokens (site/feed-tables.json), or null. */
+export function storedSize(app) {
+  const z = TABLES?.sizes?.[String(app || '').toLowerCase()];
+  return Array.isArray(z) && z[0] > 0 && z[1] > 0 ? z : null;
+}
+export function placeholder(doc, label = '', app = null) {
+  const z = storedSize(app);
+  const fig = el(doc, 'figure', z ? 'pic placeholder sized' : 'pic placeholder');
+  // the contract's stored picture size holds the picture's space while its address is read (CSSOM: the CSP refuses style attributes)
+  if (z && fig.style) fig.style.aspectRatio = `${z[0]} / ${z[1]}`;
   fig.appendChild(el(doc, 'span', 'sr-only', label ? `loading picture of ${label}` : 'loading picture'));
   return fig;
 }
@@ -121,7 +130,7 @@ export const GATEWAY_WAIT_MS = 8000;
  * there is no valid image at all, does the figure become the text card.
  * m: {src, text} from media.json or live.mjs mintMedia. Returns true when an <img> was placed.
  */
-export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_WAIT_MS } = {}) {
+export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_WAIT_MS, app = null } = {}) {
   const doc = fig.ownerDocument;
   const src = m && typeof m === 'object' ? mintImageSrc(m.src) : null;
   const text = m && typeof m === 'object' ? m.text : null;
@@ -131,7 +140,8 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   const img = doc.createElement('img');
   img.setAttribute('alt', label || 'minted picture');
   // the stored size (scripts/split.mjs): the row reserves the picture's space before it loads
-  if (m && Number(m.w) > 0 && Number(m.h) > 0) { img.setAttribute('width', String(m.w)); img.setAttribute('height', String(m.h)); }
+  const z = m && Number(m.w) > 0 && Number(m.h) > 0 ? [Number(m.w), Number(m.h)] : storedSize(app);
+  if (z) { img.setAttribute('width', String(z[0])); img.setAttribute('height', String(z[1])); }
   img.setAttribute('loading', eager ? 'eager' : 'lazy');
   img.setAttribute('decoding', 'async');
   img.setAttribute('referrerpolicy', 'no-referrer');

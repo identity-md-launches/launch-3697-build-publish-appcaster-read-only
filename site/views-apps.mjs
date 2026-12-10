@@ -5,7 +5,7 @@ import {
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
   replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
   appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
-  hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS,
+  hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, homeSide,
 } from './home.mjs';
 import { walletName, appNameMark } from './feed.mjs';
 import { launchTitle } from './names.mjs';
@@ -16,7 +16,7 @@ import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-s
 import { CONTRACT_BLOCK } from './contracts.mjs';
 import { verdictOf, requestVerdicts, onVerdicts } from './wallets.mjs';
 import {
-  PERIODS, WEEK_S, appRow, appRows, ctx, page, place, plural, redrawSoon, setTitle, shownBy, shownFor, siteRow, sitesData, sitesPending,
+  PERIODS, WEEK_S, appRow, appRows, ctx, page, pageSide, place, plural, redrawSoon, setTitle, shownBy, shownFor, siteRow, sitesData, sitesPending,
 } from './views.mjs';
 
 export function renderApps(root, state, sort = null, filter = 'apps', period = 'week', all = false) {
@@ -75,13 +75,14 @@ export function renderApps(root, state, sort = null, filter = 'apps', period = '
   // the header counts follow the view
   const weekAgo = c.now - WEEK_S;
   // updated: a version after the first publication, within the week (a first publication is not an update)
-  const updated = (sd?.sites || []).filter((x) => (x.n || 1) > 1 && (x.last ?? 0) > (x.first ?? 0) && (x.last ?? 0) >= weekAgo).length;
+  const listed = all ? (sd?.sites || []) : (sd?.sites || []).filter((x) => !x.hide);
+  const updated = listed.filter((x) => (x.n || 1) > 1 && (x.last ?? 0) > (x.first ?? 0) && (x.last ?? 0) >= weekAgo).length;
   const appCount = `${plural(total, 'app')} on Ethereum · ${plural(appRows(c, per.key).filter((r) => r.recent).length, 'app')} active ${when}`;
-  const siteCount = sd ? `${plural(sitesAll.length || (sd.sites || []).length, 'site')} · ${updated} updated this week` : 'reading the sites list…';
+  const siteCount = sd ? `${plural(listed.length, 'site')} · ${updated} updated this week` : 'reading the sites list…';
   const counts = show === 'sites' ? siteCount : show === 'all' ? `${appCount}${sd ? ` · ${siteCount}` : ''}` : appCount;
   const showAll = !all && hiddenN > 0 ? h(doc, 'p', { class: 'quiet pad show-all' },
-    link(doc, href(sort, filter, per.key, true), `show all ${plural(sitesAll.length, 'site')}`, 'q')) : null;
-  place(root, page(doc, c, 'apps-view', 'apps',
+    link(doc, href(sort, filter, per.key, true), `show all ${sitesAll.length}`, 'q')) : null;
+  place(root, pageSide(doc, c, 'apps-view', 'apps', homeSide(doc, state, c.apps, c.media, c.names, c.now),
     h(doc, 'div', { class: 'head' }, h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'apps'),
       h(doc, 'p', { class: 'label counts' }, counts))),

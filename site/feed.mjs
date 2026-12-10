@@ -12,6 +12,7 @@ import { clampText, mintImageSrc } from './mint-picture.mjs';
 import { avatar, launchTitle } from './names.mjs';
 import { CONTRACTS } from './contracts.mjs';
 import { CODE, SENDERS, realActor, srcOf } from './actors.mjs';
+import TABLES from './feed-tables.json' with { type: 'json' };
 
 const lc = (a) => String(a ?? '').toLowerCase();
 
@@ -49,24 +50,38 @@ function argPart(v, apps) {
 // The media the feed is drawn with (fillList sets it): a token's own name can carry its printed number.
 let FEED_MEDIA = null;
 export function setFeedMedia(m) { FEED_MEDIA = m && typeof m === 'object' ? m : null; }
-/** The issue number printed on the issue's token ("The IMD Daily | Issue #49 | …" for issue id 48),
- * or null when no cached token of that id names one: the event's issue id is used then. */
+/** The issue number printed on the issue's token ("The IMD Daily | Issue #49 | …" for issue id 48): from the
+ * token's own name (cached media, or site/feed-tables.json built from it), else the offset the nearest issue token
+ * of the same app prints. An app with no issue tokens of its own that names an issue (a paper route delivering
+ * The IMD Daily) uses the issue tokens of the app that prints issue numbers, so every row says one number. */
+const ISSUE_RE = /\bIssue\s*(?:#|no\.?)\s*(\d+)/i;
+const ISSUE_CACHE = new WeakMap();
+function issueTable(media) {
+  if (media && ISSUE_CACHE.has(media)) return ISSUE_CACHE.get(media);
+  const t = {};
+  for (const [a, m] of Object.entries(TABLES?.issues || {})) t[a] = { ...m };
+  if (media) for (const [k, m] of Object.entries(media)) {
+    const mm = /^mint:(0x[0-9a-f]{40}):(\d+)$/.exec(k);
+    const n = mm && m && typeof m.text === 'string' ? ISSUE_RE.exec(m.text.split('\n')[0])?.[1] : null;
+    if (n) (t[mm[1]] ||= {})[mm[2]] = Number(n);
+  }
+  if (media) ISSUE_CACHE.set(media, t);
+  return t;
+}
 export function printedIssue(issueId, media = FEED_MEDIA, app = null) {
   const id = String(issueId);
-  if (!media || !/^\d+$/.test(id)) return null;
-  // only the issue tokens of the event's own app: token 46 of another app never names this issue
-  const pre = app ? `mint:${lc(app)}:` : 'mint:';
-  const printed = (m) => (m && typeof m.text === 'string' ? /\bIssue\s*(?:#|no\.?)\s*(\d+)/i.exec(m.text.split('\n')[0])?.[1] ?? null : null);
-  const own = printed(media[`${pre}${id}`]);
-  if (own) return own;
-  if (!app) return null;
-  // the token of this issue is not cached: the offset the app's other issue tokens print (id 45 -> #46)
-  for (const [k, m] of Object.entries(media)) {
-    if (!k.startsWith(pre)) continue;
-    const n = printed(m); const t = Number(k.slice(pre.length));
-    if (n != null && Number.isSafeInteger(t)) return String(Number(id) + (Number(n) - t));
+  if (!/^\d+$/.test(id)) return null;
+  const t = issueTable(media && typeof media === 'object' ? media : null);
+  let own = app ? t[lc(app)] : null;
+  if (!own || !Object.keys(own).length) own = Object.values(t).sort((x, y) => Object.keys(y).length - Object.keys(x).length)[0] || null;
+  if (!own) return null;
+  if (own[id] != null) return String(own[id]);
+  let best = null;
+  for (const k of Object.keys(own)) {
+    const d = Math.abs(Number(k) - Number(id));
+    if (best == null || d < best[0]) best = [d, Number(own[k]) - Number(k)];
   }
-  return null;
+  return best ? String(Number(id) + best[1]) : null;
 }
 export function templateParts(tpl, ev, apps) {
   if (typeof tpl !== 'string' || !tpl) return null;
@@ -408,6 +423,7 @@ export function placePictures(page, all, media) {
 
 export function groupKey(g) {
   if (!g) return null;
+  if (g.kind === 'upkeep') return g.key;
   if (g.merged) return `merged:${lc(g.tx)}:${g.rows.length}`;
   if (g.kind === 'swarmrow') return `swarmrow:${g.id}`;
   if (g.folded) return `folded:${lc(g.tx)}:${g.lines.length}`;
@@ -540,6 +556,9 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   const name = appName(apps, it.app);
   const site = safeUrl(apps?.[it.app]?.siteUrl);
   if (it.kind === 'swarmrow') return swarmRowItem(doc, it, names, now, apps);
+  // an app's own upkeep, folded per app per day: one line, no footer
+  if (it.kind === 'upkeep') return h(doc, 'li', { class: 'item raw upkeep-line', 'data-key': groupKey(it), 'data-app': it.app },
+    h(doc, 'p', { class: 'rawline' }, appNameMark(doc, apps, it.app, name, 'app-link'), ` · ${it.n} upkeep ${it.n === 1 ? 'transaction' : 'transactions'}${dayWords(it.time, now)}`));
   if (it.kind === 'launch') {
     const title = launchTitle(apps, it.app, it.launchNumber);
     const src = previewOf(it.app, apps?.[it.app], media);
@@ -663,11 +682,25 @@ export function dayWords(t, now = Date.now() / 1000) {
   const d = new Date(t * 1000);
   return ` on ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
+/** A job title as plain text, cut at its first full stop or 40 characters. */
+export function cutTitle(t) {
+  let s = String(t ?? '').replace(/\s+/g, ' ').trim();
+  if (!s || s === '0') return '';
+  const stop = s.search(/\.(?:\s|$)/);
+  if (stop >= 0) s = s.slice(0, stop);
+  if (s.length > 40) s = `${s.slice(0, 39).trimEnd()}…`;
+  return s;
+}
 export function swarmRowText(r, now) {
   const day = r.n > 1 ? dayWords(r.t, now) : '';
   if (r.k === 'new') return { lead: r.maker || null, text: r.maker ? ' published a new site: ' : 'a new site was published: ' };
   // n: 0 = the day of the update is known, the number of updates that day is not
-  if (r.k === 'upd') return { lead: null, text: ` was updated${r.n > 1 ? ` ${r.n} times` : ''}${dayWords(r.t, now)}` };
+  if (r.k === 'upd') {
+    // what changed: the titles of that day's jobs (as the site page lists them), each cut at its first full stop or 40 characters
+    const ts = [...new Set((Array.isArray(r.jt) ? r.jt : []).map(cutTitle).filter(Boolean))];
+    const what = ts.length ? `: ${ts.slice(0, 3).join(' · ')}${ts.length > 3 ? ` and ${ts.length - 3} more` : ''}` : '';
+    return { lead: null, text: ` was updated${r.n > 1 ? ` ${r.n} times` : ''}${dayWords(r.t, now)}${what}` };
+  }
   if (r.k === 'pic') return { lead: null, text: `the swarm made ${plural(r.n, 'picture')} for `, who: r.orderer, tail: day };
   return { lead: null, text: `the swarm wrote ${plural(r.n, 'report')} for `, who: r.orderer, tail: r.n > 1 ? day : `: ${String(r.title || '').slice(0, 80)}` };
 }

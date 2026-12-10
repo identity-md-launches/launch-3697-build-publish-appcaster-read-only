@@ -17,7 +17,7 @@ import {
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
   replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
   appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
-  hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS,
+  hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, isTradeEvent, countable,
 } from './home.mjs';
 import { walletName, appNameMark } from './feed.mjs';
 import { launchTitle } from './names.mjs';
@@ -231,6 +231,18 @@ export function page(doc, c, cls, label, ...parts) {
     if (typeof sec.insertBefore === 'function') sec.insertBefore(bar, sec.firstChild || null);
     else sec.replaceChildren(bar, ...Array.from(sec.childNodes || []));
   }
+  sec.viewBar = bar;
+  return sec;
+}
+
+/** A page with a right column (the apps and sites lists, profiles): the reading column on the left, `side` on the right. */
+export function pageSide(doc, c, cls, label, side, ...parts) {
+  const main = h(doc, 'div', { class: 'col-main' });
+  for (const p of parts.flat()) if (p) main.appendChild(p);
+  const sec = h(doc, 'section', { class: `feed view ${cls} with-side`, 'aria-label': label }, main, side || null);
+  sec.viewSig = viewSig(sec);
+  const bar = statusBar(doc, c.status, c.retry);
+  if (bar) main.insertBefore(bar, main.firstChild || null);
   sec.viewBar = bar;
   return sec;
 }
@@ -491,11 +503,11 @@ export function appRows(c, period = 'week') {
   let counts = null;
   if (pc && typeof pc === 'object') {
     counts = { ...pc };
-    for (const e of visibleEvents(c.events)) if (newer(c, e) && (p.secs == null || (num(e.time) ?? 0) >= c.now - p.secs)) counts[lc(e.contract || e.app)] = (counts[lc(e.contract || e.app)] || 0) + 1;
+    for (const e of countable(c.apps, c.events)) if (newer(c, e) && (p.secs == null || (num(e.time) ?? 0) >= c.now - p.secs)) counts[lc(e.contract || e.app)] = (counts[lc(e.contract || e.app)] || 0) + 1;
   } else if (act && p.key === 'week') {
     counts = {};
     for (const [a, times] of Object.entries(act)) for (const [t, n] of times) if (t >= c.now - WEEK_S && t <= c.now + 3600) counts[a] = (counts[a] || 0) + n;
-    for (const e of visibleEvents(c.events)) if (newer(c, e) && (num(e.time) ?? 0) >= c.now - WEEK_S) counts[lc(e.contract || e.app)] = (counts[lc(e.contract || e.app)] || 0) + 1;
+    for (const e of countable(c.apps, c.events)) if (newer(c, e) && (num(e.time) ?? 0) >= c.now - WEEK_S) counts[lc(e.contract || e.app)] = (counts[lc(e.contract || e.app)] || 0) + 1;
   }
   const ranked = rankApps(c.apps, c.events, c.now, counts);
   const byLead = new Map(ranked.map((r) => [r.addr, r]));
@@ -503,7 +515,7 @@ export function appRows(c, period = 'week') {
   for (const g of appGroups(c.apps)) {
     const r = byLead.get(g.lead);
     const app = r ? r.app : c.apps[g.lead];
-    const recent = r ? r.recent : c.events.reduce((n, e) => n + (g.contracts.includes(lc(e?.app)) && (num(e.time) ?? 0) >= c.now - WEEK_S && !HIDDEN_EV.includes(e.event) ? 1 : 0), 0);
+    const recent = r ? r.recent : c.events.reduce((n, e) => n + (g.contracts.includes(lc(e?.app)) && (num(e.time) ?? 0) >= c.now - WEEK_S && !HIDDEN_EV.includes(e.event) && !isTradeEvent(e, c.apps) ? 1 : 0), 0);
     const sentences = g.contracts.some((x) => Object.keys(c.apps[x]?.templates || {}).length > 0);
     rows.push({ addr: g.lead, app, recent, contracts: g.contracts, site: safeUrl(app?.siteUrl), sentences,
       name: launchTitle(c.apps, g.lead, g.launchNumber), n: num(app?.launchNumber) ?? -1 });
@@ -595,7 +607,7 @@ export function topUsers(c, feed, period = 'week', max = TOP_USERS) {
   const counts = new Map();
   const ok = rankableWallets(c);
   for (const e of feed || []) {
-    if (e?.kind !== 'event') continue;
+    if (e?.kind !== 'event' || isTradeEvent(e, c.apps)) continue;
     const who = personOf(e);
     if (!ok(who)) continue;
     const t = num(e.time);
@@ -892,7 +904,7 @@ export function rankPeople(state, period = 'all') {
   const preRows0 = c.pre?.people?.users?.[p.key];
   const preRows = Array.isArray(preRows0) ? [...preRows0, ...(c.pre?.peopleMore?.[p.key] || [])] : preRows0;
   if (Array.isArray(preRows)) for (const r of fromPre(preRows)) map.set(r.addr, r);
-  for (const e of visibleEvents(c.events)) {
+  for (const e of countable(c.apps, c.events)) {
     if (Array.isArray(preRows) && !newer(c, e)) continue;
     const who = personOf(e);
     if (!ok(who)) continue;

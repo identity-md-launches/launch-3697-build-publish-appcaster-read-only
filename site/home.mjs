@@ -348,7 +348,7 @@ export function buildFeed(apps, events) {
 // last 7 days across all of the card's contracts, then newest launch first.
 export function rankApps(apps, events, now = Math.floor(Date.now() / 1000), activity = null) {
   const counts = activity ? { ...activity } : {};
-  for (const ev of activity ? [] : visibleEvents(events)) {
+  for (const ev of activity ? [] : countable(apps, events)) {
     const t = num(ev.time);
     const a = ev.app.toLowerCase();
     if (t != null && t >= now - WEEK && t <= now + 3600) counts[a] = (counts[a] || 0) + 1;
@@ -534,7 +534,7 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
   if (ctx.picturesOnly && m && typeof m === 'object' && !m.src && (m.resolved || !(loader && typeof loader.watch === 'function'))) return null;
   if (m && typeof m === 'object' && (m.src || !(loader && typeof loader.watch === 'function'))) {
     const fig = doc.createElement('figure');
-    fillMint(fig, m, { label, eager: Boolean(ctx.eager) });
+    fillMint(fig, m, { app, label, eager: Boolean(ctx.eager) });
     // a cached picture may be stale (a word token shows its door card until the swarm paints the
     // door): its tokenURI is read again when it comes into view, and a changed image address
     // replaces it (recheckMint)
@@ -544,20 +544,20 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
   // Not cached, or cached as text only (an older mint whose picture was not in the snapshot):
   // the tokenURI is read live when it comes into view. The text card stays only without a picture.
   // while the picture is read, a plain placeholder (never the token's title and description)
-  const fig = placeholder(doc, label);
+  const fig = placeholder(doc, label, app);
   if (ctx.picturesOnly) fig.setAttribute('hidden', '');
   if (loader && typeof loader.watch === 'function') {
     loader.watch(fig, app, id, (got) => {
       if (ctx.picturesOnly) {
-        if (got && typeof got === 'object' && got.src) { fig.removeAttribute('hidden'); fillMint(fig, got, { label }); }
+        if (got && typeof got === 'object' && got.src) { fig.removeAttribute('hidden'); fillMint(fig, got, { app, label }); }
         if (got && typeof got === 'object' && typeof ctx.onMedia === 'function') ctx.onMedia(key, got);
         return;
       }
       if (got && typeof got === 'object') {
         if (typeof ctx.onMedia === 'function') ctx.onMedia(key, got);
-        fillMint(fig, got, { label });
+        fillMint(fig, got, { app, label });
       } else {
-        fillMint(fig, m && typeof m === 'object' ? m : null, { label });
+        fillMint(fig, m && typeof m === 'object' ? m : null, { app, label });
       }
     });
   }
@@ -820,26 +820,29 @@ export function renderHome(root, opts = {}) {
  */
 export const STRIP_MAX = 8;
 /** appcaster's own site: a row about it is never shown in the feed. */
-export const isOwnSite = (r) => /^appcaster(?:-|\.)/.test(String(r?.host || '')) || String(r?.name || '').trim().toLowerCase() === 'appcaster';
+export const isOwnSiteName = (r) => /^appcaster(?:-|\.)/.test(String(r?.host || '')) || String(r?.name || '').trim().toLowerCase() === 'appcaster';
 /**
  * A "the swarm made a picture" work row is dropped when the same job's result was delivered to an app
  * and already has its "the swarm painted…" row: the orderer is an app's contract and a swarm delivery
  * of that app lies within a day of it.
  */
 export function deliveredWork(r, groups, apps) {
-  if (!r || r.k !== 'pic') return false;
-  const o = String(r.orderer || '').toLowerCase();
-  if (!o || !apps || !apps[o]) return false;
-  // the same job only: the work row's explorer job against the job id its delivered result names
-  // (site/results.json "job", read from the result.json at build time); an unmatched picture stays
-  if (r.n > 1 || typeof r.job !== 'string' || !r.job) return false;
-  return (groups || []).some((g) => g && g.kind === 'tx' && g.who === 'swarm' && [g.tx, ...(g.rows || []).map((x) => x?.tx)].some((t) => resultPic(t)?.job === r.job));
+  if (!r || r.host) return false;
+  // a row from an app's own delivery shows the same job or the same result picture: the work row goes
+  const base = (u) => String(u || '').split(/[?#]/)[0].split('/').pop().replace(/\.[a-z0-9]+$/i, '').toLowerCase();
+  const jobs = new Set([r.job, ...(Array.isArray(r.jobs) ? r.jobs : [])].filter((j) => typeof j === 'string' && j));
+  const pic = r.thumb ? base(r.thumb) : null;
+  return (groups || []).some((g) => g && g.kind === 'tx' && [g.tx, ...(g.rows || []).map((x) => x?.tx)].some((t) => {
+    const rp = t ? resultPic(t) : null;
+    if (!rp) return false;
+    return (rp.job && jobs.has(rp.job)) || (pic && base(rp.src) === pic);
+  }));
 }
 export function withSwarmRows(groups, rows, apps = null) {
   if (!Array.isArray(rows) || !rows.length) return groups;
   const timed = (groups || []).map((g) => num(g?.time)).filter((t) => t != null);
   const oldest = timed.length ? Math.min(...timed) : -Infinity;
-  const rs = rows.filter((r) => num(r.t) != null && num(r.t) >= oldest && !isOwnSite(r) && !deliveredWork(r, groups, apps)).sort((a, b) => b.t - a.t).map((r) => ({ ...r, kind: 'swarmrow', time: r.t }));
+  const rs = rows.filter((r) => num(r.t) != null && num(r.t) >= oldest && !deliveredWork(r, groups, apps)).sort((a, b) => b.t - a.t).map((r) => ({ ...r, kind: 'swarmrow', time: r.t }));
   const out = []; let i = 0;
   for (const g of groups || []) {
     const t = num(g?.time);
@@ -894,6 +897,55 @@ export function olderButton(doc, more, text = 'show older') {
 }
 
 // ---------- home: filters and the side column ----------
+// Plain token trades: a sentence that says sold / bought / swapped through a pool (or, with no written
+// sentence, a Swap / Buy / Sell event). A mint is never a trade. An app whose own sentence gives the swap a
+// meaning (IMDuel: a move) writes that sentence for another event of the same transaction, which keeps the row.
+export const TRADE_TEXT = /\b(?:sold through|bought through|swapped on|swapped through|swap went through|traded on|traded through)\b/i;
+const TRADE_EV = /^(?:Swap|HookSwap|Buy|Sell|Bought|Sold|Trade|Traded|SwapFee|FeeSplit)$/;
+export function isTradeEvent(ev, apps) {
+  if (!ev || isMint(ev)) return false;
+  const tpl = apps?.[srcOf(ev)]?.templates?.[ev.event];
+  if (typeof tpl === 'string' && tpl) return TRADE_TEXT.test(tpl);
+  return TRADE_EV.test(String(ev.event || ''));
+}
+const groupEvents = (g) => (g?.merged ? (g.rows || []).flatMap((r) => r?.events || []) : g?.events || []);
+export function isTradeGroup(g, apps) {
+  if (!g || (g.kind !== 'tx' && !g.merged)) return false;
+  if ((g.mints || []).length || (g.rows || []).some((r) => (r?.mints || []).length)) return false;
+  const evs = groupEvents(g);
+  if (!evs.length || !evs.some((e) => isTradeEvent(e, apps))) return false;
+  return !evs.some((e) => !isTradeEvent(e, apps) && typeof apps?.[srcOf(e)]?.templates?.[e.event] === 'string');
+}
+// An app's own upkeep: no person acted (or only settings changed), nothing minted, no picture, and not an
+// event that makes something (an issue published, a game finished, a delivery).
+const CONTENT_EV = /Publish|Releas|Reveal|Deliver|Launch|Creat|Draw|Drew|Paint|Mint|Over$|Won|Winner/;
+export function isUpkeepGroup(g) {
+  if (!g || g.kind !== 'tx' || g.merged || g.folded) return false;
+  if (g.who === 'swarm' || (g.mints || []).length || resultPic(g.tx)) return false;
+  if (!(g.settings || g.who === 'app')) return false;
+  return !(g.events || []).some((e) => CONTENT_EV.test(String(e?.event || '')));
+}
+export const UPKEEP_HEAD = 3;
+/** "everything": trades left out, upkeep folded per app per UTC day into one row, never among the first rows. */
+export function everythingFeed(groups, apps) {
+  const out = []; const fold = new Map();
+  for (const g of groups || []) {
+    if (isTradeGroup(g, apps)) continue;
+    if (isUpkeepGroup(g)) {
+      const day = Math.floor((num(g.time) ?? 0) / 86400); const k = `${String(g.app ?? '').toLowerCase()}:${day}`;
+      let u = fold.get(k);
+      if (!u) { u = { kind: 'upkeep', app: String(g.app ?? '').toLowerCase(), time: g.time, block: g.block, tx: g.tx, n: 0, key: `upkeep:${k}`, sources: [] }; fold.set(k, u); out.push(u); }
+      u.n++; u.sources.push(...(g.sources || []));
+      continue;
+    }
+    out.push(g);
+  }
+  const head = []; const held = []; let i = 0;
+  while (i < out.length && head.length < UPKEEP_HEAD) { (out[i].kind === 'upkeep' ? held : head).push(out[i]); i++; }
+  return [...head, ...held, ...out.slice(i)];
+}
+/** Events that count toward activity and rankings: visible, and not a plain token trade. */
+export const countable = (apps, events) => visibleEvents(events).filter((e) => !isTradeEvent(e, apps));
 export const HOME_FILTERS = [
   { key: 'all', label: 'everything' },
   { key: 'onchain', label: 'onchain' },
@@ -903,6 +955,7 @@ export const HOME_FILTERS = [
 ];
 /** Feed groups that pass a filter: pictures = something minted or a screenshot; apps = launches. */
 export function filterFeed(groups, filter, apps, media) {
+  if (filter === 'all' || !filter) return everythingFeed(groups, apps);
   if (filter === 'apps') return groups.filter((g) => g.kind === 'launch');
   if (filter === 'onchain') return groups.filter((g) => g.kind !== 'swarmrow');
   if (filter === 'sites') return groups.filter((g) => g.kind === 'swarmrow' || g.who === 'swarm' || g.lines?.some((l) => l.who === 'swarm'));
@@ -980,7 +1033,7 @@ export function builderText(r) {
 }
 /** The newest newly published sites from the feed's site rows: not updates, not hidden, not appcaster. */
 export function newSites(rows, max = 4) {
-  return (Array.isArray(rows) ? rows : []).filter((r) => r && r.k === 'new' && r.host && !r.hide && !isOwnSite(r))
+  return (Array.isArray(rows) ? rows : []).filter((r) => r && r.k === 'new' && r.host && !r.hide)
     .sort((a, b) => (num(b.t) ?? 0) - (num(a.t) ?? 0)).slice(0, max);
 }
 function viewText(node) { return `${node.textContent}|${Array.from(node.querySelectorAll?.('a') || []).map((a) => a.getAttribute('href')).join(',')}`; }

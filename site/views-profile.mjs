@@ -16,7 +16,7 @@ import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-s
 import { CONTRACT_BLOCK } from './contracts.mjs';
 import { verdictOf, requestVerdicts, onVerdicts } from './wallets.mjs';
 import {
-  GROUP_PAGE, GROUP_ROWS, ctx, itemsList, jobsOf, lc, openGroups, orderedView, ordersOf, page, pageOf, pager, place, plural, profileData, setTitle,
+  GROUP_PAGE, GROUP_ROWS, ctx, pageSide, itemsList, jobsOf, lc, openGroups, orderedView, ordersOf, page, pageOf, pager, place, plural, profileData, setTitle,
 } from './views.mjs';
 
 function groupLabel(g) {
@@ -48,9 +48,21 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
       isApp ? h(doc, 'p', { class: 'label' }, 'this address is the app ', link(doc, `#/app/${addr}`, appName(c.apps, addr), 'name')) : null,
       zero ? h(doc, 'p', { class: 'label' }, 'the zero address is not a wallet: it stands for "nobody" in mints and burns') : null,
       contract ? h(doc, 'p', { class: 'label' }, 'this address is a contract (a token or protocol), not a person') : null,
-      h(doc, 'p', { class: 'label counts' }, facts),
+      h(doc, 'p', { class: 'label counts head-counts' }, facts),
       kind ? h(doc, 'p', { class: 'label-links' }, link(doc, etherscanAddr(addr), `${kind} on etherscan ↗`, 'q', true)) : null));
   const base = `#/profile/${addr}`;
+  // the right column: what the page already sums up (its counts, the apps used with their counts, the apps built)
+  const used = groups.filter((g) => g.count);
+  const appLine = (a, extra) => h(doc, 'li', { class: 'top-row' },
+    h(doc, 'a', { href: `#/app/${a}`, class: 'name nm' }, appIcon(doc, c.apps, a), h(doc, 'span', null, appName(c.apps, a))), extra);
+  const side = h(doc, 'aside', { class: 'side', 'aria-label': 'summary' },
+    h(doc, 'section', { class: 'box', 'aria-labelledby': 'side-sum' }, h(doc, 'h2', { class: 'box-title', id: 'side-sum' }, 'summary'),
+      h(doc, 'p', { class: 'label counts' }, facts)),
+    used.length ? h(doc, 'section', { class: 'box', 'aria-labelledby': 'side-used' }, h(doc, 'h2', { class: 'box-title', id: 'side-used' }, 'apps used'),
+      h(doc, 'ul', { class: 'top-list' }, ...used.slice(0, 6).map((g) => appLine(g.app, h(doc, 'span', { class: 'count label' }, plural(g.count, 'event'))))),
+      used.length > 6 ? link(doc, `${base}?view=apps`, `all ${used.length} apps →`, 'box-link') : null) : null,
+    made.length ? h(doc, 'section', { class: 'box', 'aria-labelledby': 'side-made' }, h(doc, 'h2', { class: 'box-title', id: 'side-made' }, 'apps built'),
+      h(doc, 'ul', { class: 'top-list' }, ...made.slice(0, 6).map((a) => appLine(a, null)))) : null);
 
   // one app's full history for this person, paged
   const g1 = only ? groups.find((g) => g.app === only) : null;
@@ -63,7 +75,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     const feed = g1 ? g1.feed : [];
     const pg = pageOf(feed.length, pageNo);
     parts.push(itemsList(doc, feed, c, `nothing in ${name} in this snapshot`, `profile:${addr}:${only}:${pageNo}`, pageNo, `${base}?app=${only}`, false, { wallet: addr, app: only }));
-    place(root, page(doc, c, 'profile-view', label, ...parts));
+    place(root, pageSide(doc, c, 'profile-view', label, side, ...parts));
     return { groups: groups.length, events: did.length, made: made.length, app: only, rows: feed.length, page: pg.pageNo, pages: pg.pages };
   }
 
@@ -75,12 +87,12 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     tab('latest', 'latest', base), did.length || groups.some((g) => g.count) ? tab('apps', 'by app', `${base}?view=apps`) : null,
     (ordered && ordered.length) || made.length || jobsOf(c, addr).length ? tab('built', 'built', `${base}?view=built`) : null);
   if (view === 'built') {
-    place(root, page(doc, c, 'profile-view', label, head, toggle, ...orderedView(doc, c, addr, made, ordered)));
+    place(root, pageSide(doc, c, 'profile-view', label, side, head, toggle, ...orderedView(doc, c, addr, made, ordered)));
     return { groups: groups.length, events: did.length, made: made.length, view: 'built', orders: ordered ? ordered.length : null };
   }
   if (view !== 'apps') {
     const feed = buildFeed(made.length ? Object.fromEntries(made.map((a) => [a, c.apps[a]])) : {}, did);
-    place(root, page(doc, c, 'profile-view', label, head, toggle,
+    place(root, pageSide(doc, c, 'profile-view', label, side, head, toggle,
       itemsList(doc, feed, c, 'nothing made or done in this snapshot', `profile:${addr}:latest`, 1, null, false, { wallet: addr })));
     return { groups: groups.length, events: did.length, made: made.length, view: 'latest', rows: feed.length };
   }
@@ -135,7 +147,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
       h(doc, 'h2', { class: 'section-title group-head' }, btn), body));
   });
   if (nav) parts.push(pager(doc, pg, base, ['view=apps'], ['first', '← back', 'more apps →', 'last'], 'apps'));
-  place(root, page(doc, c, 'profile-view', label, ...parts));
+  place(root, pageSide(doc, c, 'profile-view', label, side, ...parts));
   return { groups: groups.length, events: did.length, made: made.length, page: pg.pageNo, pages: pg.pages, shown };
 }
 

@@ -87,7 +87,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     const times = new Map();
     for (const e of raw) {
       const t = H.num(e.time); const a = lc(e.app);
-      if (t == null || t < asOf - WEEK || t > asOf + 3600) continue;
+      if (t == null || t < asOf - WEEK || t > asOf + 3600 || H.isTradeEvent(e, apps)) continue;
       if (!times.has(a)) times.set(a, new Map());
       times.get(a).set(t, (times.get(a).get(t) || 0) + 1);
     }
@@ -119,6 +119,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
       for (const e of raw) {
         const t = H.num(e.time);
         if (p.secs != null && (t == null || t < asOf - p.secs)) continue;
+        if (H.isTradeEvent(e, apps)) continue;
         m[lc(e.app)] = (m[lc(e.app)] || 0) + 1;
       }
       counts[p.key] = m;
@@ -201,6 +202,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
       for (const e of folded) {
         const t = H.num(e.time);
         if (since != null && (t == null || t < since)) continue;
+        if (H.isTradeEvent(e, apps)) continue;
         const who = V.attributedPerson(e); const a = lc(e.app);
         if (!m.has(who)) m.set(who, new Map());
         m.get(who).set(a, (m.get(who).get(a) || 0) + 1);
@@ -346,7 +348,7 @@ export function swarmData(src, apps, media, extra = {}) {
     const lastDay = day(s.last);
     for (const [d, ds] of byDay) {
       const v = ds[ds.length - 1];
-      rows.push({ ...base, id: `upd:${s.host}:${d}`, k: 'upd', t: v[1], n: ds.length, thumb: v[2] || (d === lastDay ? s.thumb : null) || shots[s.host] || null, job: v[0] });
+      rows.push({ ...base, id: `upd:${s.host}:${d}`, k: 'upd', t: v[1], n: ds.length, jt: ds.map((x) => x[3]).filter(Boolean), thumb: v[2] || (d === lastDay ? s.thumb : null) || shots[s.host] || null, job: v[0] });
     }
     // versions the lists did not reach: the newest update's day is known, its count is not (n: 0)
     if (!s.walked && !byDay.has(lastDay)) rows.push({ ...base, id: `upd:${s.host}:${lastDay}`, k: 'upd', t: s.last, n: 0, thumb: s.thumb });
