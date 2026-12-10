@@ -34,6 +34,22 @@ price.
     for the rest of a ranking). The live read starts after the first items are drawn and keeps its cursor and
     finds in IndexedDB.
 
+## Fix pass, revision: findings from the independent review (this job)
+
+Per-finding answers are in `.imd-responses.json`. Each finding was reproduced first (see checks), then fixed:
+
+- **Update titles reach the drawn feed** (`site/home.mjs` `renderHome`): the home feed's signature now includes each site or swarm row's displayed words (`swarmRowText`: count, day and title excerpts), its name, icon and picture. A job title read after the first draw changes the signature, so `keepPlace` hands the feed to `adoptRows`, which replaces only that row.
+- **Untemplated swaps are trades** (`site/home.mjs` `TRADE_EV`): `Swapped` (Keel Router, Imdex5), `BuyCredited` and `SellDebited` (UnlockV2Hook) with no written sentence count as plain trades. They leave "everything", "N this week", the strip order and the bundled rankings (`scripts/split.mjs` uses the same `isTradeEvent`), and stay on "onchain" and the app's page. A transaction that also mints keeps its row (`isTradeGroup` is unchanged).
+- **Shared labels pick among shown sites** (`site/site-hide.mjs` `markHidden`): a site hidden for its own label or address (test, preview, address, random id) no longer competes for its label group. IMD Picks now shows `imd-picks-beyond-the-odds.imd.site` (2 versions) instead of nothing. Default list: 595 of 781 sites (was 593). The live store and "new sites" box use the same function.
+- **Screenshots reserve their space** (`scripts/split.mjs`, `site/views.mjs`, `site/feed.mjs`): stored app screenshots carry `w`/`h` in `data/catalogue.json`; the app header and launch rows render through `sizedFigure` (Paper Route: `width=320 height=200`, `aspect-ratio: 320 / 200`).
+- **Issue picture labels** (`site/feed.mjs` `mintLabel`): alt text, thumbnail alt and loading label use the printed issue number ("IMD Daily issue #48").
+- **"show all 781" under the count** (`site/views-apps.mjs`): moved into the Sites header, before the chips and the list.
+- **Checks (this machine, 2026-12-10):**
+  - `npm ci` exit 0; `npm run typecheck` exit 0; `npm run build` exit 0 (`file count: 2640 files in dist (limit 4000)`).
+  - `npm test`: 12 failing tests, the **same 12 before and after** this change (compared by stashing `site/` and `scripts/` and running the suite on both). They predate this revision and are outside these findings (picture fixtures, CSS widths, live call order).
+  - DOM reproduction in Node with linkedom (`test/scratch/repro.mjs`, not delivered) against the built `dist/data`: appcaster's update row reads "appcaster was updated today" then, after the title arrives, "appcaster was updated today: a fix pass on the live site" in the same root; the Keel Router transaction gives `isTradeEvent` true, 0 countable events, one fewer row in "everything" than in "onchain", and 0 of the 10 `Swapped` events count; IMD Picks keeps exactly one visible entry; Paper Route's header and launch images have `width=320 height=200` and `aspect-ratio 320 / 200`; the IMD Daily row "got a copy of issue #48" has alt "IMD Daily issue #48", and the first ten issue rows checked agree; on `#/apps?filter=sites` the order is `.head .show-all`, then the first site rows.
+  - **Not run:** the design probe (`taste.mjs`) and any rendered browser check. Playwright installed, but Chromium cannot start here (`libatk-1.0.so.0` missing, no root to install it). No rendered observation, pixel measurement or screenshot is claimed for this revision.
+
 ## Revision 10: findings from the second review of the feed pass (this job)
 
 Per-finding answers are in `.imd-responses.json`. What changed:

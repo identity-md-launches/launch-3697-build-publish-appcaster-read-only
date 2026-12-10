@@ -198,3 +198,9 @@ Revision 8 states, no new tokens or classes:
 - **Sites list states** (`site/views.mjs` `sitesPending`): reuses `.empty` (`role="status"`). While loading, one line: "reading the sites list…". On error: "could not load the sites list" and the existing `.btn` "try again". No new tokens or sizes.
 - **Site and work rows** (`site/feed.mjs` `swarmRowItem`): the imd mark (`.mark`, 20px) always leads the sentence, followed by a named maker's avatar. The light-blue edge (`--blue` family, `.site-row`/`.work-row`) is unchanged.
 - **Folded picture item**: unchanged styles (`.folded`, `.fold-pic`, `.fold-lines`, `.fold-line` 13px). It now lists every original transaction's sentence, because folding runs before names are combined.
+
+## Fix pass review additions (current source)
+
+- **Sites header** (`site/views-apps.mjs` `renderApps`): the "show all N" link (`p.quiet.show-all`, `--fs-xs` mono, the existing `.quiet` row) now sits inside `.head .head-body` directly under the `.counts` line, before the chips and the list, so the default list says it is filtered before its first entry. No new tokens or sizes.
+- **Screenshots reserve their space** (`site/feed.mjs` `sizedFigure`): an app's stored screenshot carries its width and height in `data/catalogue.json` (`media["preview:{address}"].w/.h`, read by `scripts/split.mjs` with sharp). The app header (`figure.shot-lg`) and the "new app" launch row (`figure.pic.shot-pic`) get `width`/`height` on the `img` and an `aspect-ratio` set through the CSSOM (the CSP refuses style attributes), e.g. 320 / 200 for Paper Route. A remote preview with no stored size keeps the earlier unsized figure.
+- **Issue pictures** (`site/feed.mjs` `mintLabel`): the picture's alt text, thumbnail alt and loading label of an issue token use the number its own name prints ("IMD Daily issue #48"), the same number as the row's sentence.

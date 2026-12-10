@@ -80,19 +80,20 @@ export function renderApps(root, state, sort = null, filter = 'apps', period = '
   const appCount = `${plural(total, 'app')} on Ethereum · ${plural(appRows(c, per.key).filter((r) => r.recent).length, 'app')} active ${when}`;
   const siteCount = sd ? `${plural(listed.length, 'site')} · ${updated} updated this week` : 'reading the sites list…';
   const counts = show === 'sites' ? siteCount : show === 'all' ? `${appCount}${sd ? ` · ${siteCount}` : ''}` : appCount;
-  const showAll = !all && hiddenN > 0 ? h(doc, 'p', { class: 'quiet pad show-all' },
+  const showAll = !all && hiddenN > 0 ? h(doc, 'p', { class: 'quiet show-all' },
     link(doc, href(sort, filter, per.key, true), `show all ${sitesAll.length}`, 'q')) : null;
   place(root, pageSide(doc, c, 'apps-view', 'apps', homeSide(doc, state, c.apps, c.media, c.names, c.now),
     h(doc, 'div', { class: 'head' }, h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'apps'),
-      h(doc, 'p', { class: 'label counts' }, counts))),
+      h(doc, 'p', { class: 'label counts' }, counts),
+      // the default list is filtered: the link that lists every site sits right under its count
+      showAll)),
     h(doc, 'div', { class: 'chip-rows' },
       tabs('show', [['apps', 'apps'], ['sites', 'sites'], ['all', 'all']], show, (k) => href(k === 'sites' && sort === 'active' ? 'new' : sort, k)),
       // the period tabs sit in the sort row, so there are only ever two control rows
       (() => { const t = tabs('sort', [['active', 'most active'], ['new', 'newest'], ['az', 'a to z']], sort, (k) => href(k, filter)); t.className = 'chips sort-row'; if (periodTabs) t.appendChild(periodTabs); return t; })()),
     (show === 'sites' || show === 'all') && !sd && !rows.length ? sitesPending(doc) : rows.length ? list : h(doc, 'p', { class: 'empty' }, show === 'sites' ? 'no sites like that' : 'no apps like that'),
     show === 'all' && !sd && rows.length ? sitesPending(doc) : null,
-    moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); }),
-    showAll));
+    moreButton(doc, rows.length - n, STEP, () => { shownBy.set(key, n + STEP); redrawSoon(); })));
   return { apps: rows.length, total, sort, filter: show, period: per.key, hidden: all ? 0 : hiddenN };
 }

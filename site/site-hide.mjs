@@ -4,7 +4,7 @@
 // - a label that is an address or a random id (fr-e09dc114, 0x3f…);
 // - sites sharing a label once it is lowercased and stripped of spaces, dashes and trailing version
 //   numbers ("imd picks", "imdpicks", "imd-picks", "imd picks v18" are one label): only the one with the
-//   most versions stays (then the newest).
+//   most versions stays (then the newest), chosen among the sites the rules above leave shown.
 // One rule for the build (scripts/split.mjs) and the live sites read (site/sites-store.mjs).
 export const RANDOM_ID = /(?:^|[-.])(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-f])[0-9a-f]{6,}(?:[-.]|$)/i;
 const hostLabel = (s) => String(s?.host || '').split('.')[0].toLowerCase();
@@ -28,7 +28,10 @@ export function hideReason(s) {
 export function markHidden(sites) {
   const byLabel = new Map();
   for (const s of sites) {
-    if (hideReason(s)) s.hide = 1; else delete s.hide;
+    // a site hidden for its own label or address (test, preview, an address, a random id) never
+    // stands for its label group: the group keeps its strongest member that is not hidden
+    if (hideReason(s)) { s.hide = 1; continue; }
+    delete s.hide;
     const k = labelKey(s);
     if (!k) continue;
     if (!byLabel.has(k)) byLabel.set(k, []);

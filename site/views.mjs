@@ -13,7 +13,7 @@
 //   #/app/<a>?page=N   #/people?page=N   #/profile/<p>?page=N   #/profile/<p>?app=<a>&page=N
 
 import {
-  h, link, img, nameTile, previewOf, feedItem, statusBar, buildFeed, visibleEvents,
+  h, link, img, nameTile, previewOf, previewSize, feedItem, statusBar, buildFeed, visibleEvents,
   appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
   replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
   appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
@@ -21,7 +21,7 @@ import {
 } from './home.mjs';
 import { walletName, appNameMark } from './feed.mjs';
 import { launchTitle } from './names.mjs';
-import { placePictures } from './feed.mjs';
+import { placePictures, sizedFigure } from './feed.mjs';
 import { groupFeed, mergePeople, groupPlanned, foldPictures, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
 import { avatar } from './names.mjs';
 import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-store.mjs';
@@ -414,7 +414,8 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
       if (li) { li.scrollIntoView?.({ block: 'start' }); li.classList?.add('flash'); li.setAttribute('tabindex', '-1'); li.focus?.({ preventScroll: true }); }
     }, 60);
   }
-  const src = d.contracts.map((x) => previewOf(x, c.apps[x], c.media)).find(Boolean) || null;
+  const shotOf = d.contracts.find((x) => previewOf(x, c.apps[x], c.media));
+  const src = shotOf ? previewOf(shotOf, c.apps[shotOf], c.media) : null;
   const site = safeUrl(app.siteUrl) || d.contracts.map((x) => safeUrl(c.apps[x]?.siteUrl)).find(Boolean) || null;
   // the data files leave out a repository address that follows the launch's own number and slug
   const source = safeUrl(app.sourceRepoUrl) || (num(app.launchNumber) != null && /^[a-z0-9-]+$/.test(String(app.launchSlug || ''))
@@ -428,7 +429,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
     plural(d.people, 'wallet'),
   ].filter(Boolean).join(' · ');
   const head = h(doc, 'div', { class: 'head app-head' },
-    src ? h(doc, 'figure', { class: 'shot-lg' }, img(doc, src, `screenshot of ${name}`))
+    src ? sizedFigure(doc, 'shot-lg', img(doc, src, `screenshot of ${name}`), ...previewSize(shotOf, c.apps[shotOf], c.media))
       : h(doc, 'div', { class: 'shot-lg shot-icon', 'aria-hidden': 'true' }, appIcon(doc, c.apps, addr, 'mark-xl')),
     h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title nm' }, appIcon(doc, c.apps, addr, 'mark mark-lg'), h(doc, 'span', null, name)),

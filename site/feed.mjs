@@ -6,7 +6,7 @@
 
 import {
   h, link, img, appName, walletLabel, shortAddr, safeUrl, txUrl, isAddress, isMint, mintId,
-  num, timeText, previewOf, nameTile, mintPicture, canonImg, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark, resultPic,
+  num, timeText, previewOf, previewSize, nameTile, mintPicture, canonImg, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark, resultPic,
 } from './home.mjs';
 import { clampText, mintImageSrc } from './mint-picture.mjs';
 import { avatar, launchTitle } from './names.mjs';
@@ -85,6 +85,13 @@ function issueOwner(t, app) {
   if (own && Object.keys(own).length) return [lc(app), own];
   const best = Object.entries(t).sort((x, y) => Object.keys(y[1]).length - Object.keys(x[1]).length)[0];
   return best || [null, null];
+}
+/** A minted picture's label: an issue token says the number its own name prints ("IMD Daily issue #48"), any other token its id. */
+export function mintLabel(apps, ev, id, media = FEED_MEDIA) {
+  const name = appName(apps, lc(ev?.app));
+  const own = issueTable(media && typeof media === 'object' ? media : null)[lc(srcOf(ev))];
+  const n = own && /^\d+$/.test(String(id)) ? own[String(id)] : null;
+  return n != null ? `${name} issue #${n}` : `${name} #${id}`;
 }
 export function printedIssue(issueId, media = FEED_MEDIA, app = null) {
   const id = String(issueId);
@@ -584,7 +591,7 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
           h(doc, 'p', { class: 'sentence' }, 'new app: ', appNameMark(doc, apps, it.app, title, 'who')),
           subLine(doc, { ...it, parts: [{ app: it.app }], who: 'launch' }, name, now, Array.isArray(it.contracts) && it.contracts.length > 1 ? `${it.contracts.length} contracts` : null, view, apps),
           act ? sentence(doc, act.parts, names, 'rawline launch-activity', view, apps) : null)),
-      src ? h(doc, 'figure', { class: 'pic shot-pic' }, img(doc, src, `screenshot of ${title}`)) : null,
+      src ? sizedFigure(doc, 'pic shot-pic', img(doc, src, `screenshot of ${title}`), ...previewSize(it.app, apps?.[it.app], media)) : null,
       act ? mintPics(doc, act, apps, media, ctx) : null,
       quietLinks(doc, site, title, it.tx));
   }
@@ -637,7 +644,7 @@ export function sizedFigure(doc, cls, im, w, hgt) {
 export function thumbOf(doc, it, apps, media, name) {
   let src = null; let alt = '';
   const e = (it.mints || []).find((x) => mintId(x) != null);
-  if (e) { const m = media?.[`mint:${srcOf(e)}:${mintId(e)}`]; if (m && typeof m.src === 'string' && m.src) { src = m.src; alt = `${appName(apps, lc(e.app))} #${mintId(e)}`; } }
+  if (e) { const m = media?.[`mint:${srcOf(e)}:${mintId(e)}`]; if (m && typeof m.src === 'string' && m.src) { src = m.src; alt = mintLabel(apps, e, mintId(e), media); } }
   if (!src && it.who === 'swarm') { const r = resultPic(it.tx); if (r) { src = r.src; alt = `${r.name} the swarm made for ${name}`; } }
   const s = src ? mintImageSrc(src) : null;
   if (!s) return null;

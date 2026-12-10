@@ -6,7 +6,7 @@ import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampT
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
-import { groupFeed, mergePeople, groupPlanned, registerPlan, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged } from './feed.mjs';
+import { groupFeed, mergePeople, groupPlanned, registerPlan, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 import { addLiveSites, untitledLiveJobs, setJobTitle, applyJobTitles } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
@@ -488,6 +488,11 @@ export function previewOf(addr, app, media) {
   const m = media?.[`preview:${addr}`];
   return safeUrl(m?.src, { relative: true }) || safeUrl(app?.previewUrl, { relative: true });
 }
+/** The stored [width, height] of the screenshot previewOf gives, or [] (a remote preview has no stored size). */
+export function previewSize(addr, app, media) {
+  const m = media?.[`preview:${addr}`];
+  return safeUrl(m?.src, { relative: true }) && m.w > 0 && m.h > 0 ? [m.w, m.h] : [];
+}
 
 export function nameTile(doc, name) {
   return h(doc, 'div', { class: 'tile', 'aria-hidden': 'true' }, h(doc, 'span', null, name));
@@ -528,7 +533,7 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
   if (id == null) return null;
   const app = srcOf(ev);
   const key = `mint:${app}:${id}`;
-  const label = `${appName(apps, String(ev.app).toLowerCase())} #${id}`;
+  const label = mintLabel(apps, ev, id, media);
   const m = media?.[key];
   const loader = ctx.loader === undefined ? defaultLoader : ctx.loader;
   // ctx.picturesOnly (a wish, whose text is already on its card): a real picture or nothing
@@ -795,6 +800,8 @@ export function renderHome(root, opts = {}) {
     r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
   if (start > 0) sec.appendChild(h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${num(opts.startPage)} of the old list · `, link(doc, '#/', 'back to newest', 'q')));
   sec.homeSig = JSON.stringify([filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
+    // a site or swarm row's words (an update's count and job titles read later), its name and pictures
+    g.kind === 'swarmrow' ? [swarmRowText(g, now), g.name ?? null, g.icon ?? null, g.thumb ?? null, g.w ?? null, g.h ?? null] : null,
     (g.mints || []).map((e) => media[`mint:${srcOf(e)}:${mintId(e)}`] ? 1 : 0),
     // a swarm result picture read later (a result.json that failed before and was read on return)
     // changes the row, so the kept, pictureless row is not reused
@@ -942,7 +949,7 @@ export function olderButton(doc, more, text = 'show older') {
 // sentence, a Swap / Buy / Sell event). A mint is never a trade. An app whose own sentence gives the swap a
 // meaning (IMDuel: a move) writes that sentence for another event of the same transaction, which keeps the row.
 export const TRADE_TEXT = /\b(?:sold through|bought through|swapped on|swapped through|swap went through|traded on|traded through)\b/i;
-const TRADE_EV = /^(?:Swap|HookSwap|Buy|Sell|Bought|Sold|Trade|Traded|SwapFee|FeeSplit)$/;
+const TRADE_EV = /^(?:Swap|Swapped|HookSwap|Buy|Sell|Bought|Sold|Trade|Traded|SwapFee|FeeSplit|BuyCredited|SellDebited)$/;
 export function isTradeEvent(ev, apps) {
   if (!ev || isMint(ev)) return false;
   const tpl = apps?.[srcOf(ev)]?.templates?.[ev.event];

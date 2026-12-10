@@ -159,6 +159,10 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
       const dims = await mediaDims(Object.fromEntries([...sw.feed.rows, ...sw.pages.flat()].filter((r) => r.thumb).map((r, i) => [i, { src: r.thumb }])), site);
       for (const r of [...sw.feed.rows, ...sw.pages.flat()]) { const d = r.thumb && dims.get(r.thumb); if (d) { r.w = d[0]; r.h = d[1]; } }
     }
+    // each app's stored screenshot keeps its width and height, so the app header and the launch row reserve its space
+    const previews = Object.entries(appMedia).filter(([k, m]) => k.startsWith('preview:') && m && m.src);
+    const pdims = await mediaDims(Object.fromEntries(previews), site);
+    for (const [k, m] of previews) { const d = pdims.get(m.src); if (d) appMedia[k] = { ...m, w: d[0], h: d[1] }; }
     const cat = { apps: slim, media: appMedia, ordersTo: ordersSnap.toBlock, jobWallets };
     if (sw) {
       await put('sites.json', sw.list); await put('swarm-feed.json', sw.feed);
