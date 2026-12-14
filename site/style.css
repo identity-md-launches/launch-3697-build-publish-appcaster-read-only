@@ -66,10 +66,6 @@ img { display: block; max-width: 100%; }
 .card { scroll-snap-align: start; border: 1px solid var(--rule); background: var(--paper); display: flex; flex-direction: column; min-width: 0; }
 .shot { display: block; background: var(--grey); border-bottom: 1px solid var(--rule); }
 .shot img { width: 100%; height: auto; } /* screenshots whole, never cropped */
-.shot .tile { aspect-ratio: 16 / 10; }
-.tile { width: 100%; height: 100%; aspect-ratio: 1 / 1; display: flex; align-items: center; justify-content: center;
-  padding: 12px; background: var(--ink); color: var(--paper); font: 600 var(--fs-l)/1.2 var(--mono); text-align: center;
-  overflow-wrap: anywhere; overflow: hidden; }
 .card-body { padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
 .card .name { font: 600 var(--fs-s)/1.3 var(--mono); text-decoration: none; overflow-wrap: anywhere; }
 .card .name:hover { text-decoration: underline; }
@@ -787,8 +783,11 @@ dialog.picture img { max-width: 100%; max-height: calc(96vh - 88px); margin-top:
   .strip .nudges { display: none; } /* cards are swiped */
   .home > .feed, .home > .side, .home > .view { margin-top: 12px; }
   .item .quiet .q, .item .quiet .fold, .item .quiet .more-mints, .q, .box-link, .more, .more-mints, .fold, .all-apps { min-height: 32px; display: inline-flex; align-items: center; }
-.sentence a, .rawline a, .sub a, .sub .app-link, .contract-list a, .facts dd a, .line a, .label a { padding-top: 8px; padding-bottom: 8px; }
-  .and-more { min-height: 32px; margin: -6px 0; }
+  /* inline links and "and N more" take a real 32px of line space (no padding that spills over the next
+     line), so two targets never overlap and a tap on the words lands on them */
+  .sentence a, .rawline a, .sub a, .sub .app-link, .contract-list a, .facts dd a, .line a, .label a, .and-more {
+    display: inline-flex; align-items: center; min-height: 32px; max-width: 100%; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; }
+  .card .line a { display: inline; min-height: 0; }
   .name.nm, .top-row a, .person-name a, .section-title .name { min-height: 32px; align-items: center; }
   .person-name a, .top-row .nm > a, .section-title .name { display: inline-flex; }
   .chip-app { min-height: 32px; }

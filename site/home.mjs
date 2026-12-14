@@ -8,7 +8,7 @@ export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
 import { groupFeed, mergePeople, groupPlanned, registerPlan, isWallet, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel } from './feed.mjs';
 import { setupSearch } from './search.mjs';
-import { addLiveSites, untitledLiveJobs, setJobTitle, applyJobTitles, applyLinks, linkLiveSite } from './sites-store.mjs';
+import { addLiveSites, untitledLiveJobs, setJobTitle, applyJobTitles, applyLinks, linkLiveSite, relinkLive } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
 import { setContracts } from './contracts.mjs';
 import RESULTS from './results.json' with { type: 'json' };
@@ -253,26 +253,6 @@ export function fillTemplate(tpl, ev, apps, names) {
     return '';
   });
   return missing ? null : out;
-}
-
-export function describeEvent(ev, apps, names) {
-  const app = appName(apps, ev.app);
-  const person = actorLabel(ev, apps, names);
-  if (isMint(ev)) {
-    const id = ev.tokenId ?? ev.args?.tokenId ?? ev.args?.id;
-    return id != null ? `${person} minted ${app} #${id}` : `${person} minted ${app}`;
-  }
-  const tpl = apps?.[ev.app]?.templates?.[ev.event];
-  if (typeof tpl === 'string' && tpl) {
-    const filled = fillTemplate(tpl, ev, apps, names);
-    if (filled) return filled;
-  }
-  return `${person} · ${ev.event || 'event'} · ${app}`;
-}
-
-export function isWish(ev, apps) {
-  const tpl = apps?.[ev.app]?.templates?.[ev.event];
-  return /wish/i.test(String(ev.event || '')) || (typeof tpl === 'string' && /\bwish/i.test(tpl));
 }
 
 export function num(v) {
@@ -539,10 +519,6 @@ export function previewSize(addr, app, media) {
   return safeUrl(m?.src, { relative: true }) && m.w > 0 && m.h > 0 ? [m.w, m.h] : [];
 }
 
-export function nameTile(doc, name) {
-  return h(doc, 'div', { class: 'tile', 'aria-hidden': 'true' }, h(doc, 'span', null, name));
-}
-
 /** One card: screenshot, mark and name, one line, then "open ↗" left and the week's count (or "new") right. */
 export function appCard(doc, { addr, app, recent, contracts, name: title, isNew }, media) {
   const name = title || appName({ [addr]: app }, addr);
@@ -652,50 +628,6 @@ export function recheckMint(fig, app, key, m, got, label, ctx = {}) {
     if (typeof e.ctx.onMedia === 'function') e.ctx.onMedia(kk, now);
   }
   return true;
-}
-
-// A row's stable identity across redraws: the event's transaction and log index (and
-// app), or the launch's contract. Focus returns to the same row after a live update.
-export function rowKey(it) {
-  if (!it) return null;
-  const app = String(it.app ?? '').toLowerCase();
-  if (it.kind === 'launch') return `launch:${app}`;
-  return `ev:${String(it.tx ?? '').toLowerCase()}:${it.logIndex ?? ''}:${app}`;
-}
-
-export function feedItem(doc, it, apps, media, names, now, ctx = {}) {
-  const app = apps?.[it.app];
-  const name = appName(apps, it.app);
-  const site = safeUrl(app?.siteUrl);
-  const tx = txUrl(it.tx);
-  let pic = null; let sentence; let cls = 'item'; let contractLinks = [];
-  if (it.kind === 'launch') {
-    sentence = `new app: ${name}`;
-    cls += ' launch';
-    const src = previewOf(it.app, app, media);
-    pic = h(doc, 'figure', { class: 'pic' }, src ? img(doc, src, `screenshot of ${name}`) : nameTile(doc, name));
-    if (Array.isArray(it.contracts) && it.contracts.length > 1) {
-      sentence += ` · ${it.contracts.length} contracts`;
-      contractLinks = it.contracts.map((c) => link(doc, `#/app/${c}`, appName(apps, c), 'btn contract'));
-    }
-  } else {
-    sentence = describeEvent(it, apps, names);
-    if (isMint(it)) { cls += ' mint'; pic = mintPicture(doc, it, apps, media, ctx); }
-    if (isWish(it, apps)) cls += ' wish';
-  }
-  const person = it.kind === 'event' ? (it.person || it.app) : null;
-  return h(doc, 'li', { class: cls, 'data-key': rowKey(it) },
-    h(doc, 'div', { class: 'meta' },
-      link(doc, `#/app/${it.app}`, name, 'name'),
-      h(doc, 'span', { class: 'label', 'data-time': num(it.time), title: it.block != null ? `block ${it.block}` : 'block unknown' }, timeText(it.time, now))),
-    pic,
-    clampText(doc, 'p', 'sentence', sentence),
-    h(doc, 'div', { class: 'links' },
-      person && isAddress(person) ? link(doc, `#/profile/${person.toLowerCase()}`, walletLabel(person, names), 'btn') : null,
-      link(doc, `#/app/${it.app}`, 'app', 'btn'),
-      ...contractLinks,
-      site ? link(doc, site, 'site', 'btn', true) : null,
-      tx ? link(doc, tx, 'tx', 'btn', true) : null));
 }
 
 // "x ago" labels age in place while a page stays open: every [data-time] label under
@@ -982,7 +914,8 @@ export async function loadSwarmRows(state, draw, fetchImpl = globalThis.fetch) {
  */
 export async function readLiveTitles(state, draw, fetchImpl = globalThis.fetch, max = 12) {
   const ids = untitledLiveJobs().filter((id) => /^[0-9a-f-]{36}$/.test(id)).slice(0, max);
-  if (!ids.length) return 0;
+  // the jobs already read are linked again against the apps known now (a site read before its app)
+  if (!ids.length) { relinkSites(state, draw); return 0; }
   let stop = false; let read = 0; let at = 0; let scans = 6;
   const leadOfKnown = (a) => (state.apps?.[a] ? leadOf(state.apps, a) : null);
   const one = async () => {
@@ -999,11 +932,24 @@ export async function readLiveTitles(state, draw, fetchImpl = globalThis.fetch, 
     }
   };
   await Promise.all([one(), one()]);
-  if (!read) return 0;
+  relinkLive({ leadOf: leadOfKnown, meta: state.swarmMeta || {} });
   const before = state.swarmRows;
   state.swarmRows = applyLinks(applyJobTitles(state.swarmRows || []));
-  if (state.swarmRows.some((r, i) => r !== before[i])) draw();
+  if (state.swarmRows.length !== (before || []).length || state.swarmRows.some((r, i) => r !== before[i])) draw();
   return read;
+}
+/**
+ * The live sites' kept job records and files against the apps known now: called after the live read adds
+ * apps, so a site whose app was launched after the build is linked whichever answered first. Redraws when
+ * a row changed (the feed, the sites list and the "new sites" box read the same catalogue).
+ */
+export function relinkSites(state, draw) {
+  const leadOfKnown = (a) => (state.apps?.[a] ? leadOf(state.apps, a) : null);
+  if (!relinkLive({ leadOf: leadOfKnown, meta: state.swarmMeta || {} })) return false;
+  const before = state.swarmRows || [];
+  state.swarmRows = applyLinks(before);
+  if (typeof draw === 'function') draw();
+  return true;
 }
 
 /** "show older": the next page of history (data/page/{n}.json), fetched only on this click. */
@@ -1344,15 +1290,15 @@ export function mergeEvents(a, b) {
 
 // Integration points: sibling modules register route/live in any load order.
 // Only a complete history is passed to the existing view renderers. The home
-// preview and full snapshot share feedItem, appCard, buildFeed and rankApps.
+// preview and full snapshot share appCard, buildFeed and rankApps.
 export async function start(root, win = globalThis) {
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   const cur = () => ((win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : ns);
   const state = { apps: {}, events: [], media: {}, names: { ...BUILD_NAMES }, historyReady: false,
     loaded: false, limit: 50, status: { state: 'loading', text: 'reading…' } };
-  let ready = false; let liveTried = false; let inflight = null; let historyFlight = null;
+  let ready = false; let liveTried = false; let inflight = null;
   let catalogue = {}; let catalogueLoaded = false; let baseEvents = []; let newerEvents = []; let newerApps = {};
-  let preview = null; let snapshot = null; let metadata = null; let asOf = 0;
+  let snapshot = null; let asOf = 0;
   let epoch = 0; let refreshNeeded = false; let liveStatus = null; let ordersCut = null;
   // the swarm snapshot and the known contracts, read in parallel with home.json
   const knownFlight = (typeof win.fetch === 'function' ? Promise.resolve().then(() => win.fetch('./data/known.json')) : Promise.reject(new Error('no fetch')))
@@ -1561,7 +1507,8 @@ export async function start(root, win = globalThis) {
     let m;
     if ((m = /^#\/app\/(0x[0-9a-f]{40})/.exec(hsh))) {
       const lead = leadOf(state.apps, m[1]);
-      return { rel: `app/${lead}.json`, ready: Boolean(pre.app[lead]) || !state.apps[lead] };
+      // an app launched after the build has no built file: its page is drawn from the live launch and events
+      return { rel: `app/${lead}.json`, ready: Boolean(pre.app[lead]) || !state.apps[lead] || (catalogueLoaded && !catalogue[lead]) };
     }
     if ((m = /^#\/profile\/(0x[0-9a-f]{40})/.exec(hsh))) {
       // wallets are grouped by the first two hex characters after 0x: data/wallet/{xx}.json is an
@@ -1730,6 +1677,8 @@ export async function start(root, win = globalThis) {
       state.wait = null;
       if (!fresh?.partial) { state.freshAt = clock(); state.newestAt = clock(); }
       rebuild();
+      // apps launched after the build: the live sites read before them are linked now
+      relinkSites(state, null);
       keepLive();
     } catch {
       if (readEpoch !== epoch) { refreshNeeded = true; return; }

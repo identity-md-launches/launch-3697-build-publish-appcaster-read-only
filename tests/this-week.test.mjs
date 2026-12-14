@@ -47,6 +47,8 @@ test('job titles: whole words, 32 characters in a row and 80 on the site page, n
   assert.equal(cutTitle('Finish and publish the existing IMD Christmas Tree'), 'Finish and publish the existing…');
   assert.equal(cutTitle('Update https://christmastree.imd.site/ today'), 'Update today');
   assert.equal(cutTitle('https://christmastree.imd.site/'), '');
+  assert.equal(cutTitle('ImdChristmasTreeV3OperatorReadiness'), '');
+  assert.equal(cutTitle('0x49c95a6ee32e9c0dc7a353c078e6158304bbce9f'), '');
   assert.ok(cutTitle('word '.repeat(40), 80).length <= 81);
   const r = { k: 'upd', n: 5, t: now - 60, jt: ['a fix pass. more', 'a feed pass', 'a hosting fix', 'one', 'two'] };
   assert.equal(swarmRowText(r, now).text.split(': ')[1], 'a fix pass · a feed pass · a hosting fix and 2 more');

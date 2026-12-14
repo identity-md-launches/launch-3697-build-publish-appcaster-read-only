@@ -129,7 +129,7 @@ export function hideIfSlow(fig, waitMs = PICTURE_WAIT_MS) {
   if (fig.slowTimer || typeof globalThis.setTimeout !== 'function') return;
   fig.slowTimer = globalThis.setTimeout(() => {
     fig.slowTimer = null;
-    if (!/\b(?:placeholder|loading)\b/.test(String(fig.className))) return;
+    if (!/\b(?:placeholder|loading|waiting)\b/.test(String(fig.className))) return;
     const im = fig.querySelector?.('img');
     if (im?.complete && im.naturalWidth) return;
     im?.setAttribute('loading', 'eager'); // a hidden lazy picture would never load

@@ -4,7 +4,8 @@
 // with its exit code, so a half-built data set is never taken for a whole one.
 //   node scripts/digest.mjs [--from <step>] [--only <step>]     (step: a name below, e.g. senders)
 // RPC_URL names the Ethereum node (default: the public https://rpc.mevblocker.io).
-// The split into dist/data/ is the build's own last step (npm run build), after it has topped the snapshot up.
+// Its last step is the split into dist/data/ (scripts/split.mjs), the per-page files the browser reads; npm run
+// build runs the same split() as its own last step after topping the snapshot up (vite.config.ts closeBundle).
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -27,6 +28,7 @@ export const STEPS = [
   ['site-icons'], // each site's own icon, page title and screenshot
   ['pic-alias'],
   ['favicons'], // each app site's own icon
+  ['split'], // last: the snapshot and every input above into the small per-page files of dist/data/
 ];
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

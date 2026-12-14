@@ -6,9 +6,9 @@
 
 import {
   h, link, img, openWait, appName, walletLabel, shortAddr, safeUrl, txUrl, isAddress, isMint, mintId,
-  num, timeText, previewOf, previewSize, nameTile, mintPicture, canonImg, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark, resultPic,
+  num, timeText, previewOf, previewSize, mintPicture, canonImg, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark, resultPic,
 } from './home.mjs';
-import { clampText, mintImageSrc } from './mint-picture.mjs';
+import { clampText, mintImageSrc, hideIfSlow } from './mint-picture.mjs';
 import { avatar, launchTitle } from './names.mjs';
 import { CONTRACTS } from './contracts.mjs';
 import { CODE, SENDERS, realActor, srcOf } from './actors.mjs';
@@ -681,6 +681,21 @@ export function sizedFigure(doc, cls, im, w, hgt) {
   const fig = h(doc, 'figure', { class: ok ? cls : `${cls} unsized` }, im);
   // through the CSSOM: the page's CSP (style-src 'self') refuses a style attribute
   if (ok && fig.style) fig.style.aspectRatio = `${w} / ${hgt}`;
+  // the same five seconds as a minted picture: shown by then, or the empty frame goes away (and comes
+  // back when the picture does arrive); a picture that fails goes away at once
+  if (typeof im.addEventListener === 'function' && typeof fig.classList?.add === 'function') {
+    fig.classList.add('waiting');
+    im.addEventListener('load', () => { fig.classList.remove('waiting'); if (fig.slowTimer) { clearTimeout(fig.slowTimer); fig.slowTimer = null; } fig.slow = false; fig.removeAttribute('hidden'); });
+    im.addEventListener('error', () => { fig.classList.remove('waiting'); fig.setAttribute('hidden', ''); fig.slow = true; });
+    const IO = globalThis.IntersectionObserver;
+    if (typeof IO !== 'function') hideIfSlow(fig);
+    else {
+      try {
+        const io = new IO((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); if (/\bwaiting\b/.test(fig.className)) hideIfSlow(fig); } });
+        io.observe(fig);
+      } catch { hideIfSlow(fig); }
+    }
+  }
   return fig;
 }
 
@@ -760,7 +775,9 @@ export function cutTitle(t, max = 32) {
   if (c.length > max) {
     const head = c.slice(0, max).join('');
     const word = /\s/.test(c[max]) ? head : head.replace(/\s+\S*$/, '');
-    s = `${(word === head && !/\s/.test(c[max]) ? c.slice(0, max - 1).join('') : word).replace(/[\s:;,–—-]+$/, '')}…`;
+    // no whole first word fits (a long contract name or an address): no title rather than part of a word
+    if (word === head && !/\s/.test(c[max])) return '';
+    s = `${word.replace(/[\s:;,–—-]+$/, '')}…`;
   }
   return /[\p{L}\p{N}]/u.test(s) ? s : '';
 }

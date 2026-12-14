@@ -187,3 +187,10 @@ test('a group file that fails to load is a load error with "try again", never an
   assert.match(src, /waiting\('could not load this page', true\)/);
   assert.match(src, /'data-retry-route': ''[^\n]*state\.retryRoute\(\)/);
 });
+
+test('npm run data: digest runs every step in order and ends with the split into dist/data', async () => {
+  const { STEPS } = await import('../scripts/digest.mjs');
+  const { existsSync } = await import('node:fs');
+  assert.equal(STEPS[STEPS.length - 1][0], 'split');
+  for (const [name] of STEPS) assert.ok(existsSync(new URL(`../scripts/${name}.mjs`, import.meta.url)), name);
+});

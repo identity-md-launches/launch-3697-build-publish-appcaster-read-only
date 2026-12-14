@@ -8,6 +8,11 @@ import { orderNames, replacedHosts, pageTitle } from './site-link.mjs';
 const LINKS = new Map(); // site host -> the app (lead contract) it belongs to, found after the build
 const WAS = new Map(); // older site host -> the host of the site that replaced it
 const PAGE_NAMES = new Map(); // site host -> its page title
+// live site host -> what its job records and files said: {addrs, hosts, files, payer}. Kept apart from the
+// titles, so a site read before its app (or before the site it replaces) is linked once that turns up (relinkLive)
+const EVID = new Map();
+/** The newest address a site went on under (old -> newer -> newest), or the host itself. */
+export function wasOf(h) { const seen = new Set(); let c = h; while (WAS.has(c) && !seen.has(c)) { seen.add(c); c = WAS.get(c); } return c; }
 
 let base = null;        // the built catalogue once read: {sites: [...], ...}
 let failed = false;     // the last read of data/sites.json failed
@@ -50,9 +55,19 @@ export function sitesList() {
   if (!base) return null;
   if (merged) return merged;
   // a site that turned out to be an app's leaves the list; a replaced one goes on under its new address
-  const moved = base.sites.filter((s) => !LINKS.has(s.host)).map((s) => (WAS.has(s.host) ? { ...s, host: WAS.get(s.host), url: `https://${WAS.get(s.host)}`, name: PAGE_NAMES.get(WAS.get(s.host)) || s.name, was: [...(s.was || []), s.host] } : s));
+  const moved = base.sites.filter((s) => !LINKS.has(s.host)).map((s) => (WAS.has(s.host) ? { ...s, host: wasOf(s.host), url: `https://${wasOf(s.host)}`, name: PAGE_NAMES.get(wasOf(s.host)) || s.name, was: [...(s.was || []), s.host] } : s));
+  // the live sites under their newest address: a replaced live site's versions join the site that replaced it
+  const byHead = new Map();
+  for (const l of live.values()) {
+    const hd = wasOf(l.host);
+    if (l.app || LINKS.has(l.host) || LINKS.has(hd)) continue;
+    const o = byHead.get(hd);
+    if (!o) { byHead.set(hd, { ...l, host: hd, url: `https://${hd}`, name: hd === l.host ? l.name : live.get(hd)?.name || l.name, was: hd === l.host ? [] : [l.host] }); continue; }
+    o.versions = [...o.versions, ...l.versions];
+    if (hd === l.host) { o.name = l.name; o.shot = l.shot || o.shot; } else { o.was = [...o.was, l.host]; o.shot = o.shot || l.shot; }
+  }
   const out = moved.map((s) => {
-    const l = live.get(s.host);
+    const l = byHead.get(s.host);
     if (!l) return s;
     const have = new Set(s.versions.map((v) => v[0]));
     const add = l.versions.filter((v) => !have.has(v[0]));
@@ -61,11 +76,11 @@ export function sitesList() {
     return { ...s, versions, n: s.n + add.length, last: Math.max(s.last ?? 0, ...add.map((v) => v[1] ?? 0)), shot: l.shot || s.shot, thumb: l.shot && l.shot !== s.shot ? null : s.thumb };
   });
   const known = new Set(moved.map((s) => s.host));
-  for (const l of live.values()) {
-    if (known.has(l.host) || l.app || LINKS.has(l.host)) continue;
+  for (const l of byHead.values()) {
+    if (known.has(l.host)) continue;
     const vs = [...l.versions].sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0));
     out.push({ host: l.host, url: l.url, name: PAGE_NAMES.get(l.host) || l.name, maker: null, by: null, first: vs[0]?.[1] ?? null, last: vs[vs.length - 1]?.[1] ?? null,
-      n: vs.length, walked: true, versions: vs, thumb: null, shot: l.shot, live: true });
+      n: vs.length, walked: true, versions: vs, thumb: null, shot: l.shot, live: true, ...(l.was.length ? { was: l.was } : {}) });
   }
   // the hide rule again over built and live sites together (a live version can lift a hidden site,
   // a live one-version preview is hidden); copies, so the built catalogue keeps its own marks
@@ -95,7 +110,7 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
   for (const [id, t] of Object.entries(meta.titles || {})) setJobTitle(id, t);
   const fresh = new Map(); // head host -> rows newer than the build
   for (const x of rows) {
-    const head = headOf(x); const h = WAS.get(hostOf(head.url)) || hostOf(head.url);
+    const head = headOf(x); const h = wasOf(hostOf(head.url));
     if (!h || (appHosts.has(h) && !appOf(h))) continue;
     if (!(Number(x.blockNumber) > buildBlock)) continue;
     if (!fresh.has(h)) fresh.set(h, { head, list: [] });
@@ -146,8 +161,8 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
   const hidden = mergedHidden(meta.known || []);
   for (let i = 0; i < out.length; i++) {
     const r = out[i];
-    if (!r || r.k !== 'new' || !r.host || !hidden.has(r.host)) continue;
-    const hide = hidden.get(r.host);
+    if (!r || r.k !== 'new' || !r.host || !hidden.has(wasOf(r.host))) continue;
+    const hide = hidden.get(wasOf(r.host));
     if (!!r.hide !== hide) { out[i] = { ...r }; if (hide) out[i].hide = 1; else delete out[i].hide; }
   }
   if (fresh.size) changed();
@@ -163,14 +178,17 @@ export function mergedHidden(knownList) {
   const all = new Map();
   for (const k of knownList || []) {
     if (!Array.isArray(k) || !k[0]) continue;
-    all.set(k[0], { host: k[0], name: k[1], n: Number(k[2]) || 1, last: Number(k[3]) || 0 });
+    const hd = wasOf(k[0]); const b = all.get(hd); const n = Number(k[2]) || 1; const last = Number(k[3]) || 0;
+    if (b) all.set(hd, { ...b, n: b.n + n, last: Math.max(b.last, last) });
+    else all.set(hd, { host: hd, name: k[1], n, last });
   }
   for (const l of live.values()) {
-    if (l.app || LINKS.has(l.host)) continue;
-    const b = all.get(l.host);
+    const hd = wasOf(l.host);
+    if (l.app || LINKS.has(l.host) || LINKS.has(hd)) continue;
+    const b = all.get(hd);
     const last = Math.max(...l.versions.map((v) => v[1] ?? 0), 0);
-    if (b) all.set(l.host, { ...b, n: b.n + l.versions.length, last: Math.max(b.last, last) });
-    else all.set(l.host, { host: l.host, name: l.name, n: l.versions.length, last });
+    if (b) all.set(hd, { ...b, n: b.n + l.versions.length, last: Math.max(b.last, last) });
+    else all.set(hd, { host: hd, name: l.name, n: l.versions.length, last });
   }
   return new Map(markHidden([...all.values()]).map((s) => [s.host, !!s.hide]));
 }
@@ -203,31 +221,56 @@ export function applyJobTitles(rows) {
  * page's title is its name, and a known contract in those files links it too. Returns true when files were read.
  */
 export async function linkLiveSite(jobId, j, { leadOf, meta = {}, fetch: f = null } = {}) {
-  const l = [...live.values()].find((x) => !x.app && x.versions.some((v) => v[0] === jobId));
-  if (!l || LINKS.has(l.host) || !j) return false;
-  const one = (addrs) => { const s = new Set(addrs.map((a) => leadOf(a)).filter(Boolean)); return s.size === 1 ? [...s][0] : null; };
+  const l = [...live.values()].find((x) => x.versions.some((v) => v[0] === jobId));
+  if (!l || !j) return false;
+  // what this job says, kept with the site: linked now when it can be, again later when an app or an older site turns up
+  const e = EVID.get(l.host) || { addrs: new Set(), hosts: new Set(), files: new Set(), payer: null };
+  EVID.set(l.host, e);
   const { addrs, hosts } = orderNames([j.objective, ...(Array.isArray(j.project?.versions) ? j.project.versions.map((v) => v?.objective) : [])]);
-  let app = one(addrs);
-  const makers = new Map((meta.known || []).map((k) => [k[0], k[4] || null]));
+  for (const x of addrs) e.addrs.add(x);
+  for (const x of hosts) e.hosts.add(x);
   const payer = String(j.paidBy || '').toLowerCase();
-  if (!app) {
-    const old = replacedHosts({ host: l.host, hosts }, (h) => makers.has(h) && payer && makers.get(h) === payer);
-    if (old.length === 1) WAS.set(old[0], l.host);
-  }
+  if (/^0x[0-9a-f]{40}$/.test(payer) && !e.payer) e.payer = payer;
   let read = false;
   const cid = typeof j.site?.cid === 'string' && /^[a-zA-Z0-9]{40,80}$/.test(j.site.cid) ? j.site.cid : null;
-  if (cid && typeof f === 'function' && !PAGE_NAMES.has(l.host)) {
-    read = true;
+  if (cid && typeof f === 'function' && !PAGE_NAMES.has(l.host) && !e.scanned && !l.app && !LINKS.has(l.host)) {
+    read = true; e.scanned = true;
     const text = async (p) => { try { const r = await f(`https://imd-ipfs.xyz/ipfs/${cid}/${p}`); return r.ok ? await r.text() : ''; } catch { return ''; } };
     const html = await text('index.html');
     const t = pageTitle(html); if (t) PAGE_NAMES.set(l.host, t);
-    if (!app && html) {
+    if (html) {
+      // the site's own files: its page and its first two scripts; the contracts they name are kept for later apps too
       const own = [...html.matchAll(/<script[^>]+src=["'](?:\.?\/)?([\w./-]+\.m?js)["']/gi)].map((m) => m[1]).slice(0, 2);
-      app = one(orderNames([html, ...(await Promise.all(own.map(text)))]).addrs);
+      for (const x of orderNames([html, ...(await Promise.all(own.map(text)))]).addrs) e.files.add(x);
     }
   }
-  if (app) { LINKS.set(l.host, app); l.app = app; }
+  relinkLive({ leadOf, meta });
   return read;
+}
+
+/**
+ * Every live site's kept evidence against what is known now (leadOf: an address -> the lead contract of a
+ * known app, or null): an order text or the site's files naming exactly one known app make it that app's;
+ * else an order naming one existing site (built or live) paid for by the same wallet makes it that site's next
+ * version. Run after each job record and again after the live read adds apps. Returns true when a link was added.
+ */
+export function relinkLive({ leadOf, meta = {} } = {}) {
+  if (typeof leadOf !== 'function') return false;
+  const one = (addrs) => { const s = new Set([...addrs].map((a) => leadOf(a)).filter(Boolean)); return s.size === 1 ? [...s][0] : null; };
+  // who paid for each site: the build's makers, then the payers of the live jobs read
+  const makers = new Map((meta.known || []).map((k) => [k[0], k[4] || null]));
+  for (const [h, e] of EVID) if (e.payer && !makers.get(h)) makers.set(h, e.payer);
+  let any = false;
+  for (const [h, e] of EVID) {
+    const l = live.get(h);
+    if (!l || LINKS.has(h)) continue;
+    const app = one(e.addrs) || one(e.files);
+    if (app) { LINKS.set(h, app); l.app = app; any = true; continue; }
+    const old = replacedHosts({ host: h, hosts: [...e.hosts] }, (x) => !!e.payer && makers.get(x) === e.payer && wasOf(x) !== h);
+    if (old.length === 1 && old[0] !== h && wasOf(h) !== old[0]) { WAS.set(old[0], h); any = true; }
+  }
+  if (any) changed();
+  return any;
 }
 /** Feed rows after linking: an app's site reads as the app's update, a replaced site as its new address's, names as page titles. */
 export function applyLinks(rows) {
@@ -235,12 +278,14 @@ export function applyLinks(rows) {
   for (const r of rows || []) {
     let x = r;
     if (r?.host && !r.app) {
-      const h = WAS.get(r.host) || r.host; const app = LINKS.get(h) || LINKS.get(r.host); const d = Math.floor((r.t || 0) / DAY);
+      const h = wasOf(r.host); const app = LINKS.get(h) || LINKS.get(r.host); const d = Math.floor((r.t || 0) / DAY);
       const name = PAGE_NAMES.get(h) || r.name;
       if (app) x = { ...r, app, name, k: 'upd', id: `upd:app:${app}:${d}` };
       else if (h !== r.host && r.k !== 'new') x = { ...r, host: h, url: `https://${h}`, name, id: `upd:${h}:${d}` };
-      else if (h !== r.host) x = { ...r, host: h, url: `https://${h}`, name };
-      else if (r.k === 'new' && [...WAS.values()].includes(h)) x = { ...r, name, k: 'upd', id: `upd:${h}:${d}` };
+      // the replaced site's first publication stays the site's first, under its newest address
+      else if (h !== r.host) x = { ...r, host: h, url: `https://${h}`, name, moved: 1 };
+      // a site that replaces another at a new address: its publication is that site's update, not a new site
+      else if (r.k === 'new' && !r.moved && [...WAS.values()].includes(h)) x = { ...r, name, k: 'upd', id: `upd:${h}:${d}` };
       else if (name !== r.name) x = { ...r, name };
     }
     if (x !== r) touched = true;
@@ -258,4 +303,4 @@ export function applyLinks(rows) {
 }
 
 /** For tests. */
-export function resetSites() { base = null; failed = false; flight = null; live = new Map(); merged = null; TITLES.clear(); LINKS.clear(); WAS.clear(); PAGE_NAMES.clear(); }
+export function resetSites() { base = null; failed = false; flight = null; live = new Map(); merged = null; TITLES.clear(); LINKS.clear(); WAS.clear(); PAGE_NAMES.clear(); EVID.clear(); }

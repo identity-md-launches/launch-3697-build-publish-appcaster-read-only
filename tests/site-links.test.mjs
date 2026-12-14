@@ -47,3 +47,41 @@ test('the site\'s own files link it and give its name', async () => {
   assert.deepEqual([r.app, r.name], [APP, 'My Page']);
   resetSites();
 });
+
+test('a site read before its app is linked once the live read adds the app', async () => {
+  resetSites();
+  const { readLiveTitles } = await import('../site/home.mjs');
+  const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; const NEW = '0x2222222222222222222222222222222222222222';
+  const state = { apps: {}, swarmMeta: { buildBlock: 100, known: [] }, swarmRows: [] };
+  state.swarmRows = addLiveSites([{ id, jobId: id, status: 'named', url: 'https://new-live-app.imd.site', blockNumber: 200, namedAt: '2026-12-14T12:00:00Z' }], state.swarmMeta, []);
+  let calls = 0; let draws = 0;
+  const fetchImpl = async () => { calls++; return { ok: true, json: async () => ({ objective: `Website for app ${NEW}` }) }; };
+  await readLiveTitles(state, () => draws++, fetchImpl);
+  assert.equal(state.swarmRows[0].k, 'new');
+  state.apps[NEW] = { name: 'NewLiveApp', launchNumber: 9999 };
+  await readLiveTitles(state, () => draws++, fetchImpl);
+  assert.equal(calls, 1);
+  assert.deepEqual([state.swarmRows[0].k, state.swarmRows[0].app], ['upd', NEW]);
+  assert.ok(draws > 0);
+});
+
+test('a live-only site replaced at a new address by the same wallet is one site with two versions', async () => {
+  resetSites();
+  const { sitesList, loadSites } = await import('../site/sites-store.mjs');
+  await loadSites(async () => ({ ok: true, json: async () => ({ sites: [] }) }));
+  const m = { buildBlock: 100, known: [] };
+  const recs = [
+    { id: 'j0', jobId: 'j0', url: 'https://old.imd.site', blockNumber: 200, namedAt: '2026-12-14T10:00:00Z', status: 'named' },
+    { id: 'j1', jobId: 'j1', url: 'https://new.imd.site', blockNumber: 201, namedAt: '2026-12-14T11:00:00Z', status: 'named' },
+  ];
+  let rows = addLiveSites(recs, m, []);
+  // the newer job answers first: the older site's payer is not known yet
+  await linkLiveSite('j1', { objective: 'Replace https://old.imd.site with this new address', paidBy: M }, { leadOf: () => null, meta: m });
+  await linkLiveSite('j0', { objective: 'Build my first site', paidBy: M }, { leadOf: () => null, meta: m });
+  rows = applyLinks(rows);
+  assert.deepEqual(rows.map((r) => [r.k, r.host]).sort(), [['new', 'new.imd.site'], ['upd', 'new.imd.site']]);
+  assert.equal(applyLinks(rows).filter((r) => r.k === 'new').length, 1);
+  const sites = sitesList().sites;
+  assert.equal(sites.length, 1);
+  assert.deepEqual([sites[0].host, sites[0].versions.length, sites[0].was], ['new.imd.site', 2, ['old.imd.site']]);
+});
