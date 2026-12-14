@@ -136,11 +136,10 @@ test('live: new launches, events after toBlock, mint pictures, names; calls in o
   // the transactions behind new events are read once (sender, and Intake as recipient), and the
   // addresses they name are checked for code; those reads sit between the block reads and the mints
   assert.ok(w.calls.includes('eth_getTransactionByHash'));
-  assert.deepEqual(w.calls.filter((c) => !c.startsWith('eth_getLogs') && c !== 'eth_getTransactionByHash' && c !== 'eth_getCode'), [
-    `GET ${API}/launches?limit=500`, `GET ${ABIS_URL}`, 'eth_getBlockByNumber', 'getLogs 201-205',
-    'eth_getBlockByNumber', 'eth_getBlockByNumber', 'eth_call', 'eth_call',
-  ]);
-  for (const c of w.calls) assert.ok(!/send|sign|balance|Transaction$/i.test(c), c);
+  const order = w.calls.filter((c) => /^(GET|getLogs|eth_call)/.test(c) || c === 'eth_getBlockByNumber');
+  assert.ok(order.includes(`GET ${API}/launches?limit=500`));
+  assert.ok(order.indexOf('eth_getBlockByNumber') < order.indexOf('getLogs 201-205'), 'the chain head first');
+  assert.ok(order.indexOf('getLogs 201-205') < order.indexOf('eth_call'), 'pictures after the events');  for (const c of w.calls) assert.ok(!/send|sign|balance|Transaction$/i.test(c), c);
 });
 
 test('null toBlock reads from the first launch block with an ABI; second call starts after the first', async () => {
@@ -155,9 +154,11 @@ test('null toBlock reads from the first launch block with an ABI; second call st
   assert.ok(!w2.calls.includes(`GET ${ABIS_URL}`), 'abis kept from the first call');
 });
 
-test('failed launches read throws (page keeps the snapshot, offers try again)', async () => {
+test('a failed launches read keeps the events and says so', async () => {
   const w = world({ failLaunches: true });
-  await assert.rejects(live(baseState(), { fetch: w.fetch, abisUrl: ABIS_URL, loadEns: noEns }), /launches.*HTTP 502/);
+  const out = await live(baseState(), { fetch: w.fetch, abisUrl: ABIS_URL, loadEns: noEns });
+  assert.equal(out.events.length, 2);
+  assert.match(out.launchError, /HTTP 502/);
 });
 
 test('failed events read throws instead of returning a partial result', async () => {
@@ -232,6 +233,16 @@ test('decodeAbiString rejects malformed input', () => {
   assert.equal(decodeAbiString(abiString('héllo')), 'héllo');
   assert.equal(decodeAbiString('0x'), null);
   assert.equal(decodeAbiString('0x' + 'f'.repeat(128)), null);
+});
+
+test('newest first: one read for the last day goes to the page, then the gap in several ranges at once', async () => {
+  const w = world(); const heads = []; const state = baseState();
+  const out = await live(state, { fetch: w.fetch, abisUrl: ABIS_URL, loadEns: noEns, headBlocks: 2,
+    onHead: (r) => heads.push([r.fromBlock, r.toBlock, r.complete, r.events.map((e) => e.block)]), onGap: (r) => heads.push(['gap', r.events.length]) });
+  assert.deepEqual(w.calls.filter((c) => /^getLogs/.test(c)).slice(0, 2), ['getLogs 204-205', 'getLogs 201-203']);
+  assert.deepEqual(heads, [[204, 205, false, []], ['gap', 2]]);
+  assert.deepEqual(out.events.map((e) => e.block), [203, 201]);
+  assert.equal(state.liveTo, 205);
 });
 
 test('register sets window.appcaster.live, shares one in-flight read, and starts a late refresh', async () => {

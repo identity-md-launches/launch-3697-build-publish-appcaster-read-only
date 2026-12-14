@@ -11,15 +11,16 @@ export const WRITTEN_NAMES = {
   Changeme: 'changeme',
 };
 
-/** "SwarmPegHook" -> "Swarm Peg Hook", "IMDDaily" -> "IMD Daily"; written names win. */
-export function displayName(raw) {
+/** "SwarmPegHook" -> "Swarm Peg Hook", "IMDDaily" -> "IMD Daily", "ImdPicksEscrow" -> "IMD Picks Escrow"; written names win. */
+export function displayName(raw) { return spaced(raw).replace(/\bImd\b/g, 'IMD'); }
+function spaced(raw) {
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s) return '';
   if (Object.prototype.hasOwnProperty.call(WRITTEN_NAMES, s)) return WRITTEN_NAMES[s];
   if (/\s/.test(s) || !/^[A-Za-z0-9_]+$/.test(s)) return s;
   // "IMDuel", "IMDenza": the IMD prefix glued to a lowercase word stays one word.
   const glued = /^IMD[a-z]/.test(s) ? /^IMD[a-z]+/.exec(s)[0] : '';
-  if (glued) return [glued, displayName(s.slice(glued.length))].filter(Boolean).join(' ');
+  if (glued) return [glued, spaced(s.slice(glued.length))].filter(Boolean).join(' ');
   return s
     .replace(/_/g, ' ')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -33,6 +34,13 @@ export function displayName(raw) {
 const KIT = /^(LaunchToken|LaunchHook|MerkleDistributor|PoolInitializationGuard)$/;
 // Helpers that sit beside an app's main contract.
 const HELPER = /(Hook|HookDeployer|Deployer|Renderer|Distributor|Art[A-Z]?\d*|Chunk\d*|ArtChunk\d*|Field|Storage|Guard|Encoder|Verifier|Vesting|Pricer|Judge|Relay|Liquidity|Lock|Designs|Modules|Links|Catalog|Directory|Policy)$/;
+// A contract that is only a token or a pool hook, or one every launch kit deploys beside them.
+const PLUMBING = /(?:Token|Hook)(?:V?\d+)?$/i;
+/** A launch that holds only a token or a pool hook and has no site of its own is not an app to list (its page still opens by address). */
+export function isPlumbing(apps, contracts) {
+  const list = (contracts || []).map((c) => apps?.[c]).filter(Boolean);
+  return list.length > 0 && !list.some((a) => a.siteUrl) && list.every((a) => { const n = String(a.name || '').trim(); return KIT.test(n) || PLUMBING.test(n); });
+}
 // Repository slugs that are a workflow's name, not the app's.
 const JUNK_SLUG = /^(workflow-contract-stage-context|please-deploy-repository-contracts|test|deploy-repository-.*|build-.*|write-smart-contract-.*|start-existing-code-reuse|complete-missing-application-deployment|what-build-.*|continue-delivered-.*|launch-kind-.*)$/;
 

@@ -8,6 +8,7 @@
 // 3. ENS names (Universal Resolver, both ways, site/ens.mjs) of the wallets the site ranks highest
 //    are stored, so lists show names at once; the browser refreshes them live after.
 // Writes site/senders.json and site/names.json. RPC_URL (default https://rpc.mevblocker.io).
+// An address or transaction an earlier run settled (events up to its toBlock) is not asked again (--full: all).
 // --senders-only: write site/senders.json and leave site/names.json as it is.
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -46,8 +47,15 @@ const actorsOf = (e) => {
 };
 const actors = new Set();
 for (const e of snap.events) for (const p of actorsOf(e)) if (p !== ZERO && !apps[p]) actors.add(p);
+let prevRun = null;
+try { prevRun = JSON.parse(await readFile(resolve(root, 'site/senders.json'), 'utf8')); } catch { /* first run */ }
+const keep = !process.argv.includes('--full') && Number.isSafeInteger(prevRun?.toBlock) && prevRun.toBlock <= snap.toBlock;
 const list = [...actors];
 const code = new Set(); const answered = new Set();
+if (keep) {
+  for (const e of snap.events) if (e.block <= prevRun.toBlock) for (const p of actorsOf(e)) answered.add(p);
+  for (const a of prevRun.contracts || []) if (actors.has(lc(a))) code.add(lc(a));
+}
 for (const size of [100, 25, 5]) {
   const todo = list.filter((a) => !answered.has(a));
   for (let i = 0; i < todo.length; i += size) {
@@ -62,13 +70,12 @@ for (const size of [100, 25, 5]) {
   }
 }
 // addresses the RPC did not answer keep an earlier run's verdict for the same snapshot
-let prevRun = null;
-try { prevRun = JSON.parse(await readFile(resolve(root, 'site/senders.json'), 'utf8')); } catch { /* first run */ }
 if (prevRun?.toBlock === snap.toBlock) for (const a of prevRun.contracts || []) if (!answered.has(lc(a)) && actors.has(lc(a))) code.add(lc(a));
 console.log('code answered', answered.size, 'of', list.length);
 console.log('actors', list.length, 'with code', code.size);
 const txs = [...new Set(snap.events.filter((e) => actorsOf(e).some((a) => code.has(a))).map((e) => lc(e.tx)))];
 const senders = {};
+if (keep) for (const t of txs) if (/^0x[0-9a-f]{40}$/.test(lc(prevRun.senders?.[t]))) senders[t] = lc(prevRun.senders[t]);
 // a batch can answer some calls with an error: the missing ones are asked again, in smaller batches
 for (const size of [100, 25, 5]) {
   const todo = txs.filter((t) => !senders[t]);

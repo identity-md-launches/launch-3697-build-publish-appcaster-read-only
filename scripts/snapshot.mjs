@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Build-time snapshot: scan every app event from the earliest relevant deployment through a
-// fixed confirmed block and write site/events.json = {fromBlock, toBlock, blockHash, events}.
+// Build-time snapshot: every app event from the earliest relevant deployment through the chain's newest
+// finalized block, written to site/events.json = {fromBlock, toBlock, blockHash, toTime, scanned, events}.
+// A completed snapshot is extended: only the blocks after its cutoff are read, and an app it did not scan yet
+// (a new launch, a newly verified ABI) is read from its own launch block. --full reads everything again.
+// The build (vite.config.ts) runs this before every split, so an export is never older than its build.
 //
-//   node scripts/snapshot.mjs [--to <block>] [--from <block>] [--rpc <url>]
+//   node scripts/snapshot.mjs [--full] [--to <block>] [--from <block>] [--rpc <url>]
 //                             [--apps site/apps.json] [--abis site/abis.json] [--out site/events.json]
-//                             [--first-screen site/first-screen.json] [--written site/written.json]
 //
 // Without --to the cutoff is the chain's "finalized" block. The file is written only after a
 // complete scan whose cutoff hash is unchanged afterwards. With no inputs, or a failed scan, a
@@ -16,11 +18,13 @@ import { readFile, writeFile, rename } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readEvents, getBlock, rpcCall, DEFAULT_RPC, newestFirst } from '../site/chain.mjs';
-import { writeFirstScreen } from './first-screen.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const EMPTY_SNAPSHOT = Object.freeze({ fromBlock: null, toBlock: null, blockHash: null, events: [] });
+
+/** Every node call gives up after 45 seconds, so a request that never answers is retried instead of hanging the build. */
+const bounded = (f) => (url, init = {}) => f(url, { ...init, signal: AbortSignal.timeout(45000) });
 
 async function readJson(file) {
   try {
@@ -70,6 +74,7 @@ async function scanSnapshot({
   fetch: fetchImpl = globalThis.fetch,
   toBlock = null,
   fromBlock = null,
+  full = false,
   log = console.error,
   readOptions = {},
 } = {}) {
@@ -121,24 +126,36 @@ async function scanSnapshot({
     }
     if (from > cutoff.number) return keepOrEmpty('empty', `earliest deployment ${from} is after cutoff ${cutoff.number}`);
 
-    log(`snapshot: scanning ${relevant.length} apps, blocks ${from}-${cutoff.number}`);
-    const events = await readEvents({
-      apps: relevant,
-      abis: lowerAbis,
-      fromBlock: from,
-      toBlock: cutoff.number,
-      rpcUrl,
-      fetch: fetchImpl,
-      retries: 6,
-      retryDelayMs: 1000,
-      ...readOptions,
-    });
+    const read = (list, a, b) => {
+      log(`snapshot: scanning ${list.length} apps, blocks ${a}-${b}`);
+      return readEvents({ apps: list, abis: lowerAbis, fromBlock: a, toBlock: b, rpcUrl, fetch: fetchImpl, retries: 6, retryDelayMs: 1000, ...readOptions });
+    };
+    // extend the prior snapshot when it is this chain's (its cutoff hash is still the same) and says what it scanned
+    const extend = !full && fromBlock == null && isCompleteSnapshot(prior) && Array.isArray(prior.scanned) && prior.fromBlock <= from
+      && prior.toBlock <= cutoff.number && (await getBlock(prior.toBlock, rpcOpts)).hash === prior.blockHash;
+    let events;
+    if (extend) {
+      from = prior.fromBlock;
+      const had = new Set(prior.scanned); const now = new Set(relevant);
+      const fresh = relevant.filter((a) => !had.has(a));
+      const parts = [prior.events.filter((e) => now.has(String(e.app).toLowerCase()))];
+      if (fresh.length) {
+        const starts = fresh.map((a) => (Object.entries(apps).find(([k]) => k.toLowerCase() === a)?.[1]?.launchBlock) ?? from);
+        const a = Math.max(from, Math.min(...starts));
+        if (a <= prior.toBlock) parts.push(await read(fresh, a, prior.toBlock));
+      }
+      if (prior.toBlock < cutoff.number) parts.push(await read(relevant, prior.toBlock + 1, cutoff.number));
+      const seen = new Map();
+      for (const e of parts.flat()) seen.set(`${e.tx}:${e.logIndex}`, e);
+      events = [...seen.values()];
+      log(`snapshot: ${events.length - prior.events.length} new events since block ${prior.toBlock}`);
+    } else events = await read(relevant, from, cutoff.number);
 
     const check = await getBlock(cutoff.number, rpcOpts);
     if (check.hash !== cutoff.hash) {
       return keepOrEmpty('failed', `cutoff hash changed during scan (${cutoff.hash} -> ${check.hash})`);
     }
-    const snapshot = { fromBlock: from, toBlock: cutoff.number, blockHash: cutoff.hash, toTime: cutoff.time, events: events.sort(newestFirst) };
+    const snapshot = { fromBlock: from, toBlock: cutoff.number, blockHash: cutoff.hash, toTime: cutoff.time, scanned: relevant, events: events.sort(newestFirst) };
     await writeJsonAtomic(outFile, snapshot);
     log(`snapshot: wrote ${events.length} events, blocks ${from}-${cutoff.number}`);
     return { status: 'complete', snapshot, reason: null };
@@ -147,33 +164,13 @@ async function scanSnapshot({
   }
 }
 
-// Always derive the preview from the file actually retained/written by the scan,
-// including a kept prior snapshot and honestly empty snapshots. Full history is
-// never truncated to make the companion file. A failed companion write reports
-// failure while preserving the completed historical file.
-export async function runSnapshot(options = {}) {
-  const result = await scanSnapshot(options);
-  try {
-    const outFile = options.outFile || path.join(ROOT, 'site/events.json');
-    const preview = await writeFirstScreen({
-      eventsFile: outFile,
-      appsFile: options.appsFile || path.join(ROOT, 'site/apps.json'),
-      writtenFile: options.writtenFile,
-      outFile: options.firstScreenFile || path.join(path.dirname(outFile), 'first-screen.json'),
-    });
-    (options.log || console.error)(`first-screen: ${preview.bytes} bytes; full ${preview.fullBytes} bytes; cutoff ${result.snapshot.toBlock}`);
-    return { ...result, firstScreen: preview.first, firstScreenBytes: preview.bytes, fullBytes: preview.fullBytes };
-  } catch (e) {
-    const reason = `first-screen write failed: ${e.message}`;
-    (options.log || console.error)(reason);
-    return { ...result, status: 'failed', reason };
-  }
-}
+export const runSnapshot = scanSnapshot;
 
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
-    const m = /^--(to|from|rpc|apps|abis|out|first-screen|written)$/.exec(argv[i]);
+    if (argv[i] === '--full') { out.full = true; continue; }
+    const m = /^--(to|from|rpc|apps|abis|out)$/.exec(argv[i]);
     if (!m || i + 1 >= argv.length) throw new Error(`unknown or incomplete argument: ${argv[i]}`);
     out[m[1]] = argv[++i];
   }
@@ -186,9 +183,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     appsFile: args.apps ? path.resolve(args.apps) : undefined,
     abisFile: args.abis ? path.resolve(args.abis) : undefined,
     outFile: args.out ? path.resolve(args.out) : undefined,
-    firstScreenFile: args['first-screen'] ? path.resolve(args['first-screen']) : undefined,
-    writtenFile: args.written ? path.resolve(args.written) : undefined,
-    rpcUrl: args.rpc || DEFAULT_RPC,
+    rpcUrl: args.rpc || process.env.RPC_URL || DEFAULT_RPC,
+    fetch: bounded(globalThis.fetch),
+    full: Boolean(args.full),
     toBlock: args.to ?? null,
     fromBlock: args.from ?? null,
   });
@@ -198,8 +195,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     toBlock: result.snapshot.toBlock,
     blockHash: result.snapshot.blockHash,
     events: result.snapshot.events.length,
-    firstScreenBytes: result.firstScreenBytes ?? null,
-    fullBytes: result.fullBytes ?? null,
     reason: result.reason,
   }));
   process.exitCode = result.status === 'complete' || result.status === 'empty' ? 0 : 1;

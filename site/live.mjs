@@ -6,15 +6,15 @@ import { pictureCandidates, looksLikeEnsName } from './names.mjs';
 // It never signs or sends anything and never reads balances or prices.
 //
 // Calls, in order:
-//   1. GET https://api.imd.fun/launches?limit=500 (then &before=<launchNumber> while a page is all new)
-//   2. GET ./abis.json (unless state.abis is already set)
-//   3. eth_getBlockByNumber("latest")
-//   4. readEvents (chain.mjs): eth_getLogs over all app addresses in 10,000-block windows from
-//      events.json's toBlock + 1 (or the first launch block when toBlock is null) to latest,
-//      then eth_getBlockByNumber per block with events for its time
+//   1. eth_getBlockByNumber("latest"); beside it GET https://api.imd.fun/launches?limit=500 (then
+//      &before=<launchNumber> while a page is all new)
+//   2. one eth_getLogs over all app addresses for the last HEAD_BLOCKS blocks (about a day); the ABIs of the
+//      contracts that logged something (data/abi/{addr}.json) and who sent those transactions. opts.onHead
+//      gets them at once, so the page draws the newest rows first
+//   3. the gap between the snapshot and that day, several block ranges at once (opts.onGap)
 //   5. per new mint (newest first, at most maxMints): eth_call tokenURI(id), then GET its metadata
 //   6. import('./ens.mjs') and resolveNames(up to 40 wallets on screen, {rpcUrl})
-// Steps 1-4 throw on failure (the page keeps the snapshot and offers "try again").
+// Steps 1-3 throw on failure (the page keeps the snapshot and offers "try again").
 // Steps 5-6 never throw: a failed mint read leaves that mint without a picture, a missing or
 // failing ens.mjs leaves names out.
 
@@ -31,7 +31,10 @@ export const IPFS_GATEWAY = 'https://imd-ipfs.xyz/ipfs/';
 export const ARWEAVE_GATEWAY = 'https://arweave.net/';
 export const MAX_NAMES = 40;
 export const MAX_MINTS = 24;
-export const MAX_POSTS = 14; // node POSTs one live pass may send
+export const MAX_POSTS = 24; // node POSTs one live pass may send
+export const HEAD_BLOCKS = 7200; // about a day: read first, in one call
+export const GAP_RANGE = 5000; // the gap's block ranges, GAP_AT_ONCE of them at a time
+export const GAP_AT_ONCE = 4;
 const ZERO = '0x0000000000000000000000000000000000000000';
 const ADDR = /^0x[0-9a-f]{40}$/;
 const SEL_TOKEN_URI = '0xc87b56dd'; // tokenURI(uint256)
@@ -472,8 +475,10 @@ export async function live(state = {}, opts = {}) {
   const maxPosts = opts.maxPosts ?? MAX_POSTS;
   const nodeLeft = () => maxPosts - (rpcStats.posts - posts0);
 
-  // 1. launches missing from apps.json (throws)
-  const apps = await readNewLaunches(known, { fetch: f, api: opts.api || API });
+  // 1. launches missing from apps.json. A contract launched since the build has no ABI here, so it logs
+  //    nothing the page could decode: the chain read never waits for this list, only its failure is kept
+  let launchError = null;
+  const launches = readNewLaunches(known, { fetch: f, api: opts.api || API }).catch((e) => { launchError = e; return {}; });
 
   // 2. ABIs. With state.abiList (the contracts that have one, from the page's own file) only the
   //    ABIs of contracts that logged something in the new blocks are fetched (data/abi/{addr}.json).
@@ -499,7 +504,7 @@ export async function live(state = {}, opts = {}) {
 
   // 3. block range (throws)
   const latest = await getBlk('latest', { rpcUrl, fetch: f });
-  const allApps = { ...known, ...apps };
+  let allApps = { ...known };
   const snapTo = num(state.liveTo) ?? num(state.snapTo);
   let fromBlock;
   if (snapTo != null) {
@@ -514,41 +519,88 @@ export async function live(state = {}, opts = {}) {
 
   // 4. events (throws: readEvents raises RangeMissingError instead of a partial result)
   let events = [];
+  const read = (a, b) => readEventsChunked(readEv, {
+    apps: Object.keys(allApps), abis, abiAddresses, fromBlock: a, toBlock: b, rpcUrl, fetch: f,
+    blockTimes: state.blockTimes instanceof Map ? state.blockTimes : (state.blockTimes = new Map()),
+    onProgress: opts.onProgress || null,
+    chunk: opts.chunk || 10000,
+    retries: opts.retries ?? 2,
+  });
+  const headBlocks = opts.headBlocks ?? HEAD_BLOCKS;
+  const headFrom = snapTo != null ? Math.max(fromBlock, toBlock - headBlocks + 1) : fromBlock;
+  let failed = null;
   if (fromBlock <= toBlock) {
-    events = await readEventsChunked(readEv, {
-      apps: Object.keys(allApps), abis, abiAddresses, fromBlock, toBlock, rpcUrl, fetch: f,
-      blockTimes: state.blockTimes instanceof Map ? state.blockTimes : (state.blockTimes = new Map()),
-      onProgress: opts.onProgress || null,
-      chunk: opts.chunk || 10000,
-      retries: opts.retries ?? 2,
-    });
+    events = await read(headFrom, toBlock);
     // a window that could not be read ends this pass there: the next pass starts after the last good one
-    if (Number.isSafeInteger(events.readTo) && events.readTo < toBlock) toBlock = events.readTo;
+    if (events.error) failed = { at: events.readTo, error: events.error };
   }
 
-  // 4a. the transactions behind the new events, read once (bounded, never throws): their sender
-  //     (who really acted, 4c) and their recipient. A transaction sent to the Intake contract is a
-  //     swarm delivery, decided per transaction, so it never depends on a range read of Intake logs.
+  // 4a. who really acted, for a list of events: the transactions behind them (sender and recipient) and whether
+  //     an address they name has code. A contract (a helper such as multicall3) never acts: the wallet that
+  //     sent its transaction does. A transaction sent to the Intake contract is a swarm delivery, decided per
+  //     transaction. Bounded, never throws: what is not answered is asked on a later pass.
   const txInfo = state.txInfo instanceof Map ? state.txInfo : (state.txInfo = new Map());
-  try {
-    const want = [...new Set(events.map((ev) => lower(ev?.tx)).filter((t) => /^0x[0-9a-f]{64}$/.test(t) && !txInfo.has(t)))]
-      .slice(0, opts.maxTxs ?? 200);
-    await pool(want, 4, async (t) => {
-      if (nodeLeft() <= 3) return; // kept for the Intake read and the mint pictures
-      const tx = await rpcCall(rpcUrl, 'eth_getTransactionByHash', [t], f);
-      if (tx && typeof tx === 'object') txInfo.set(t, { from: lower(tx.from), to: lower(tx.to) });
+  const checked = state.codeChecked instanceof Set ? state.codeChecked : (state.codeChecked = new Set());
+  const swarm = { completed: {}, requests: {} };
+  const senders = { contracts: [], senders: {} };
+  const whoActed = async (evs) => {
+    try {
+      const want = [...new Set(evs.map((ev) => lower(ev?.tx)).filter((t) => /^0x[0-9a-f]{64}$/.test(t) && !txInfo.has(t)))].slice(0, opts.maxTxs ?? 240);
+      const cand = new Set();
+      for (const ev of evs) for (const a of [ev.person, ...Object.values(ev.args || {}).flat()].map(lower)) if (ADDR.test(a) && a !== ZERO && !allApps[a] && !checked.has(a)) cand.add(a);
+      await Promise.all([
+        pool(want, 60, async (t) => {
+          if (nodeLeft() <= 3) return; // kept for the Intake read and the mint pictures
+          const tx = await rpcCall(rpcUrl, 'eth_getTransactionByHash', [t], f).catch(() => null);
+          if (tx && typeof tx === 'object') txInfo.set(t, { from: lower(tx.from), to: lower(tx.to) });
+        }),
+        pool([...cand].slice(0, 240), 60, async (a) => {
+          if (nodeLeft() <= 2) return;
+          const c = await rpcCall(rpcUrl, 'eth_getCode', [a, 'latest'], f).catch(() => null);
+          if (typeof c !== 'string') return; // not answered: asked again
+          checked.add(a);
+          if (c !== '0x' && !/^0xef0100/i.test(c) && !senders.contracts.includes(a)) senders.contracts.push(a); // EIP-7702 wallets stay wallets
+        }),
+      ]);
+    } catch { /* names stay as read */ }
+    for (const ev of evs) {
+      const t = lower(ev?.tx); const i = txInfo.get(t);
+      if (!i) continue;
+      if (ADDR.test(i.from)) senders.senders[t] = i.from;
+      if (i.to === lower(INTAKE) && !swarm.completed[t]) swarm.completed[t] = t;
+    }
+    return { swarm, senders };
+  };
+  const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+  // the newest day goes to the page now, with its actors when they answer in time
+  if (typeof opts.onHead === 'function') {
+    await within(whoActed(events), opts.headWaitMs ?? 2500);
+    try { opts.onHead({ events, swarm, senders, fromBlock: headFrom, toBlock: failed ? failed.at : toBlock, complete: headFrom <= fromBlock }); } catch { /* the page draws later */ }
+  }
+
+  // 3. the gap back to the snapshot, several block ranges at once. A range that fails ends the contiguous
+  //    cursor before it (the next pass starts there); every event that was read is kept
+  if (headFrom > fromBlock) {
+    const ranges = [];
+    for (let a = fromBlock; a < headFrom; a += GAP_RANGE) ranges.push([a, Math.min(headFrom - 1, a + GAP_RANGE - 1)]);
+    await pool(ranges, opts.gapAtOnce ?? GAP_AT_ONCE, async ([a, b]) => {
+      let got;
+      try { got = await read(a, b); } catch (e) { if (!failed || a - 1 < failed.at) failed = { at: a - 1, error: e }; return; }
+      if (got.error && (!failed || got.readTo < failed.at)) failed = { at: got.readTo, error: got.error };
+      events = [...events, ...got];
     });
-  } catch { /* deliveries are still found by the Intake log read below */ }
+    events = [...events].sort((x, y) => y.block - x.block || y.logIndex - x.logIndex);
+  }
+  if (failed) toBlock = Math.min(toBlock, failed.at);
+  await whoActed(events);
+  if (headFrom > fromBlock && typeof opts.onGap === 'function') { try { opts.onGap({ events, swarm, senders, fromBlock, toBlock, partial: failed ? String(failed.error.message || failed.error) : null }); } catch { /* drawn at the end */ } }
+  const apps = await launches;
+  allApps = { ...known, ...apps };
 
   // 4b. swarm deliveries after the snapshot. First source: the transaction was sent to Intake.
   //     Second source: Intake Completed logs (tx -> request id) and Requested logs (request id -> the
   //     transaction that ordered it), read in windows; a window that fails is halved and read again,
   //     what was already read is kept, and the read never drops everything on one error.
-  const swarm = { completed: {}, requests: {} };
-  for (const ev of events) {
-    const t = lower(ev?.tx);
-    if (lower(txInfo.get(t)?.to) === lower(INTAKE) && !swarm.completed[t]) swarm.completed[t] = t;
-  }
   let logCalls = 0; const maxLogCalls = opts.maxLogCalls ?? 40;
   const readIntake = async (from, to) => {
     if (logCalls >= maxLogCalls) return false;
@@ -611,32 +663,6 @@ export async function live(state = {}, opts = {}) {
     });
   } catch { /* the row stays a swarm row without its picture until the next read */ }
 
-  // 4c. who really acted: an address a new event names that has code (a helper such as multicall3)
-  //     is replaced by the wallet that sent the transaction (already read in 4a). Bounded; never throws.
-  const senders = { contracts: [], senders: {} };
-  try {
-    const cand = new Map();
-    for (const ev of events) {
-      const addrs = [ev.person, ...Object.values(ev.args || {}).flat()].map(lower).filter((a) => ADDR.test(a) && a !== ZERO && !allApps[a]);
-      for (const a of addrs) { if (!cand.has(a)) cand.set(a, new Set()); cand.get(a).add(lower(ev.tx)); }
-    }
-    const checked = state.codeChecked instanceof Set ? state.codeChecked : (state.codeChecked = new Set());
-    const list = [...cand.keys()].filter((a) => !checked.has(a)).slice(0, 120);
-    await pool(list, 4, async (a) => {
-      if (nodeLeft() <= 2) return; // asked on a later pass (not marked checked)
-      const c = await rpcCall(rpcUrl, 'eth_getCode', [a, 'latest'], f);
-      checked.add(a);
-      if (typeof c === 'string' && c !== '0x' && !/^0xef0100/i.test(c)) senders.contracts.push(a); // EIP-7702 wallets stay wallets
-    });
-    const txs = [...new Set(senders.contracts.flatMap((a) => [...cand.get(a)]))].slice(0, 150);
-    await pool(txs, 4, async (t) => {
-      let from = txInfo.get(t)?.from;
-      if (!from && nodeLeft() <= 2) return;
-      if (!from) { const tx = await rpcCall(rpcUrl, 'eth_getTransactionByHash', [t], f); from = lower(tx?.from); }
-      if (ADDR.test(from)) senders.senders[t] = from;
-    });
-  } catch { /* names stay as read */ }
-
   // 5. pictures for new mints (never throws)
   const media = {};
   const have = state.media && typeof state.media === 'object' ? state.media : {};
@@ -659,7 +685,8 @@ export async function live(state = {}, opts = {}) {
   state.liveTo = toBlock;
   state.pendingResults = pending;
   return { apps, events, media, names, fromBlock, toBlock, swarm, senders, results, pending,
-    partial: events.error ? String(events.error.message || events.error) : null };
+    launchError: launchError ? String(launchError.message || launchError) : null,
+    partial: failed ? String(failed.error.message || failed.error) : null };
 }
 
 const RESULT_URI = /^ipfs:\/\/(?:ipfs\/)?((?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,}))\/([A-Za-z0-9._\-/]+)$/;

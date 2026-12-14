@@ -1,4 +1,22 @@
 {
+  "0xfe324945bf6dd21f293cfadeabf2515a76874055": {
+    "name": "ImdChristmasTreeV3",
+    "launchNumber": 3716,
+    "launchId": "592aaed8-2d12-4fdd-904d-d4ea51b335c3",
+    "launchSlug": "release-imdchristmastreev3-merged-trunk",
+    "kind": "evm_contracts",
+    "launchBlock": 26599026,
+    "launchTime": 1796896427,
+    "launchTx": "0x49659dddcc5fa211709eff0b17d120d7038d3b5e54984e0d4c834bd95674fe4c",
+    "siteUrl": null,
+    "sourceRepoUrl": "https://github.com/identity-md-launches/launch-3716-release-imdchristmastreev3-merged-trunk",
+    "sourceCommit": "8a39779ce18a3862887d89a0f3f86149a35702ae",
+    "previewUrl": null,
+    "description": null,
+    "maker": null,
+    "templates": {},
+    "createdAt": "2026-12-10T09:52:31.236Z"
+  },
   "0x512c9c2f5705fa0f049df5f47192f38edc1afa54": {
     "name": "FlashLoanArbitrage",
     "launchNumber": 3652,
@@ -14,7 +32,12 @@
     "previewUrl": "https://api.imd.fun/artifacts/a4ff3e8492d8cc38d78a0fdb3d2955ea305cbe1cdd243d9edf3e12b7bb82faec",
     "description": "Flash loan arbitrage: an executor that borrows, swaps two to four times and repays in one transaction, or reverts.",
     "maker": null,
-    "templates": {},
+    "templates": {
+      "ArbitrageExecuted": "{user} ran a flash-loan arbitrage",
+      "RulesSet": "{user} set their arbitrage rules",
+      "RulesRevoked": "{user} switched off their arbitrage rules",
+      "RouteTokenSet": "{user} changed which tokens their arbitrage may route through"
+    },
     "createdAt": "2026-12-05T20:19:12.144Z"
   },
   "0x23356e4960e00314949049ecf4651bd284294639": {
@@ -33,7 +56,16 @@
     "description": "changeme: a website anyone can change by contributing a short wish; each wish mints a receipt and the swarm rebuilds the page.",
     "maker": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
     "templates": {
-      "Contributed": "{contributor} made a wish on {app}: {wish}"
+      "Contributed": "{contributor} made a wish on {app}: {wish}",
+      "ReceiptMinted": "{contributor} made a wish on {app}: {wish}",
+      "RoundSent": "{app} sent round {round} of wishes to the swarm to rebuild the site",
+      "RoundBuilt": "the swarm rebuilt {app}: round {round} is version {version}",
+      "JobProven": "version {version} of {app} was proven built",
+      "RoundSkipped": "{caller} skipped round {round} of {app}",
+      "WishOmitted": "{by} left a wish out of round {round} of {app}",
+      "ContributionRefunded": "{contributor} took back a wish from round {round} of {app}",
+      "ShortfallFunded": "{sponsor} topped up round {round} of {app} so it could be built",
+      "AttemptFailed": "{app}: a rebuild of round {round} did not finish"
     },
     "createdAt": "2026-12-03T05:52:24.228Z"
   },
@@ -52,7 +84,17 @@
     "previewUrl": "https://api.imd.fun/artifacts/f5e37edd5b4d9cc6872c1f30a9e498c399e918d42b5f552d69314795a18bfe9f",
     "description": "One onchain door a day, December 1–24.",
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Elfed": "{wallet} gave the word “{word}” to door {day} of {app}",
+      "Taken": "{wallet} opened door {day} of {app} and took its picture",
+      "DoorOrdered": "{payer} filled door {day}: the swarm is painting it",
+      "DoorDelivered": "the swarm painted door {day} of {app}",
+      "DoorMediaSet": "door {day} of {app} got its picture",
+      "DoorFailed": "{app}: the swarm could not paint door {day} yet",
+      "WordSkipped": "{app}: a word was left out of door {day}",
+      "Reclaimed": "{wallet} took back their part of door {day}",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    },
     "createdAt": "2026-11-30T23:05:35.807Z",
     "siteOverride": true
   },
@@ -108,9 +150,10 @@
     "description": "fivewords: five strangers write one image prompt, one word each, and the IMD swarm draws it.",
     "maker": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
     "templates": {
-      "WordAdded": "{wallet} wrote the word \"{word}\" into image {image} of {app}",
-      "ImageOrdered": "{payer} asked the swarm to draw image {image} of {app}",
-      "ImageDelivered": "the swarm drew image {image} of {app}"
+      "WordAdded": "{wallet} added the word “{word}” to image {image} of {app}",
+      "ImageOrdered": "{payer} filled image {image}: the swarm is drawing it",
+      "ImageDelivered": "the swarm drew image {image} of {app}",
+      "ImageFailed": "{app}: the swarm could not draw image {image} yet"
     },
     "createdAt": "2026-11-26T04:23:49.515Z"
   },
@@ -129,7 +172,21 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "RewardsClaimed": "{beneficiary} claimed rewards from {app}",
+      "BurnQueued": "{app} queued burn job {jobId}",
+      "CandlesPurchased": "{purchaser} bought {quantity} candles in {app}",
+      "CandleCreated": "{purchaser} lit candle #{candleId} in {app}: {wish}",
+      "RewardAllocated": "{app} set aside rewards for candle #{candleId}",
+      "BurnAllocated": "{app} set aside a burn for candle #{candleId}",
+      "BurnConfirmed": "{app} confirmed burn job {jobId}",
+      "BurnDispatched": "{app} sent burn job {jobId}",
+      "PurchasesPaused": "{app} switched candle sales",
+      "Activated": "{app} opened",
+      "BaseReadinessConfirmed": "{app} confirmed its bridge",
+      "BridgeConfigured": "{app} set up its bridge",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    },
     "createdAt": "2026-11-19T11:09:21.395Z"
   },
   "0x39e55288f5b84dd867a784c95f110818ea8f3b31": {
@@ -147,7 +204,11 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "BaseReadinessConfirmed": "{app} confirmed its bridge",
+      "BridgeConfigured": "{app} set up its bridge",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    },
     "createdAt": "2026-11-16T12:50:52.776Z"
   },
   "0x16aeb51963712d1808aad333dedad1487b8d5d94": {
@@ -201,7 +262,9 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    },
     "createdAt": "2026-11-16T12:28:49.627Z"
   },
   "0x841799c792e17afade8b44fb816adbd9d24a8e91": {
@@ -255,7 +318,9 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    },
     "createdAt": "2026-11-15T14:51:26.567Z"
   },
   "0xc793800622a2fd5d9cc3a541d2d74618561ee551": {
@@ -291,7 +356,11 @@
     "previewUrl": null,
     "description": "Subscribe to have new issues of The IMD Daily delivered onchain.",
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Delivered": "{deliverer} delivered issue {issueId} of {app} to {subscriber}",
+      "Subscribed": "{subscriber} subscribed to {app}",
+      "Skipped": "{app} skipped issue {issueId} for {subscriber}"
+    },
     "createdAt": "2026-11-13T15:03:12.232Z"
   },
   "0xbe2b7a10915239f1dbe3fb6b95e416818f8142ca": {
@@ -309,7 +378,20 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Petitioned": "{by} petitioned god #{tokenId} in {app}",
+      "AllowlistRootUpdated": "{app} updated its allowlist",
+      "PayeesUpdated": "{app} updated its payees",
+      "Commissioned": "{by} commissioned god #{tokenId} in {app}",
+      "MarkRevealed": "{app} revealed the mark of god #{tokenId}",
+      "SoulForged": "{owner} forged soul #{tokenId} in {app}",
+      "ForgedWithToken": "{owner} forged #{tokenId} in {app}",
+      "PhaseUpdated": "{app} moved to phase {phase}",
+      "StewardUpdated": "{newSteward} became steward of {app}",
+      "BaseURIUpdated": "{app} updated its metadata",
+      "ForgeTokenUpdated": "{app} updated its forge token",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    },
     "createdAt": "2026-11-13T03:19:10.173Z"
   },
   "0xc9d591e91869d49dabf0021681e043e9b52f3ac4": {
@@ -327,7 +409,13 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Anchored": "{app} anchored day {day}",
+      "AskFailed": "a question of {app} went unanswered",
+      "Judged": "{app} judged a question",
+      "Asked": "{app} asked the swarm a question",
+      "OwnershipTransferred": "{newOwner} became owner of {app}"
+    },
     "createdAt": "2026-11-13T03:19:10.173Z"
   },
   "0x2a885c367a5b6a3a020d190536a35092c0b36f07": {
@@ -381,7 +469,11 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Decided": "{app} decided question {id}",
+      "Asked": "{asker} asked {app} question {id}",
+      "OracleSignerSet": "{app} set its oracle signer"
+    },
     "createdAt": "2026-11-10T20:31:12.122Z"
   },
   "0xe5a08fa59e9b070bde8b303e5dc344937c201bab": {
@@ -705,7 +797,16 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "MigrationCredited": "{account} was credited in the {app} migration",
+      "Observation": "{app} took a reading",
+      "BuyCredited": "{account} bought through the {app} pool",
+      "HookFeeCollected": "a swap went through the {app} pool",
+      "SellDebited": "{account} sold through the {app} pool",
+      "GateOpened": "{app} opened gate {gate}",
+      "Contributed": "{account} contributed to gate {gate} in {app}",
+      "BurnDebited": "{account} burned through {app}"
+    },
     "createdAt": "2026-11-03T13:31:23.740Z"
   },
   "0xbd769d71d535030e47b0a024b8edae4a923d7819": {
@@ -723,7 +824,9 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Contributed": "{account} contributed to gate {gate} in {app}"
+    },
     "createdAt": "2026-11-03T13:31:23.740Z"
   },
   "0xa92f72dcdd90229c32f6d51229f4cc5c916410cc": {
@@ -1792,7 +1895,13 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "CardMinted": "{claimant} minted card #{tokenId} in {app}",
+      "NoVerdict": "{app} gave no verdict",
+      "SharedFactStored": "{app} stored a shared fact",
+      "Verified": "{app} verified a trait of {claimant}",
+      "TraitRequested": "{claimant} asked {app} to verify a trait"
+    },
     "createdAt": "2026-10-21T18:49:40.094Z"
   },
   "0x3039eaf3b979759c77a2a3fc62850f9534162c3b": {
@@ -1900,7 +2009,11 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Claimed": "{who} claimed task {taskId} in {app}",
+      "Settled": "{app} settled task {taskId}",
+      "EntryBurned": "{app} burned the entry of task {taskId}"
+    },
     "createdAt": "2026-10-21T22:43:10.432Z"
   },
   "0xa716c82c8b2e3d47f78b16bf823adcd63de0a957": {
@@ -2080,7 +2193,9 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "SubmissionSettled": "{app} settled submission {subId}"
+    },
     "createdAt": "2026-10-21T15:15:45.836Z"
   },
   "0x88c3b0b64e6869c424daf25ad8ed635180832493": {
@@ -2098,7 +2213,11 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Paid": "{account} was paid by {app}",
+      "TaskStatusChanged": "task {taskId} in {app} changed status",
+      "Credited": "{account} was credited by {app}"
+    },
     "createdAt": "2026-10-21T15:15:45.836Z"
   },
   "0xe4d4e62060043eac2930f0807a7d22153e245b57": {
@@ -2116,7 +2235,12 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "SubmissionFinal": "submission {subId} for task {taskId} in {app} was settled",
+      "Activated": "{app} opened submission {subId}",
+      "EvidenceAttached": "{app} attached evidence to submission {subId}",
+      "Submitted": "{doer} submitted work for task {taskId} in {app}"
+    },
     "createdAt": "2026-10-21T15:15:45.836Z"
   },
   "0xfc8cb0dc242acc7fd74e06b3c0b598be63affb5f": {
@@ -2134,7 +2258,9 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Locked": "{who} locked in {app}"
+    },
     "createdAt": "2026-10-21T15:15:45.836Z"
   },
   "0x3343692c3667852a1d4a7d8052c24862e6c523c0": {
@@ -2170,7 +2296,11 @@
     "previewUrl": "https://api.imd.fun/artifacts/ea2eded205369b02f1441649210f573eccd90614ddfefc4e3c48cb8022ad17e9",
     "description": "The IMD Daily: newspaper issues published onchain as ERC-1155 collectible copies.",
     "maker": null,
-    "templates": {},
+    "templates": {
+      "CopiesMinted": "{recipient} got a copy of issue #{issueId} of {app}",
+      "IssuePublished": "{app} published issue #{issueId}",
+      "URI": "{app} set the picture of #{id}"
+    },
     "createdAt": "2026-10-21T07:07:44.093Z"
   },
   "0x8309e5734cb8df4139878c74e2114a87ebc2af5c": {
@@ -2350,7 +2480,10 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "FeesAccrued": "a swap went through the {app} pool",
+      "CreditFlushed": "{app} flushed its credit"
+    },
     "createdAt": "2026-10-20T19:55:33.319Z"
   },
   "0x8e7c7936b4f2d4475dc4bacd174dc228d4d24e86": {
@@ -2818,7 +2951,18 @@
     "previewUrl": null,
     "description": "Stake in the vault and collect Hamster Hour rewards.",
     "maker": null,
-    "templates": {},
+    "templates": {
+      "RewardsPaid": "{account} collected rewards from {app}",
+      "Unstaked": "{account} unstaked from {app}",
+      "UnstakeRequested": "{account} asked to unstake from {app}",
+      "Staked": "{account} staked in {app}",
+      "GrantCreated": "{account} got a grant from {app}",
+      "Mined": "{beneficiary} mined hour {k} in {app}",
+      "WindowPrepared": "{app} prepared hour {k}",
+      "GameRewardsPulled": "{app} pulled in game rewards",
+      "StreamFunded": "{from} funded the reward stream of {app}",
+      "Forwarded": "{app} forwarded oracle fees"
+    },
     "createdAt": "2026-10-20T18:37:20.196Z"
   },
   "0x8546b2190b5c38c253e8bea5be1b6427e91e0905": {
@@ -3130,7 +3274,15 @@
       "Claimed": "{account} collected winnings from hour {k} on {app}",
       "Fed": "{from} fed the hamster on {app}",
       "Settled": "{settler} settled hour {k} on {app}",
-      "WindowCreated": "{app} opened hour {k}"
+      "WindowCreated": "{app} opened hour {k}",
+      "Withdrawn": "{account} withdrew from {app}",
+      "TimedOut": "hour {k} of {app} timed out",
+      "LossHistory": "{app} recorded hour {k}",
+      "JackpotFinalized": "{app} closed the jackpot of hour {k}",
+      "FeesAllocated": "{app} shared out the fees of hour {k}",
+      "MarketVoided": "{app} voided hour {k}",
+      "OracleRequestFailed": "the swarm could not answer hour {k} of {app}",
+      "OracleRequested": "{app} asked the swarm about hour {k}"
     },
     "createdAt": "2026-10-19T21:47:06.928Z"
   },
@@ -3383,7 +3535,13 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "SaleEnded": "{app} ended its sale",
+      "SaleOpenSet": "{app} switched its sale",
+      "EditionAssigned": "{buyer} got edition {edition} of {app}",
+      "ViewingKeyRegistered": "{account} registered a viewing key on {app}",
+      "Purchased": "{buyer} bought from {app}"
+    },
     "createdAt": "2026-10-19T03:57:54.891Z"
   },
   "0x73b1e5825280df29ea7124e927f3ebd9710b5a99": {
@@ -3401,7 +3559,10 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "ArtistPaid": "{app} paid an artist",
+      "Sale": "{buyer} bought from {app}"
+    },
     "createdAt": "2026-10-19T03:57:54.891Z"
   },
   "0x78d21b32dbd1bf216015b1dc4273072d3511bea7": {
@@ -3797,7 +3958,9 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "FeeTaken": "{seller} sold through the {app} pool"
+    },
     "createdAt": "2026-10-18T00:25:34.304Z"
   },
   "0xe5e58e53d0bb204aa62c995a6c8cc8a48e60c3ac": {
@@ -3905,7 +4068,9 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "PublicMint": "{wallet} minted {quantity} on {app}"
+    },
     "createdAt": "2026-10-17T14:35:32.497Z"
   },
   "0x932eba7e96b9e54efe6f8cdf98cb092164a57fcc": {
@@ -3923,7 +4088,10 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "TreasuryFee": "a swap went through the {app} pool",
+      "Sale": "{initiator} sold through {app}"
+    },
     "createdAt": "2026-10-17T11:16:14.303Z"
   },
   "0x99fa82b022be4575891a43b757bc770691e18fda": {
@@ -4787,7 +4955,10 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "FeeAccrued": "a swap went through the {app} pool",
+      "TreasuryPaid": "{app} paid its treasury"
+    },
     "createdAt": "2026-10-14T23:36:38.605Z"
   },
   "0xf93c74e12fceb30b40d721bb7365bd6b63eaad55": {
@@ -5768,7 +5939,8 @@
       "BrickPlaced": "{player} placed brick #{brickId} in round {roundId} of {app}",
       "BrickETHClaimed": "{player} claimed from brick #{brickId} in {app}",
       "RoundFinalized": "{pharaoh} became pharaoh of round {roundId} in {app}",
-      "RoundStarted": "{app} started round {roundId}"
+      "RoundStarted": "{app} started round {roundId}",
+      "ETHClaimed": "{player} claimed from {app}"
     },
     "createdAt": "2026-10-13T06:26:51.348Z"
   },
@@ -6821,7 +6993,12 @@
       "NotePosted": "{author} wrote a note: {text}",
       "Sealed": "{author} sealed a note on {app}",
       "Settled": "{keeper} settled a note on {app}",
-      "SwapFee": "{trader} traded on {app}"
+      "SwapFee": "{trader} traded on {app}",
+      "Swept": "{app} swept epoch {epoch}",
+      "Accrued": "{app} added to the pot of day {day}",
+      "ThesisReleased": "{app} released thesis {id}",
+      "Observed": "{app} checked thesis {id}",
+      "JudgedPaid": "{app} paid out day {day}"
     },
     "createdAt": "2026-10-11T13:39:23.057Z"
   },
@@ -7272,7 +7449,10 @@
     "previewUrl": null,
     "description": null,
     "maker": null,
-    "templates": {},
+    "templates": {
+      "Distributed": "{app} shared out its fees",
+      "FeeTaken": "a swap went through the {app} pool"
+    },
     "createdAt": "2026-10-09T15:47:41.805Z"
   },
   "0x002021b4aeb4125ff25e0353b004f6fdec5f93ed": {
@@ -7943,8 +8123,10 @@
     "description": "The Uniswap v4 hook of the OG token pool, which splits swap fees between holder rewards and the team.",
     "maker": null,
     "templates": {
-      "FeeSplit": "{router} routed a swap through the {app} pool",
-      "PoolOpened": "{app} opened its pool"
+      "FeeSplit": "a swap went through the {app} pool",
+      "PoolOpened": "{app} opened its pool",
+      "TeamPaid": "{app} paid out the team share",
+      "ClaimsRedeemed": "{app} paid out holder rewards"
     },
     "createdAt": "2026-10-08T11:36:34.754Z"
   },

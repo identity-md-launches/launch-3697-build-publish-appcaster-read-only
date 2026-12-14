@@ -1,0 +1,49 @@
+// A site and its app are one thing (site/site-link.mjs, site/sites-store.mjs).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { orderNames, pageTitle } from '../site/site-link.mjs';
+import { addLiveSites, applyLinks, linkLiveSite, resetSites } from '../site/sites-store.mjs';
+
+const APP = '0xfe324945bf6dd21f293cfadeabf2515a76874055';
+const M = '0x1111111111111111111111111111111111111111';
+const at = '2026-12-14T10:00:00Z'; const DAY = Math.floor(Date.parse(at) / 86400000);
+const row = (host, job) => ({ id: job, status: 'named', url: `https://${host}`, label: host.split('.')[0], blockNumber: 200, namedAt: at, jobId: job });
+const meta = { buildBlock: 100, known: [['old-tree.imd.site', 'IMD Christmas Tree', 3, 0, M]] };
+const leadOf = (a) => (a === APP ? APP : null);
+
+test('an order text gives the contracts and hosts it names; a page title is the name before its tagline', () => {
+  const n = orderNames([`rebuild https://old-tree.imd.site/ for ${APP.toUpperCase().replace('0X', '0x')}.`]);
+  assert.deepEqual(n, { addrs: [APP], hosts: ['old-tree.imd.site'] });
+  assert.equal(pageTitle('<title>IMD Christmas Tree: hang an ornament with a wish</title>'), 'IMD Christmas Tree');
+  assert.equal(pageTitle('<title>Vite + React</title>'), null);
+});
+
+test('a live site whose order names one app contract becomes that app\'s update, not a site', async () => {
+  resetSites();
+  let rows = addLiveSites([row('christmastree.imd.site', 'j1')], meta, []);
+  assert.equal(rows[0].k, 'new');
+  await linkLiveSite('j1', { objective: `Update the site of ${APP}`, paidBy: M }, { leadOf, meta });
+  rows = applyLinks(rows);
+  assert.deepEqual([rows[0].app, rows[0].k, rows[0].id], [APP, 'upd', `upd:app:${APP}:${DAY}`]);
+});
+
+test('an order naming an existing site of the same wallet makes a new version of it; another wallet\'s does not', async () => {
+  for (const [who, k] of [[M, 'upd'], ['0x2222222222222222222222222222222222222222', 'new']]) {
+    resetSites();
+    const rows = addLiveSites([row('tree.imd.site', 'j2')], meta, []);
+    await linkLiveSite('j2', { objective: 'replace https://old-tree.imd.site with a new design', paidBy: who }, { leadOf, meta });
+    assert.equal(applyLinks(rows)[0].k, k);
+  }
+  resetSites();
+});
+
+test('the site\'s own files link it and give its name', async () => {
+  resetSites();
+  const rows = addLiveSites([row('x1.imd.site', 'j3')], meta, []);
+  const files = { 'index.html': '<title>My Page</title><script type="module" src="./assets/a.js"></script>', 'assets/a.js': `const C="${APP}"` };
+  const fetch = async (u) => { const t = files[u.split('/').slice(5).join('/')]; return { ok: Boolean(t), text: async () => t }; };
+  await linkLiveSite('j3', { objective: 'a page', site: { cid: 'b'.repeat(59) } }, { leadOf, meta, fetch });
+  const r = applyLinks(rows)[0];
+  assert.deepEqual([r.app, r.name], [APP, 'My Page']);
+  resetSites();
+});

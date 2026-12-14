@@ -1,23 +1,11 @@
 // appcaster: the profile page, its own chunk (loaded by views.mjs route() on the first visit to it).
 
-import {
-  h, link, img, nameTile, previewOf, feedItem, statusBar, buildFeed, visibleEvents,
-  appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
-  replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
-  appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
-  hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS,
-} from './home.mjs';
-import { walletName, appNameMark } from './feed.mjs';
-import { launchTitle } from './names.mjs';
-import { placePictures } from './feed.mjs';
-import { groupFeed, mergePeople, groupPlanned, foldPictures, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
+import { h, link, img, previewOf, buildFeed, appName, walletLabel, shortAddr, etherscanAddr, isMint, appIcon, cleanDesc } from './home.mjs';
+
+import { groupFeed, fillList, isWallet, isKnownContract } from './feed.mjs';
 import { avatar } from './names.mjs';
-import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-store.mjs';
-import { CONTRACT_BLOCK } from './contracts.mjs';
-import { verdictOf, requestVerdicts, onVerdicts } from './wallets.mjs';
-import {
-  GROUP_PAGE, GROUP_ROWS, ctx, pageSide, itemsList, jobsOf, lc, openGroups, orderedView, ordersOf, page, pageOf, pager, place, plural, profileData, setTitle,
-} from './views.mjs';
+
+import { GROUP_PAGE, GROUP_ROWS, ctx, pageSide, itemsList, jobsOf, lc, openGroups, ordersOf, page, pageOf, pager, place, plural, profileData, setTitle, orderedView } from './views.mjs';
 
 function groupLabel(g) {
   return [g.made ? 'made it' : null, plural(g.count, 'event')].filter(Boolean).join(' · ');

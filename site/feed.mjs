@@ -5,7 +5,7 @@
 // Chain text goes in as text nodes only.
 
 import {
-  h, link, img, appName, walletLabel, shortAddr, safeUrl, txUrl, isAddress, isMint, mintId,
+  h, link, img, openWait, appName, walletLabel, shortAddr, safeUrl, txUrl, isAddress, isMint, mintId,
   num, timeText, previewOf, previewSize, nameTile, mintPicture, canonImg, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark, resultPic,
 } from './home.mjs';
 import { clampText, mintImageSrc } from './mint-picture.mjs';
@@ -104,6 +104,8 @@ export function printedIssue(issueId, media = FEED_MEDIA, app = null) {
   if (ISSUE_READER && !ISSUE_ASKED.has(k)) { ISSUE_ASKED.add(k); try { ISSUE_READER(owner, id); } catch { /* the row keeps the issue id */ } }
   return null;
 }
+// multicall3: the helper contract most deliveries go through, known before any read
+const HELPERS = new Set(['0xca11bde05977b3631167028862be2a173976ca11']);
 export function templateParts(tpl, ev, apps) {
   if (typeof tpl !== 'string' || !tpl) return null;
   const parts = []; let missing = false; let last = 0;
@@ -122,9 +124,9 @@ export function templateParts(tpl, ev, apps) {
       // the sentence's actor (its leading field) is a helper contract (multicall3, a router): the
       // wallet that sent the transaction acted (site/senders.json, read live for new events)
       const raw = lc(ev.args[k]);
-      if (m.index === 0 && isAddress(raw) && !(apps && apps[raw]) && (CODE.has(raw) || CONTRACTS.has(raw))) {
-        const s = SENDERS.get(lc(ev.tx));
-        if (s) v = { wallet: s };
+      if (m.index === 0 && isAddress(raw) && !(apps && apps[raw]) && (CODE.has(raw) || CONTRACTS.has(raw) || HELPERS.has(raw) || lc(ev.via) === raw)) {
+        const s = SENDERS.get(lc(ev.tx)) || (lc(ev.via) === raw ? lc(ev.person) : null);
+        v = s && s !== raw ? { wallet: s } : 'someone'; // a contract is never named as the one who acted
       }
     } else { missing = true; v = ''; }
     parts.push(v);
@@ -247,7 +249,7 @@ export function describeGroup(g, apps) {
         if (w && !vals.includes(w)) vals.push(w);
       }
       vals.forEach((w) => named.add(w));
-      if (vals.length > 1) parts = [...parts.slice(0, at + 1), ` and ${vals.length - 1} more`, ...parts.slice(at + 1)];
+      if (vals.length > 1) { parts = [...parts.slice(0, at + 1), ' ', { more: vals.length - 1, name: `and ${vals.length - 1} more` }, ...parts.slice(at + 1)]; g.alsoTo = vals; }
     }
     for (const p of parts) if (p && typeof p === 'object' && p.wallet) named.add(p.wallet);
   }
@@ -258,7 +260,8 @@ export function describeGroup(g, apps) {
     actor = recipients[0] ?? null;
     parts = actor ? [{ wallet: actor }, ' minted ', appPart, nums] : [appPart, ` minted${nums || ' a token'}`];
   }
-  g.others = recipients.filter((a) => a !== actor && !named.has(a)).length;
+  const also = recipients.filter((a) => a !== actor && !named.has(a));
+  g.others = also.length; g.alsoFor = also;
   // Who did it, from the transaction (never from the app's name): the swarm when the Intake
   // contract completed a job in it; a person when a wallet acted; else the app by its own rules.
   g.request = swarmRequest(g.tx);
@@ -291,7 +294,7 @@ export const isSetting = (name) => SETTING_RE.test(String(name || ''));
 function sentenceKey(g, apps) {
   if (!g || g.kind !== 'tx' || !g.said || !g.actor || !isWallet(apps, g.actor) || g.others) return null;
   if (!g.parts.some((p) => p && typeof p === 'object' && p.wallet === g.actor)) return null;
-  const text = g.parts.map((p) => (typeof p === 'string' ? p : p.wallet === g.actor ? '\u0000' : p.wallet ? `w:${p.wallet}` : `a:${p.app}`)).join('');
+  const text = g.parts.map((p) => (typeof p === 'string' ? p : p.wallet === g.actor ? '\u0000' : p.wallet ? `w:${p.wallet}` : p.more ? `m:${p.more}` : `a:${p.app}`)).join('');
   return `${g.app}|${(g.mints || []).length ? 'pic' : ''}|${text}`;
 }
 /**
@@ -320,7 +323,7 @@ export function namesParts(actors, max = NAMES_SHOWN) {
     if (i > 0) out.push(i === shown.length - 1 && !more ? ' and ' : ', ');
     out.push({ wallet: a });
   });
-  if (more > 0) out.push(` and ${more} more`);
+  if (more > 0) out.push(' ', { more, name: `and ${more} more` });
   return out;
 }
 /**
@@ -335,7 +338,7 @@ export function namesParts(actors, max = NAMES_SHOWN) {
 export const DAY = 86400;
 export const HOUR = 3600;
 const QUOTE_RE = /“[^”]*”/g;
-const actorText = (g) => g.parts.map((p) => (typeof p === 'string' ? p : p.wallet === g.actor ? '\u0000' : p.wallet ? `w:${p.wallet}` : `a:${p.app}`)).join('');
+const actorText = (g) => g.parts.map((p) => (typeof p === 'string' ? p : p.wallet === g.actor ? '\u0000' : p.wallet ? `w:${p.wallet}` : p.more ? `m:${p.more}` : `a:${p.app}`)).join('');
 export function actionKey(g, apps) {
   if (!g || g.kind !== 'tx' || !g.said || g.who === 'swarm' || !g.actor || !isWallet(apps, g.actor) || g.others) return null;
   if (!g.parts.some((p) => p && typeof p === 'object' && p.wallet === g.actor)) return null;
@@ -399,7 +402,6 @@ function peopleRow(rows) {
   return m;
 }
 /** Kept for callers of the earlier fold: the picture fold is undone, groups pass through. */
-export function foldPictures(groups) { return groups; }
 
 /**
  * A picture is shown large once: on the row of whoever made it (the swarm's row, else the oldest
@@ -444,7 +446,7 @@ export function placePictures(page, all, media) {
 
 export function groupKey(g) {
   if (!g) return null;
-  if (g.kind === 'upkeep') return g.key;
+  if (g.kind === 'upkeep' || g.kind === 'hold') return g.key;
   if (g.merged) return `merged:${lc(g.tx)}:${g.rows.length}`;
   if (g.kind === 'swarmrow') return `swarmrow:${g.id}`;
   if (g.folded) return `folded:${lc(g.tx)}:${g.lines.length}`;
@@ -481,6 +483,17 @@ export function omitParts(parts, view) {
     out = out.slice(1);
     if (typeof out[0] === 'string') out[0] = out[0].replace(/^[\s:]+/, '');
   }
+  // "… for {this wallet}", "… to {this wallet}": the page is this wallet's
+  if (view.wallet) {
+    for (let i = out.length - 1; i > 0; i--) {
+      const p = out[i];
+      if (!p || typeof p !== 'object' || p.wallet !== lc(view.wallet) || typeof out[i - 1] !== 'string' || !/\b(?:for|to)\s*$/.test(out[i - 1])) continue;
+      if (out[i + 1] === ' ' && out[i + 2]?.more) continue; // "to {a} and 3 more" keeps its name
+      out[i - 1] = out[i - 1].replace(/\s*\b(?:for|to)\s*$/, '');
+      out.splice(i, 1);
+    }
+    out = out.filter((p) => p !== '');
+  }
   if (view.app) {
     for (let i = out.length - 1; i > 0; i--) {
       const p = out[i];
@@ -500,7 +513,7 @@ export function omitParts(parts, view) {
   return out.length ? out : parts;
 }
 
-function sentence(doc, parts, names, cls = 'sentence', view = null, apps = null) {
+function sentence(doc, parts, names, cls = 'sentence', view = null, apps = null, opener = null) {
   const p = h(doc, 'p', { class: cls });
   for (const part of omitParts(parts, view)) {
     if (typeof part === 'string') {
@@ -514,6 +527,7 @@ function sentence(doc, parts, names, cls = 'sentence', view = null, apps = null)
         }
       }
     } else if (part.wallet) p.appendChild(walletName(doc, part.wallet, names));
+    else if (part.more) p.appendChild(opener ? opener(part.name) : doc.createTextNode(part.name));
     else p.appendChild(appNameMark(doc, apps, part.app, part.name));
   }
   return p;
@@ -537,12 +551,36 @@ function subLine(doc, it, name, now, extra, view = null, apps = null) {
   return p;
 }
 
+const HIDE_SITE = Symbol('the page is this app'); // an app's own page already has its "open site" button
+/**
+ * "and 3 more" as a button that opens `list` (the same list "show each" opens). The words stay; aria-expanded says which.
+ */
+function listOpener(doc, list, cls = 'and-more') {
+  return (words) => {
+    const b = h(doc, 'button', { type: 'button', class: cls, 'aria-expanded': 'false' }, words);
+    b.addEventListener?.('click', () => {
+      const open = b.getAttribute('aria-expanded') === 'true';
+      if (open) list.setAttribute('hidden', ''); else list.removeAttribute('hidden');
+      b.setAttribute('aria-expanded', String(!open));
+      globalThis.appcaster?.namesSoon?.();
+    });
+    return b;
+  };
+}
+/** The other wallets of one transaction (copies delivered, tokens minted for them), one line each. */
+function walletLines(doc, it, wallets, apps, names, now) {
+  return h(doc, 'ol', { class: 'each-lines', hidden: '' }, ...wallets.map((w) => {
+    const m = (it.mints || []).find((e) => mintTo(e) === w);
+    return eachLine(doc, { actor: w, app: it.app, tx: it.tx, time: it.time, parts: [{ wallet: w }, m && mintId(m) != null ? ` ${mintLabel(apps, m, mintId(m))}` : ''] }, names, now, apps);
+  }));
+}
 /** A label with a full form (1280) and a short form (390), so the footer row never wraps. */
 function twoWay(doc, long, short) {
   return [h(doc, 'span', { class: 'lab-long' }, long), h(doc, 'span', { class: 'lab-short', 'aria-hidden': 'true' }, short)];
 }
 /** The item's footer row: open {app} · transaction · request transaction (swarm) · extra controls. */
 function quietLinks(doc, site, name, tx, request = null, ...extra) {
+  if (extra[0] === HIDE_SITE) { site = null; extra.shift(); }
   const t = txUrl(tx);
   const r = request ? jobUrl(request) : null;
   if (!site && !t && !r && !extra.some(Boolean)) return null;
@@ -575,7 +613,8 @@ export function splitWish(parts) {
 export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   const view = ctx.view || null;
   const name = appName(apps, it.app);
-  const site = safeUrl(apps?.[it.app]?.siteUrl);
+  const site = view && lc(view.app) === lc(it.app) && !view.wallet ? null : safeUrl(apps?.[it.app]?.siteUrl);
+  if (it.kind === 'hold') return openWait(doc, it);
   if (it.kind === 'swarmrow') return swarmRowItem(doc, it, names, now, apps);
   // an app's own upkeep, folded per app per day: one line, no footer
   if (it.kind === 'upkeep') return h(doc, 'li', { class: 'item raw upkeep-line', 'data-key': groupKey(it), 'data-app': it.app },
@@ -605,17 +644,22 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   const thumb = it.picMode === 'thumb' ? thumbOf(doc, it, apps, media, name) : null;
   const wish = /wish/i.test(String(it.events?.map((e) => e.event).join(' '))) || /made a wish/.test(partsText(it.parts, null));
   const w = wish ? splitWish(it.parts) : null;
+  // "…to {a} and 3 more" and "also minted for 2 more wallets": the words open the list of those wallets
+  const others = it.alsoTo?.length > 1 ? it.alsoTo : it.others ? it.alsoFor || [] : [];
+  const list = others.length ? walletLines(doc, it, others, apps, names, now) : null;
+  const opener = list ? listOpener(doc, list) : null;
+  const also = it.others ? (() => { const s = h(doc, 'span', null, 'also minted for '); const words = `${it.others} more ${it.others === 1 ? 'wallet' : 'wallets'}`; s.appendChild(opener ? opener(words) : doc.createTextNode(words)); return s; })() : null;
   return h(doc, 'li', { class: `item who-${it.who || 'person'}${w ? ' wish' : ''}${thumb ? ' has-thumb' : ''}`, 'data-key': groupKey(it), 'data-tx': lc(it.tx) },
     h(doc, 'div', { class: 'row' },
       h(doc, 'div', { class: 'body' },
         // a wish keeps "on {app}" even on the app's own page: "pegzeus.eth made a wish on changeme"
-        sentence(doc, w ? w.parts : it.parts, names, 'sentence', w && view ? { ...view, app: null } : view, apps),
-        subLine(doc, it, name, now, it.others ? `also minted for ${it.others} more ${it.others === 1 ? 'wallet' : 'wallets'}` : null, view, apps)),
+        sentence(doc, w ? w.parts : it.parts, names, 'sentence', w && view ? { ...view, app: null } : view, apps, it.alsoTo ? opener : null),
+        subLine(doc, it, name, now, also, view, apps)),
       thumb),
     w ? clampText(doc, 'p', 'wish-card', w.text) : null,
     // a wish's receipt card repeats the wish: only a real picture of it is shown
     thumb ? null : (mintPics(doc, it, apps, media, w ? { ...ctx, picturesOnly: true } : ctx) || resultFigure(doc, it, name)),
-    quietLinks(doc, site, name, it.tx, it.who === 'swarm' ? it.request : null));
+    quietLinks(doc, site, name, it.tx, it.who === 'swarm' ? it.request : null), list);
 }
 
 /**
@@ -682,14 +726,15 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
     btn.textContent = open ? 'show each' : 'hide';
   });
   const thumb = it.picMode === 'thumb' ? thumbOf(doc, it, apps, media, name) : null;
-  const sent = sentence(doc, it.parts, names, 'sentence', view, apps);
+  const named = (it.parts || []).some((p) => p && p.more); // "{a}, {b} and 2 more": those words open the list, no "show each"
+  const sent = sentence(doc, it.parts, names, 'sentence', view, apps, listOpener(doc, list));
   if (it.repeat) sent.appendChild(h(doc, 'span', { class: 'times' }, ` ×${it.repeat}`));
   return h(doc, 'li', { class: `item merged who-${it.who || 'person'}${thumb ? ' has-thumb' : ''}`, 'data-key': groupKey(it), 'data-tx': lc(it.tx) },
     h(doc, 'div', { class: 'row' },
       h(doc, 'div', { class: 'body' }, sent, subLine(doc, it, name, now, null, view, apps)),
       thumb),
     thumb ? null : mintPics(doc, { ...it, mints: (it.mints || []).slice(0, 1) }, apps, media, ctx),
-    quietLinks(doc, site, name, null, null, btn),
+    quietLinks(doc, site, name, null, null, named ? null : btn),
     list);
 }
 
@@ -703,23 +748,30 @@ export function dayWords(t, now = Date.now() / 1000) {
   const d = new Date(t * 1000);
   return ` on ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
 }
-/** A job title as plain text, cut at its first full stop or 40 characters. */
-export function cutTitle(t) {
-  let s = String(t ?? '').replace(/\s+/g, ' ').trim();
+/** A job title as plain text: web addresses left out, its first sentence, cut at the last whole word within `max` characters. */
+export function cutTitle(t, max = 32) {
+  let s = String(t ?? '').replace(/(?:https?:\/\/|www\.)\S*/gi, ' ').replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:imd\.(?:site|fun)|eth\.limo)\b\S*/gi, ' ')
+    .replace(/\s+/g, ' ').replace(/\s+([.,:;])/g, '$1').trim();
   if (!s || s === '0') return '';
   const stop = s.search(/\.(?:\s|$)/);
-  if (stop >= 0) s = s.slice(0, stop);
-  if (s.length > 40) s = `${s.slice(0, 39).trimEnd()}…`;
-  return s;
+  if (stop > 0) s = s.slice(0, stop);
+  s = s.replace(/[\s:;,–—-]+$/, '');
+  const c = Array.from(s);
+  if (c.length > max) {
+    const head = c.slice(0, max).join('');
+    const word = /\s/.test(c[max]) ? head : head.replace(/\s+\S*$/, '');
+    s = `${(word === head && !/\s/.test(c[max]) ? c.slice(0, max - 1).join('') : word).replace(/[\s:;,–—-]+$/, '')}…`;
+  }
+  return /[\p{L}\p{N}]/u.test(s) ? s : '';
 }
 export function swarmRowText(r, now) {
   const day = r.n > 1 ? dayWords(r.t, now) : '';
   if (r.k === 'new') return { lead: r.maker || null, text: r.maker ? ' published a new site: ' : 'a new site was published: ' };
   // n: 0 = the day of the update is known, the number of updates that day is not
   if (r.k === 'upd') {
-    // what changed: the titles of that day's jobs (as the site page lists them), each cut at its first full stop or 40 characters
+    // what changed: the titles of that day's jobs (as the site page lists them), each its first sentence, cut at a whole word within 32 characters
     // one title per job (two jobs with the same title are two updates); the remainder counts that day's jobs
-    const ts = (Array.isArray(r.jt) ? r.jt : []).map(cutTitle).filter(Boolean);
+    const ts = (Array.isArray(r.jt) ? r.jt : []).map((t) => cutTitle(t)).filter(Boolean);
     const jobs = Math.max(ts.length, Number(r.n) > 0 ? Number(r.n) : 0);
     const shown = ts.slice(0, 3);
     const what = shown.length ? `: ${shown.join(' · ')}${jobs > shown.length ? ` and ${jobs - shown.length} more` : ''}` : '';
@@ -733,7 +785,7 @@ export function siteName(doc, r) {
   const label = String(r.name || r.host || 'site');
   const mark = r.icon
     ? h(doc, 'img', { class: 'site-ico', src: r.icon, alt: '', width: '20', height: '20', loading: 'lazy', decoding: 'async' })
-    : h(doc, 'span', { class: 'site-ico letter', 'aria-hidden': 'true' }, (Array.from(label.trim())[0] || '?').toUpperCase());
+    : h(doc, 'span', { class: 'site-ico letter', 'aria-hidden': 'true', 'data-l': (Array.from(label.trim())[0] || '?').toUpperCase() });
   return h(doc, 'span', { class: 'nm site-nm' }, mark, r.host ? h(doc, 'a', { href: `#/site/${r.host}`, class: 'site-name' }, label) : h(doc, 'span', { class: 'site-name' }, label));
 }
 const SHOT_W = '320'; const SHOT_H = '200';
@@ -745,26 +797,31 @@ const SHOT_W = '320'; const SHOT_H = '200';
 export function swarmRowItem(doc, r, names, now, apps = null) {
   const t = swarmRowText(r, num(now) ?? undefined);
   const when = h(doc, 'span', { class: 'when', 'data-time': num(r.t) }, timeText(r.t, now));
-  if (r.host) {
+  if (r.host || r.app) {
+    // a site that belongs to an app reads as the app's: its name, its mark, its page
+    const app = r.app && apps?.[lc(r.app)] ? lc(r.app) : null;
+    const who = () => (app ? appNameMark(doc, apps, app, launchTitle(apps, app, num(apps[app].launchNumber)), 'app-link') : siteName(doc, r));
+    const to = app ? `#/app/${app}` : `#/site/${r.host}`;
     const big = r.k === 'new' && r.thumb;
     const p = h(doc, 'p', { class: 'sentence' });
     if (r.k === 'new') {
       if (t.lead) p.appendChild(walletName(doc, t.lead, names));
       p.appendChild(doc.createTextNode(t.text));
-      p.appendChild(siteName(doc, r));
-    } else { p.appendChild(siteName(doc, r)); p.appendChild(doc.createTextNode(t.text)); }
+      p.appendChild(who());
+    } else { p.appendChild(who()); p.appendChild(doc.createTextNode(t.text)); }
     if (!big) {
       // an update already says its day ("was updated 2 times today"): no age suffix on the quiet line
       if (r.k !== 'upd') { p.appendChild(doc.createTextNode(' · ')); p.appendChild(when); }
-      const th = r.thumb ? h(doc, 'a', { href: `#/site/${r.host}`, class: 'site-thumb', tabindex: '-1', 'aria-hidden': 'true' },
+      const th = r.thumb ? h(doc, 'a', { href: to, class: 'site-thumb', tabindex: '-1', 'aria-hidden': 'true' },
         h(doc, 'img', { src: r.thumb, alt: '', width: '64', height: '40', loading: 'lazy', decoding: 'async' })) : null;
       return h(doc, 'li', { class: `item site-row site-line${r.k === 'upd' ? ' upd' : ''}`, 'data-key': `swarmrow:${r.id}` },
         h(doc, 'div', { class: 'line-row' }, th, p));
     }
     const im = img(doc, r.thumb, `screenshot of ${r.name}`); im.setAttribute('width', SHOT_W); im.setAttribute('height', SHOT_H);
+    if (/^[0-9a-f]{64}$/.test(r.shot || '')) im.setAttribute('data-full', `https://api.imd.fun/artifacts/${r.shot}`);
     return h(doc, 'li', { class: 'item site-row', 'data-key': `swarmrow:${r.id}` },
       h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, h(doc, 'p', { class: 'sub' }, when))),
-      h(doc, 'a', { href: `#/site/${r.host}`, class: 'shot-link', 'aria-label': `${r.name}, site page` }, h(doc, 'figure', { class: 'pic shot-pic' }, im)),
+      h(doc, 'figure', { class: 'pic shot-pic' }, im),
       h(doc, 'p', { class: 'quiet' },
         r.url ? link(doc, r.url, 'open site', 'q', true) : null,
         r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'explorer job', 'q', true) : null));

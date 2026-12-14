@@ -12,18 +12,12 @@
 // and only one page of rows is ever drawn:
 //   #/app/<a>?page=N   #/people?page=N   #/profile/<p>?page=N   #/profile/<p>?app=<a>&page=N
 
-import {
-  h, link, img, nameTile, previewOf, previewSize, feedItem, statusBar, buildFeed, visibleEvents,
-  appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
-  replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
-  appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
-  hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, isTradeEvent, countable,
-} from './home.mjs';
-import { walletName, appNameMark } from './feed.mjs';
+import { h, link, img, previewOf, statusBar, buildFeed, visibleEvents, appName, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num, replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl, appIcon, cleanDesc, rankApps, filterChips, mintId, hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, isTradeEvent, countable, listedGroups, isListed, weekRows, weekCounts, weekPeople, previewSize } from './home.mjs';
+import { walletName } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { placePictures, sizedFigure } from './feed.mjs';
-import { groupFeed, mergePeople, groupPlanned, foldPictures, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
-import { avatar } from './names.mjs';
+import { groupFeed, groupPlanned, fillList, moreButton, isWallet, legacyStart, adoptRows, groupsSig } from './feed.mjs';
+
 import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-store.mjs';
 import { CONTRACT_BLOCK } from './contracts.mjs';
 import { verdictOf, requestVerdicts, onVerdicts } from './wallets.mjs';
@@ -89,6 +83,7 @@ const fromPre = (rows) => (rows || []).map((r) => ({ ...r, apps: new Map(r.apps 
 export function ctx(state) {
   const s = state && typeof state === 'object' ? state : {};
   return {
+    state: s,
     apps: s.apps && typeof s.apps === 'object' ? s.apps : {},
     events: Array.isArray(s.events) ? s.events : [],
     media: s.media && typeof s.media === 'object' ? s.media : {},
@@ -182,7 +177,9 @@ export function pager(doc, pg, base, query = [], labels = ['newest', '← newer'
 // How many rows each list shows; "show 50 more" raises it until the route changes.
 export const shownBy = new Map();
 export function shownFor(key) { return shownBy.get(key) ?? STEP; }
-if (typeof window !== 'undefined') window.addEventListener?.('hashchange', () => shownBy.clear());
+/** How far each list was opened, kept with a history entry (home.mjs) and put back on "back"; null starts again. */
+const shownNow = () => [...shownBy];
+function setShown(list) { shownBy.clear(); for (const [k, n] of list || []) shownBy.set(k, n); }
 export function redrawSoon() { try { globalThis.appcaster?.redraw?.(); } catch { /* next background read redraws */ } }
 
 // Grouped feed rows (one per transaction), the first `shown`, plus "show 50 more".
@@ -300,11 +297,12 @@ export function appData(state, addr) {
   const events = feed.filter((i) => i.kind === 'event');
   const people = new Set(events.map(personOf).filter((p) => isWallet(c.apps, p)));
   const p = c.pre?.app?.[a]?.stats;
+  const wr = weekRows(c.state); // the one "this week" count
   if (p) {
     // counts from the build (every event of the app), plus what the live read added since
     const fresh = events.filter((e) => newer(c, e));
     return { app, feed, events: p.events + fresh.length, launches: feed.length - events.length, contracts: group ? group.contracts : [a],
-      mints: p.mints + fresh.filter(isMint).length, people: p.people, week: p.week + fresh.filter((e) => !isTradeEvent(e, c.apps)).length, // plain trades never count
+      mints: p.mints + fresh.filter(isMint).length, people: p.people, week: wr ? wr.filter((r) => r.app === a).length : p.week + fresh.filter((e) => !isTradeEvent(e, c.apps)).length, // plain trades never count
       maker: makerOf(app) || (group ? group.contracts.map((k) => makerOf(c.apps[k])).find(Boolean) : null) || null };
   }
   return {
@@ -451,7 +449,9 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
     // an unused app says so, under its launch announcement
     !d.events && d.feed.length ? h(doc, 'p', { class: 'empty' }, 'no activity yet') : null);
   const side = h(doc, 'aside', { class: 'col-side', 'aria-label': `more about ${name}` });
-  const forms = Array.isArray(c.pre?.app?.[addr]?.forms) ? c.pre.app[addr].forms : sentenceForms(c, addr, d.feed);
+  // the loaded events hold the whole week: counted from them (live ones too); else the build's counts
+  const loadedWeek = d.feed.filter((e) => e.kind === 'event' && (num(e.time) ?? 0) >= c.now - WEEK_S && !isTradeEvent(e, c.apps)).length;
+  const forms = Array.isArray(c.pre?.app?.[addr]?.forms) && loadedWeek < week ? c.pre.app[addr].forms : sentenceForms(c, addr, d.feed);
   if (forms.length) side.appendChild(h(doc, 'section', { class: 'box', 'aria-labelledby': 'what-h' },
     h(doc, 'h2', { class: 'box-title', id: 'what-h' }, 'what people do here'),
     h(doc, 'ul', { class: 'top-list' }, ...forms.map((f) => h(doc, 'li', { class: 'top-row' },
@@ -502,11 +502,11 @@ export function appRows(c, period = 'week') {
   // 24 hours, month and all time are counted at build time too (data/apps.json "counts")
   const act = c.pre?.apps?.activity || c.pre?.home?.activity;
   const pc = p.key !== 'week' ? c.pre?.apps?.counts?.[p.key] : null;
-  let counts = null;
+  let counts = p.key === 'week' ? weekCounts(c.state) : null;
   if (pc && typeof pc === 'object') {
     counts = { ...pc };
     for (const e of countable(c.apps, c.events)) if (newer(c, e) && (p.secs == null || (num(e.time) ?? 0) >= c.now - p.secs)) counts[lc(e.contract || e.app)] = (counts[lc(e.contract || e.app)] || 0) + 1;
-  } else if (act && p.key === 'week') {
+  } else if (!counts && act && p.key === 'week') {
     counts = {};
     for (const [a, times] of Object.entries(act)) for (const [t, n] of times) if (t >= c.now - WEEK_S && t <= c.now + 3600) counts[a] = (counts[a] || 0) + n;
     for (const e of countable(c.apps, c.events)) if (newer(c, e) && (num(e.time) ?? 0) >= c.now - WEEK_S) counts[lc(e.contract || e.app)] = (counts[lc(e.contract || e.app)] || 0) + 1;
@@ -514,7 +514,7 @@ export function appRows(c, period = 'week') {
   const ranked = rankApps(c.apps, c.events, c.now, counts);
   const byLead = new Map(ranked.map((r) => [r.addr, r]));
   const rows = [];
-  for (const g of appGroups(c.apps)) {
+  for (const g of listedGroups(c.apps)) {
     const r = byLead.get(g.lead);
     const app = r ? r.app : c.apps[g.lead];
     const recent = r ? r.recent : c.events.reduce((n, e) => n + (g.contracts.includes(lc(e?.app)) && (num(e.time) ?? 0) >= c.now - WEEK_S && !HIDDEN_EV.includes(e.event) && !isTradeEvent(e, c.apps) ? 1 : 0), 0);
@@ -531,13 +531,12 @@ export function appRow(doc, c, r, mixed = false) {
   const line = cleanDesc(r.app?.description, r.name, r.app?.name, r.app?.launchSlug);
   return h(doc, 'li', { class: 'app-row' },
     src ? h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, ''))
-      : h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm shot-icon', tabindex: '-1', 'aria-hidden': 'true' }, appIcon(doc, c.apps, r.addr, 'mark-lg')),
+      : null,
     h(doc, 'div', { class: 'app-row-body' },
       h(doc, 'a', { href: `#/app/${r.addr}`, class: 'name nm' }, appIcon(doc, c.apps, r.addr), h(doc, 'span', null, r.name), mixed ? h(doc, 'span', { class: 'kind-tag' }, 'app') : null),
       line ? h(doc, 'p', { class: 'line' }, line) : null,
-      h(doc, 'p', { class: 'chips-sm' },
-        h(doc, 'span', { class: `chip-sm${r.site ? ' lit' : ''}` }, r.site ? 'has a site' : 'no site'))),
-    h(doc, 'span', { class: 'count label' }, r.recent ? `${r.recent} ${r.when || 'this week'}` : `quiet ${r.when || 'this week'}`));
+      r.site ? h(doc, 'p', { class: 'chips-sm' }, h(doc, 'span', { class: 'chip-sm lit' }, 'has a site')) : null),
+    r.recent ? h(doc, 'span', { class: 'count label' }, `${r.recent} ${r.when || 'this week'}`) : null);
 }
 
 // ---------- sites (#/apps?filter=sites, #/site/<host>) ----------
@@ -571,17 +570,16 @@ export function siteRow(doc, c, r, mixed = false) {
   if (pic && full) whenSeen(pic, () => pic.setAttribute('src', full));
   return h(doc, 'li', { class: 'app-row site-list-row' },
     pic ? h(doc, 'a', { href: `#/site/${r.host}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, pic)
-      : h(doc, 'a', { href: `#/site/${r.host}`, class: 'shot-sm shot-icon', tabindex: '-1', 'aria-hidden': 'true' }, swarmMarkOrNull(doc)),
+      : null,
     h(doc, 'div', { class: 'app-row-body' },
       h(doc, 'a', { href: `#/site/${r.host}`, class: 'name nm' }, siteIcon(doc, r), h(doc, 'span', null, r.name), mixed ? h(doc, 'span', { class: 'kind-tag' }, 'site') : null),
       h(doc, 'p', { class: 'line' }, r.host)),
     h(doc, 'span', { class: 'count label' }, `${r.n} ${r.n === 1 ? 'version' : 'versions'}`));
 }
-function swarmMarkOrNull(doc) { return h(doc, 'span', { class: 'mark-lg' }); }
 /** The site's own favicon (read from its page at build time), or a letter tile. */
 export function siteIcon(doc, r, cls = 'site-ico') {
-  return r.icon ? h(doc, 'img', { class: cls, src: r.icon, alt: '', width: '20', height: '20', loading: 'lazy', decoding: 'async' })
-    : h(doc, 'span', { class: `${cls} letter`, 'aria-hidden': 'true' }, (Array.from(String(r.name || r.host || '?').trim())[0] || '?').toUpperCase());
+  return r.icon ? h(doc, 'img', { class: cls, src: r.icon, alt: '', width: '20', height: '20', loading: 'lazy', decoding: 'async', 'aria-hidden': 'true' })
+    : h(doc, 'span', { class: `${cls} letter`, 'aria-hidden': 'true', 'data-l': (Array.from(String(r.name || r.host || '?').trim())[0] || '?').toUpperCase() });
 }
 const TRANSPARENT = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 let seenIO = null; const seenFns = new WeakMap();
@@ -657,7 +655,9 @@ function topUsersBox(doc, c, addr, feed) {
       'aria-selected': String(on), 'aria-controls': id(`p-${p.key}`), tabindex: on ? '0' : '-1', 'aria-label': p.label }, p.tab);
     btns.push(b); tabs.appendChild(b);
     const pt = c.pre?.app?.[addr]?.top?.[p.key];
-    const ranked = Array.isArray(pt) ? Object.assign(pt.slice(), { checking: 0 }) : topUsers(c, feed, p.key);
+    // a day and a week roll from now, live events included; longer periods are the build's
+    const wk = p.secs != null && p.secs <= WEEK_S ? weekPeople(c.state, p.secs, addr) : null;
+    const ranked = wk ? Object.assign(wk.slice(0, TOP_USERS).map((r) => ({ ...r, apps: [...r.apps].sort((x, y) => ((y[0] === addr) - (x[0] === addr)) || (y[1] - x[1])) })), { checking: 0 }) : Array.isArray(pt) ? Object.assign(pt.slice(), { checking: 0 }) : topUsers(c, feed, p.key);
     const panel = h(doc, 'div', { class: 'top-panel', role: 'tabpanel', id: id(`p-${p.key}`), 'aria-labelledby': id(`t-${p.key}`), hidden: on ? null : '' },
       ranked.length ? h(doc, 'ol', { class: 'people people-sm' }, ...ranked.map((r, i) => personRow(doc, c, r, i, chipsOf(r, p), `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)))
         : h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no wallets in the ${p.label}`),
@@ -797,11 +797,11 @@ export function orderedView(doc, c, addr, made, ordered0) {
   const ordered = ordered0 || jl.length ? builtJobs(addr, ordered0 || [], jl) : null;
   const out = [];
   if (made.length) {
-    const week = c.now - 7 * 24 * 3600;
+    const week = c.now - 7 * 24 * 3600; const wr = weekRows(c.state);
     out.push(h(doc, 'h2', { class: 'section-title' }, 'apps made'),
       h(doc, 'ul', { class: 'made-cards' }, ...made.map((a) => appCard(doc, {
         addr: a, app: c.apps[a], name: launchTitle(c.apps, a, num(c.apps[a]?.launchNumber)),
-        recent: c.events.filter((e) => lc(e?.app) === a && (num(e.time) ?? 0) >= week && !HIDDEN_EV.includes(e.event) && !isTradeEvent(e, c.apps)).length,
+        recent: wr ? wr.filter((r) => r.app === a).length : c.events.filter((e) => lc(e?.app) === a && (num(e.time) ?? 0) >= week && !HIDDEN_EV.includes(e.event) && !isTradeEvent(e, c.apps)).length,
       }, c.media))));
   }
   if (made.length && ordered && !ordered.length && c.ordersStatus === 'live') return out;
@@ -900,6 +900,8 @@ export const PERIODS = [
 export function rankPeople(state, period = 'all') {
   const c = ctx(state);
   const p = PERIODS.find((x) => x.key === period) || PERIODS[3];
+  const rolled = p.secs != null && p.secs <= WEEK_S ? weekPeople(state, p.secs) : null; // a day, a week: from now, live events included
+  if (rolled) return Object.assign(rolled, { checking: 0 });
   const since = p.secs == null ? null : c.now - p.secs;
   const map = new Map();
   const ok = rankableWallets(c);
@@ -998,10 +1000,12 @@ export function builderCount(r) {
  * "+N more", and the counts at the right. 1280: one line. 390: name; counts; chips.
  */
 export function personRow(doc, c, r, i, chips, countText) {
-  const list = chips || [];
+  const all = chips || [];
+  const list = all.filter(([a]) => isListed(c.apps, a)); // a lone token or hook gets no chip
+  const total = Math.max(all.length, num(r.nApps) ?? 0) - (all.length - list.length);
   const box = h(doc, 'span', { class: 'chips-app' }, ...list.slice(0, 3).map(([a, k]) => h(doc, 'a', { href: `#/app/${a}`, class: 'chip-app', title: appName(c.apps, a) },
     appIcon(doc, c.apps, a), h(doc, 'span', { class: 'chip-name' }, appName(c.apps, a)), k != null ? h(doc, 'span', { class: 'chip-n' }, String(k)) : null)),
-  Math.max(list.length, num(r.nApps) ?? 0) > 3 ? h(doc, 'span', { class: 'chip-more' }, `+${Math.max(list.length, num(r.nApps) ?? 0) - 3} more`) : null);
+  total > 3 ? h(doc, 'span', { class: 'chip-more' }, `+${total - 3} more`) : null);
   return h(doc, 'li', { class: 'person' },
     h(doc, 'span', { class: 'rank' }, String(i + 1)),
     h(doc, 'span', { class: 'person-name' }, walletName(doc, r.addr, c.names, 'name')),
@@ -1049,7 +1053,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
   const ranked = rankPeople(state, p.key);
   // the ranking was worked out at build time for every wallet; the first 300 travel in people.json
   // and the rest in pages (data/people/{period}/{n}.json) read when "show 50 more" reaches them
-  const preRows = c.pre?.people?.users?.[p.key];
+  const preRows = p.secs != null && p.secs <= WEEK_S && weekRows(state) ? null : c.pre?.people?.users?.[p.key];
   const preTotal = num(c.pre?.people?.totals?.[p.key]);
   // rows already read: people.json's first 300 plus every history page fetched since (peopleMore);
   // ranked already counts all of them, so only the rows still unread are added to the population
@@ -1066,7 +1070,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
   if (!ranked.length) list = h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no one in the ${p.label}`);
   else {
     list = h(doc, 'ol', { class: 'people' }, ...ranked.slice(0, n).map((r, i) => personRow(doc, c, r, i,
-      [...r.apps.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1)), `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)));
+      [...r.apps.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1)), plural(r.count, 'event'))));
   }
   const more = ranked.length ? moreButton(doc, total - n, STEP, () => {
     shownBy.set(key, n + STEP);
@@ -1125,7 +1129,7 @@ export function register(win = globalThis) {
   if (!win) return null;
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   ns.route = route;
-  ns.views = { builderCount, appRows, renderApp, renderPeople, rankPeople, rankBuilders, topUsers, ordersOf, profileData, appData, parseRoute, attributedPerson, makerOf, pageOf, loadPart, loadParts };
+  ns.views = { shown: shownNow, setShown, builderCount, appRows, renderApp, renderPeople, rankPeople, rankBuilders, topUsers, ordersOf, profileData, appData, parseRoute, attributedPerson, makerOf, pageOf, loadPart, loadParts };
   if (typeof ns.redraw === 'function') { try { ns.redraw(); } catch { /* home redraws on its own */ } }
   return ns;
 }

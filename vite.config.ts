@@ -12,6 +12,12 @@ function copyData(): Plugin {
   return {
     name: 'appcaster-copy-data',
     apply: 'build',
+    // the chain is read up to its newest finalized block before anything is built (the last export stays when it fails)
+    async buildStart() {
+      const { fresh } = await import(pathToFileURL(resolve(__dirname, 'scripts/fresh.mjs')).href);
+      const r = await fresh();
+      console.log(`snapshot: ${r.events} events up to block ${r.toBlock} (${new Date(r.toTime * 1000).toISOString()})`);
+    },
     async closeBundle() {
       const site = resolve(__dirname, 'site');
       const dist = resolve(__dirname, 'dist');

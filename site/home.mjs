@@ -3,12 +3,12 @@
 // All chain text is written with text nodes, never as HTML.
 
 import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
-import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle } from './names.mjs';
+import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle, isPlumbing } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
-import { groupFeed, mergePeople, groupPlanned, registerPlan, foldPictures, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel } from './feed.mjs';
+import { groupFeed, mergePeople, groupPlanned, registerPlan, isWallet, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel } from './feed.mjs';
 import { setupSearch } from './search.mjs';
-import { addLiveSites, untitledLiveJobs, setJobTitle, applyJobTitles } from './sites-store.mjs';
+import { addLiveSites, untitledLiveJobs, setJobTitle, applyJobTitles, applyLinks, linkLiveSite } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
 import { setContracts } from './contracts.mjs';
 import RESULTS from './results.json' with { type: 'json' };
@@ -68,8 +68,55 @@ export let SWARM_TO = 0;
 let SWARM = {};
 export function setSwarm(d) { SWARM = d && typeof d === 'object' ? d : {}; SWARM_TO = Number(SWARM.toBlock) || 0; }
 export const swarmSnap = () => SWARM;
-/** data/known.json: {swarm, contracts}. */
-export function setKnown(d) { if (d && typeof d === 'object') { setSwarm(d.swarm); setContracts(d.contracts); } }
+/** data/known.json: {swarm, contracts, week}. */
+export function setKnown(d) { if (d && typeof d === 'object') { setSwarm(d.swarm); setContracts(d.contracts); setWeek(d.week); } }
+
+// ---------- "this week": one function over the snapshot's last week and the live events ----------
+// data/known.json `week`: {a: [addresses], r: [[time, who, app, contract, mint]]}, who -1 when no wallet acted
+let WEEK_SNAP = null;
+export function setWeek(w) { WEEK_SNAP = w && Array.isArray(w.a) && Array.isArray(w.r) ? w : null; }
+/** The wallet (or contract) an event belongs to: its person, else its app. */
+export const personOfEvent = (ev) => String(isAddress(ev?.person) ? ev.person : ev?.app ?? '').toLowerCase();
+const weekCache = new WeakMap();
+/** Every counted event of the last week as {t, who, app, contract, mint}, or null before known.json is read. */
+export function weekRows(state) {
+  if (!WEEK_SNAP || !state || !Array.isArray(state.events)) return null;
+  const now = num(state.now) ?? Math.floor(Date.now() / 1000);
+  const hit = weekCache.get(state.events);
+  if (hit && hit.snap === WEEK_SNAP && Math.abs(hit.now - now) < 60) return hit.rows;
+  const { a, r } = WEEK_SNAP; const rows = [];
+  for (const [t, w, p, c, m] of r) if (t >= now - WEEK) rows.push({ t, who: w < 0 ? null : a[w], app: leadOf(state.apps, a[p]), contract: a[c], mint: Boolean(m) });
+  for (const e of countable(state.apps, state.events)) {
+    const t = num(e.time);
+    if (t == null || t < now - WEEK || !((num(e.block) ?? -1) > (num(state.snapTo) ?? Infinity))) continue;
+    const who = personOfEvent(e);
+    rows.push({ t, who: isWallet(state.apps, who) && !CODE.has(who) ? who : null, app: e.app, contract: srcOf(e), mint: isMint(e) });
+  }
+  weekCache.set(state.events, { snap: WEEK_SNAP, now, rows });
+  return rows;
+}
+/** contract -> its events this week. */
+export function weekCounts(state) {
+  const rows = weekRows(state); if (!rows) return null;
+  const out = {};
+  for (const r of rows) out[r.contract] = (out[r.contract] || 0) + 1;
+  return out;
+}
+/** Wallets by events in the last `secs` (a week at most), most first; with `app`, only its events count. */
+export function weekPeople(state, secs = WEEK, app = null) {
+  const rows = weekRows(state); if (!rows) return null;
+  const now = num(state.now) ?? Math.floor(Date.now() / 1000);
+  const map = new Map();
+  for (const r of rows) {
+    if (!r.who || r.t < now - secs) continue;
+    let p = map.get(r.who);
+    if (!p) map.set(r.who, (p = { addr: r.who, count: 0, mints: 0, apps: new Map(), last: 0 }));
+    p.apps.set(r.app, (p.apps.get(r.app) || 0) + 1);
+    if (app && r.app !== app) continue;
+    p.count++; if (r.mint) p.mints++; p.last = Math.max(p.last, r.t);
+  }
+  return [...map.values()].filter((p) => p.count).sort((x, y) => (y.count - x.count) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1));
+}
 /**
  * The picture a swarm job made, delivered in transaction `tx` (scripts/results.mjs reads the
  * job's result and keeps its first image file): {src, name} or null. Never invented.
@@ -237,8 +284,10 @@ export function num(v) {
 // Visible events: drop approvals and non-mint transfers.
 export function visibleEvents(events) {
   return (Array.isArray(events) ? events : []).filter((ev) =>
-    ev && typeof ev === 'object' && isAddress(ev.app) && (!HIDDEN.has(ev.event) || isMint(ev)) && withMintPerson(ev));
+    ev && typeof ev === 'object' && isAddress(ev.app) && (!HIDDEN.has(ev.event) || isMint(ev)) && !isSkipped(ev) && withMintPerson(ev));
 }
+/** "{app} skipped issue N for {wallet}": nothing was made or delivered, so no row says it. */
+const isSkipped = (ev) => ev.event === 'Skipped' && ev.args?.issueId != null && ev.args?.subscriber != null;
 
 // Contracts grouped by launch: one group per launchNumber (an app without one is its own group).
 // The group's lead contract is the one with a site, then a screenshot, then the earliest deployed.
@@ -270,6 +319,19 @@ export function appGroups(apps) {
   const fm = foldMap(apps, () => launchGroups(apps), (g) => launchTitle(apps, g.lead, g.launchNumber));
   return [...fm.contracts.entries()].map(([lead, contracts]) => ({ lead, contracts, launches: fm.launches.get(lead) || [],
     launchNumber: (fm.launches.get(lead) || [])[0] ?? num(apps?.[lead]?.launchNumber) }));
+}
+const listedCache = new WeakMap();
+/** The apps the site lists, counts and gives chips: every group but a lone token or pool hook with no site. */
+export function listedGroups(apps) {
+  if (!apps || typeof apps !== 'object') return [];
+  let l = listedCache.get(apps);
+  if (!l) listedCache.set(apps, (l = appGroups(apps).filter((g) => !isPlumbing(apps, g.contracts))));
+  return l;
+}
+/** Whether app `addr` (a lead) is listed. */
+export function isListed(apps, addr) {
+  if (!apps?.[addr]) return true;
+  return !isPlumbing(apps, [addr]) || listedGroups(apps).some((g) => g.lead === addr);
 }
 /** The app (lead contract) a contract belongs to. */
 export function leadOf(apps, addr) {
@@ -430,23 +492,6 @@ export function sameCutoff(a, b) {
     String(a?.blockHash || '').toLowerCase() === String(b?.blockHash || '').toLowerCase();
 }
 
-export function validFirstScreen(first, apps) {
-  return first?.version === 1 && Number.isSafeInteger(first.toBlock) && first.toBlock >= 0 &&
-    Number.isSafeInteger(first.fromBlock) && first.fromBlock >= 0 && first.fromBlock <= first.toBlock &&
-    /^0x[0-9a-f]{64}$/i.test(first.blockHash || '') &&
-    first.catalogueKey === catalogueKey(apps) && Number.isSafeInteger(first.asOf) && first.asOf >= 0 &&
-    Number.isSafeInteger(first.limit) && first.limit > 0 && first.limit <= 200 &&
-    Number.isSafeInteger(first.totalEvents) && first.totalEvents >= first.events?.length &&
-    Number.isSafeInteger(first.totalItems) && first.totalItems >= first.events?.length &&
-    Array.isArray(first.events) && first.events.length <= first.limit &&
-    visibleEvents(first.events).length === first.events.length &&
-    first.events.every((e) => isAddress(e?.app) && num(e.block) != null && e.block >= first.fromBlock && e.block <= first.toBlock) &&
-    first.activity && typeof first.activity === 'object' && !Array.isArray(first.activity) &&
-    Object.entries(first.activity).every(([a, times]) => isAddress(a) && Array.isArray(times) &&
-      times.every((v) => Array.isArray(v) && v.length === 2 && Number.isSafeInteger(v[0]) &&
-        v[0] >= first.asOf - WEEK && v[0] <= first.asOf + 3600 && Number.isSafeInteger(v[1]) && v[1] > 0));
-}
-
 // Exact rolling weekly counts without including old feed rows in the preview.
 export function previewActivity(first, newer, now, apps = null) {
   const counts = {};
@@ -498,21 +543,22 @@ export function nameTile(doc, name) {
   return h(doc, 'div', { class: 'tile', 'aria-hidden': 'true' }, h(doc, 'span', null, name));
 }
 
-export function appCard(doc, { addr, app, recent, contracts, name: title }, media) {
+/** One card: screenshot, mark and name, one line, then "open ↗" left and the week's count (or "new") right. */
+export function appCard(doc, { addr, app, recent, contracts, name: title, isNew }, media) {
   const name = title || appName({ [addr]: app }, addr);
   let src = previewOf(addr, app, media);
   for (const c of contracts || []) { if (src) break; src = previewOf(c, null, media); }
   const site = safeUrl(app.siteUrl);
   const line = cleanDesc(app.description, name, app.name, app.launchSlug);
+  const open = site ? link(doc, site, 'open ↗', 'open', true) : null;
+  open?.setAttribute('aria-label', `open ${name}`);
   return h(doc, 'li', { class: 'card' },
-    src ? h(doc, 'a', { href: `#/app/${addr}`, class: 'shot', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, ''))
-      : h(doc, 'a', { href: `#/app/${addr}`, class: 'shot shot-icon', tabindex: '-1', 'aria-hidden': 'true' }, appIcon(doc, { [addr]: app }, addr, 'mark-xl')),
+    src ? h(doc, 'a', { href: `#/app/${addr}`, class: 'shot', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, '')) : null,
     h(doc, 'div', { class: 'card-body' },
       h(doc, 'a', { href: `#/app/${addr}`, class: 'name nm' }, appIcon(doc, { [addr]: app }, addr), h(doc, 'span', null, name)),
-      line ? h(doc, 'p', { class: 'line' }, line) : null,
-      h(doc, 'div', { class: 'card-foot' },
-        h(doc, 'span', { class: 'label' }, recent ? `${recent} this week` : 'quiet this week'),
-        site ? link(doc, site, `open ${name}`, 'open', true) : null)));
+      h(doc, 'p', { class: 'line', title: line || null }, line || ''),
+      h(doc, 'div', { class: 'card-foot' }, open || h(doc, 'span'),
+        h(doc, 'span', { class: 'label' }, recent ? `${recent} this week` : isNew ? 'new' : ''))));
 }
 
 export function mintId(ev) {
@@ -731,11 +777,9 @@ export const STEP = 50; // items drawn at once; "show 50 more" adds the next one
 // The strip of apps to play with: whole cards only, previous/next buttons, swipe on phones.
 export function appStrip(doc, ranked, media, total = 0) {
   const strip = h(doc, 'section', { class: 'strip', 'aria-labelledby': 'strip-title' });
-  const head = h(doc, 'div', { class: 'strip-head' },
-    h(doc, 'h2', { class: 'strip-title', id: 'strip-title' }, 'apps to play with'),
-    total ? link(doc, '#/apps', `all ${total} apps →`, 'all-apps') : null);
-  strip.appendChild(head);
-  strip.appendChild(h(doc, 'p', { class: 'how' }, 'most active this week'));
+  const tools = h(doc, 'div', { class: 'strip-tools' }, total ? link(doc, '#/apps', `all ${total} apps →`, 'all-apps') : null);
+  strip.appendChild(h(doc, 'div', { class: 'strip-head' },
+    h(doc, 'h2', { class: 'strip-title', id: 'strip-title' }, 'apps to play with · most active this week'), tools));
   if (!ranked.length) { strip.appendChild(h(doc, 'p', { class: 'empty' }, 'no apps with a site yet')); return strip; }
   const ul = h(doc, 'ul', { class: 'cards' });
   for (const r of ranked) ul.appendChild(appCard(doc, r, media));
@@ -756,7 +800,7 @@ export function appStrip(doc, ranked, media, total = 0) {
   next.addEventListener?.('click', () => step(1));
   ul.addEventListener?.('scroll', () => sync(), { passive: true });
   strip.syncNudges = sync;
-  head.insertBefore(h(doc, 'div', { class: 'nudges' }, prev, next), head.lastChild && head.lastChild.className === 'all-apps' ? head.lastChild : null);
+  tools.appendChild(h(doc, 'div', { class: 'nudges' }, prev, next));
   strip.appendChild(ul);
   return strip;
 }
@@ -773,9 +817,13 @@ export function renderHome(root, opts = {}) {
   // Home names the tab again after an app, profile or people page renamed it.
   try { if (doc && 'title' in doc) doc.title = HOME_TITLE; } catch { /* no title */ }
 
-  // the top strip: only apps with a site and a screenshot, most active this week first, at most 8 cards
-  const ranked = rankApps(apps, events, now, opts.activity).filter((r) => safeUrl(r.app.siteUrl) && previewOf(r.addr, r.app, media)).slice(0, STRIP_MAX);
-  const total = appGroups(apps).length;
+  // the top strip: apps with a site and a screenshot that were active this week, most active first, at most 8;
+  // fewer than 4 are filled with the newest such apps, marked "new"
+  const sited = rankApps(apps, events, now, opts.activity).filter((r) => safeUrl(r.app.siteUrl) && previewOf(r.addr, r.app, media));
+  const active = sited.filter((r) => r.recent).slice(0, STRIP_MAX);
+  const newest = sited.filter((r) => !r.recent).sort((x, y) => (num(y.app.launchNumber) ?? 0) - (num(x.app.launchNumber) ?? 0));
+  const ranked = [...active, ...newest.slice(0, Math.max(0, STRIP_MIN - active.length)).map((r) => ({ ...r, isNew: true }))];
+  const total = listedGroups(apps).length;
   let strip = appStrip(doc, ranked, media, total);
   const items = opts.feedItems || buildFeed(apps, events);
   const all = withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps);
@@ -788,11 +836,11 @@ export function renderHome(root, opts = {}) {
   const start = legacyStart(items, feed, opts.startPage);
   // the page as shown (a legacy "#/?page=N" slice too) keeps upkeep below its first three rows
   const placed = placePictures(feed.slice(start, start + shown), feed, media);
-  const list = filter === 'all' ? upkeepBelowHead(placed) : placed;
+  const list = withHolds(filter === 'all' ? upkeepBelowHead(placed) : placed, start ? null : opts.wait, opts.waitText, num(opts.snapTime));
   let sec = h(doc, 'section', { class: 'feed', 'aria-labelledby': 'feed-title' });
   const bar = statusBar(doc, opts.status, opts.onRetry);
   if (bar) sec.appendChild(bar);
-  sec.appendChild(h(doc, 'h1', { class: 'feed-title', id: 'feed-title' }, 'what people make and mint in imd apps'));
+  sec.appendChild(h(doc, 'h1', { class: 'sr-only', id: 'feed-title' }, 'feed'));
   if (offered.length > 1) sec.appendChild(filterChips(doc, offered, filter, opts.onFilter, 'feed filter'));
   // What the strip and the rows show, so a background read that changes neither keeps
   // the visitor's place: only the status line is swapped (see keepPlace below).
@@ -813,7 +861,7 @@ export function renderHome(root, opts = {}) {
     ol.groupSig = groupsSig(feed);
     ol.regroup = (m) => groupsSig(filterFeed(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps), filter, apps, m));
     sec.appendChild(ol);
-    const left = feed.length - start - list.length;
+    const left = feed.length - start - placed.length;
     // "show 50 more" counts the rows still hidden as drawn (grouped); "show older" always reads the next page
     const more = typeof opts.onMore === 'function' ? (left > 0 ? moreButton(doc, left, STEP, opts.onMore)
       : opts.hasOlder ? olderButton(doc, typeof opts.onOlder === 'function' ? opts.onOlder : opts.onMore) : null) : null;
@@ -824,7 +872,21 @@ export function renderHome(root, opts = {}) {
   ({ strip, sec } = keepPlace(root, strip, sec, bar));
   strip.syncNudges?.();
   placeSide(root, homeSide(doc, opts.state || opts, apps, media, names, now));
-  return { apps: ranked.length, items: feed.length, launches: feed.filter((i) => i.kind === 'launch').length, shown: list.length };
+  return { apps: ranked.length, items: feed.length, launches: feed.filter((i) => i.kind === 'launch').length, shown: placed.length };
+}
+
+/** A row with nothing to say yet: a grey row as tall as a feed row (not read aloud), or (gap) one line of words. */
+export function openWait(doc, it) {
+  if (it.text) return h(doc, 'li', { class: 'item hold hold-gap', 'data-key': it.key }, h(doc, 'p', { class: 'sub' }, it.text));
+  return h(doc, 'li', { class: 'item hold', 'data-key': it.key, 'aria-hidden': 'true' }, h(doc, 'span', { class: 'bar' }), h(doc, 'span', { class: 'bar short' }));
+}
+const HOLDS = 5;
+/** 'head': placeholder rows above the list until the newest day is read; 'gap': one line where older rows are still missing. */
+export function withHolds(list, wait, text, snapTime) {
+  if (wait === 'head') return [...Array.from({ length: HOLDS }, (_, i) => ({ kind: 'hold', key: `hold:${i}` })), ...list];
+  if (wait !== 'gap' || snapTime == null) return list;
+  const at = list.findIndex((g) => (num(g?.time) ?? Infinity) <= snapTime);
+  return at < 0 ? list : [...list.slice(0, at), { kind: 'hold', key: 'hold:gap', text: text || 'reading older rows…' }, ...list.slice(at)];
 }
 
 /**
@@ -832,6 +894,7 @@ export function renderHome(root, opts = {}) {
  * groups by time. A row older than the oldest drawn group waits for "show older".
  */
 export const STRIP_MAX = 8;
+export const STRIP_MIN = 4;
 /** appcaster's own site: a row about it is never shown in the feed. */
 export const isOwnSiteName = (r) => /^appcaster(?:-|\.)/.test(String(r?.host || '')) || String(r?.name || '').trim().toLowerCase() === 'appcaster';
 /**
@@ -904,8 +967,12 @@ export async function loadSwarmRows(state, draw, fetchImpl = globalThis.fetch) {
     const live = (await res.json())?.sites || [];
     const before = state.swarmRows;
     state.swarmRows = addLiveSites(live, state.swarmMeta || {}, state.swarmRows || []);
-    if (state.swarmRows.length !== before.length || state.swarmRows.some((r, i) => r !== before[i])) draw();
-    await readLiveTitles(state, draw, fetchImpl);
+    // the new versions' job records say which app a site belongs to or which site it replaces: a moment's
+    // wait, so a row is not first drawn as a new site and then as its app's
+    const changed = state.swarmRows.length !== before.length || state.swarmRows.some((r, i) => r !== before[i]);
+    const reading = readLiveTitles(state, draw, fetchImpl);
+    if (changed) { await Promise.race([reading, new Promise((r) => setTimeout(r, 2500))]); draw(); }
+    await reading;
   } catch { /* the built rows stay */ }
 }
 /**
@@ -916,7 +983,8 @@ export async function loadSwarmRows(state, draw, fetchImpl = globalThis.fetch) {
 export async function readLiveTitles(state, draw, fetchImpl = globalThis.fetch, max = 12) {
   const ids = untitledLiveJobs().filter((id) => /^[0-9a-f-]{36}$/.test(id)).slice(0, max);
   if (!ids.length) return 0;
-  let stop = false; let read = 0; let at = 0;
+  let stop = false; let read = 0; let at = 0; let scans = 6;
+  const leadOfKnown = (a) => (state.apps?.[a] ? leadOf(state.apps, a) : null);
   const one = async () => {
     while (!stop && at < ids.length) {
       const id = ids[at++];
@@ -926,13 +994,14 @@ export async function readLiveTitles(state, draw, fetchImpl = globalThis.fetch, 
         const j = await r.json();
         const t = typeof j?.objective === 'string' ? j.objective : typeof j?.title === 'string' ? j.title : '';
         if (t.trim()) { setJobTitle(id, t); read++; }
+        if (await linkLiveSite(id, j, { leadOf: leadOfKnown, meta: state.swarmMeta || {}, fetch: scans > 0 ? fetchImpl : null })) scans--;
       } catch { stop = true; }
     }
   };
   await Promise.all([one(), one()]);
   if (!read) return 0;
   const before = state.swarmRows;
-  state.swarmRows = applyJobTitles(state.swarmRows || []);
+  state.swarmRows = applyLinks(applyJobTitles(state.swarmRows || []));
   if (state.swarmRows.some((r, i) => r !== before[i])) draw();
   return read;
 }
@@ -1004,16 +1073,13 @@ export const HOME_FILTERS = [
   { key: 'onchain', label: 'onchain' },
   { key: 'sites', label: 'sites and swarm work' },
   { key: 'pictures', label: 'with pictures' },
-  { key: 'apps', label: 'new apps' },
 ];
-/** Feed groups that pass a filter: pictures = something minted or a screenshot; apps = launches. */
+/** Feed groups that pass a filter: pictures = something minted or a screenshot. */
 export function filterFeed(groups, filter, apps, media) {
   if (filter === 'all' || !filter) return everythingFeed(groups, apps);
-  if (filter === 'apps') return groups.filter((g) => g.kind === 'launch');
   if (filter === 'onchain') return groups.filter((g) => g.kind !== 'swarmrow');
   if (filter === 'sites') return groups.filter((g) => g.kind === 'swarmrow' || g.who === 'swarm' || g.lines?.some((l) => l.who === 'swarm'));
   if (filter === 'pictures') return groups.filter((g) => (g.kind === 'swarmrow' && g.thumb) || hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media)));
-  if (filter === 'pictures') return groups.filter((g) => hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media)));
   return groups;
 }
 /** The filters that would show something: 'all' always, the others only when they match a group. */
@@ -1044,7 +1110,7 @@ export function homeSide(doc, state, apps, media, names, now) {
     const v = views || { rankBuilders: () => sideData.builders, rankPeople: () => sideData.users, builderCount: builderText };
     box.appendChild(sw);
     const side = state.pre?.home?.side;
-    const ranked = sideWho === 'builders'
+    const ranked = sideWho === 'users' && weekPeople(state) ? weekPeople(state) : sideWho === 'builders'
       ? (state.pre?.people || Array.isArray(state.orders) || !side ? v.rankBuilders(state, 'week') : side.builders)
       : (state.pre?.people || !side ? v.rankPeople(state, 'week') : side.users);
     if (ranked && ranked.length) {
@@ -1060,7 +1126,7 @@ export function homeSide(doc, state, apps, media, names, now) {
     box.appendChild(link(doc, sideWho === 'builders' ? '#/people?who=builders' : '#/people', 'all people →', 'box-link'));
     aside.appendChild(box);
   }
-  const newest = appGroups(apps).map((g) => ({ g, n: num(apps[g.lead]?.launchNumber) ?? -1, t: num(apps[g.lead]?.launchTime) ?? -1 }))
+  const newest = listedGroups(apps).map((g) => ({ g, n: num(apps[g.lead]?.launchNumber) ?? -1, t: num(apps[g.lead]?.launchTime) ?? -1 }))
     .sort((x, y) => (y.n - x.n) || (y.t - x.t)).slice(0, 4);
   if (newest.length) {
     aside.appendChild(h(doc, 'section', { class: 'box', 'aria-labelledby': 'side-new' },
@@ -1215,6 +1281,29 @@ function keepPlace(root, strip, sec, bar) {
 
 // ---------- startup (browser only) ----------
 
+/** A click (or Enter) on a feed picture opens the whole picture in a dialog; Escape, the button or a click closes it. */
+export function setupPictures(win) {
+  const doc = win.document; if (!doc?.body || typeof win.HTMLDialogElement !== 'function') return;
+  let box = null; let from = null;
+  const open = (im) => {
+    const small = im.currentSrc || im.src; const src = safeUrl(im.getAttribute('data-full') || '') || small;
+    if (!box) {
+      const close = h(doc, 'button', { type: 'button', class: 'btn' }, 'close');
+      box = h(doc, 'dialog', { class: 'picture', 'aria-label': 'picture' }, close, h(doc, 'img', { alt: '', referrerpolicy: 'no-referrer' }));
+      box.addEventListener('click', () => box.close());
+      box.addEventListener('close', () => { box.querySelector('img').removeAttribute('src'); from?.focus?.({ preventScroll: true }); });
+      doc.body.appendChild(box);
+    }
+    const big = box.querySelector('img');
+    big.onerror = () => { if (big.getAttribute('src') && big.src !== small) big.src = small; };
+    big.src = src; big.alt = im.alt || 'picture'; from = im;
+    box.showModal();
+  };
+  const of = (t) => { const im = t?.closest?.('.items .pic img'); return im && !im.closest('a') ? im : null; };
+  doc.addEventListener('click', (e) => { const im = of(e.target); if (im) open(im); });
+  doc.addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') return; const im = of(e.target); if (im) { e.preventDefault(); open(im); } });
+}
+
 /** One record in IndexedDB ("appcaster" / "live"): get or put. Never throws; null when unavailable. */
 export function idb(win, op, value) {
   return new Promise((res) => {
@@ -1253,50 +1342,6 @@ export function mergeEvents(a, b) {
   return [...seen.values()];
 }
 
-// Inspect the ordinary snapshot's leading metadata as its one response streams
-// in. A stale preview can be rejected before the large events array finishes.
-// No Range support, special server, second history download, or backend needed.
-async function getSnapshot(paths, onMetadata) {
-  for (const p of paths) {
-    try {
-      const r = await fetch(p, { cache: 'no-cache' });
-      if (!r.ok) continue;
-      let value;
-      if (r.body && typeof r.body.getReader === 'function') {
-        const reader = r.body.getReader();
-        const decoder = new TextDecoder();
-        const chunks = [];
-        let prefix = ''; let inspected = false;
-        try {
-          while (true) {
-            const { done, value: bytes } = await reader.read();
-            if (done) break;
-            const chunk = decoder.decode(bytes, { stream: true });
-            chunks.push(chunk);
-            if (!inspected) {
-              prefix += chunk;
-              const m = /"events"\s*:/.exec(prefix);
-              if (m) {
-                inspected = true;
-                try {
-                  const meta = JSON.parse(prefix.slice(0, m.index).replace(/,\s*$/, '') + '}');
-                  if ('toBlock' in meta) onMetadata(meta);
-                } catch { /* older formats still load through the full parser */ }
-                prefix = '';
-              } else if (prefix.length > 65536) { inspected = true; prefix = ''; }
-            }
-          }
-          chunks.push(decoder.decode());
-          value = JSON.parse(chunks.join(''));
-        } finally { reader.releaseLock(); }
-      } else value = await r.json();
-      const snap = normalizeSnapshot(value);
-      if (snap) { onMetadata(snap); return snap; }
-    } catch { /* previous deployments may have used data/events.json */ }
-  }
-  return null;
-}
-
 // Integration points: sibling modules register route/live in any load order.
 // Only a complete history is passed to the existing view renderers. The home
 // preview and full snapshot share feedItem, appCard, buildFeed and rankApps.
@@ -1304,7 +1349,7 @@ export async function start(root, win = globalThis) {
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   const cur = () => ((win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : ns);
   const state = { apps: {}, events: [], media: {}, names: { ...BUILD_NAMES }, historyReady: false,
-    loaded: false, limit: 50, status: { state: 'loading', text: 'loading snapshot…' } };
+    loaded: false, limit: 50, status: { state: 'loading', text: 'reading…' } };
   let ready = false; let liveTried = false; let inflight = null; let historyFlight = null;
   let catalogue = {}; let catalogueLoaded = false; let baseEvents = []; let newerEvents = []; let newerApps = {};
   let preview = null; let snapshot = null; let metadata = null; let asOf = 0;
@@ -1323,15 +1368,22 @@ export async function start(root, win = globalThis) {
     return m ? Number(m[1]) : 1;
   };
   const isHome = () => /^(?:#\/?)?(?:\?page=[1-9]\d{0,6})?$/.test(String(win.location?.hash || ''));
-  const cutoffText = () => state.snapTo != null ? ` to block ${state.snapTo}` : '';
+  const spanWords = (s) => { const [n, w] = s < 3600 ? [s / 60, 'minute'] : s < 2 * 86400 ? [s / 3600, 'hour'] : [s / 86400, 'day']; const k = Math.max(1, Math.round(n)); return `${k} ${w}${k === 1 ? '' : 's'}`; };
+  const newestAt = () => state.newestAt || asOf || clock();
+  /** How fresh the page is, in words. */
+  const freshWords = () => { const s = clock() - (state.freshAt || clock()); return `up to date ${s < 60 ? 'just now' : `${spanWords(s)} ago`}`; };
+  const readingWords = () => `reading the last ${spanWords(clock() - newestAt())}…`;
+  const oldWords = () => `showing everything up to ${spanWords(clock() - newestAt())} ago`;
   const updateStatus = () => {
     if (!state.loaded) state.status = state.historyError
-      ? { state: 'error', text: 'could not load the snapshot' }
-      : { state: 'loading', text: 'loading snapshot…' };
-    else if (state.historyError) state.status = { state: 'error', text: `full history failed · showing the snapshot${cutoffText()}` };
-    else if (!catalogueLoaded) state.status = { state: 'error', text: `app catalogue failed · showing the snapshot${cutoffText()}` };
-    else state.status = liveStatus || { state: 'snapshot', text: `snapshot${cutoffText()}` };
-    if (state.loaded && !state.historyReady && !state.historyError) state.status = { ...state.status, text: `${state.status.text} · loading full history…` };
+      ? { state: 'error', text: 'the feed could not be read' }
+      : { state: 'loading', text: 'reading…' };
+    else if (state.historyError) state.status = { state: 'error', text: `the full history could not be read · ${oldWords()}` };
+    else if (!catalogueLoaded) state.status = { state: 'error', text: `the list of apps could not be read · ${oldWords()}` };
+    else if (liveStatus?.state === 'live') state.status = { state: 'live', text: freshWords() };
+    else state.status = liveStatus || { state: 'snapshot', text: readingWords() };
+    state.waitText = readingWords(); state.snapTime = asOf || null;
+    if (state.loaded && !state.historyReady && !state.historyError) state.status = { ...state.status, text: `${state.status.text} · reading older history…` };
   };
   const rebuild = () => {
     const base = appsAtCutoff(catalogue, state.snapTo, asOf);
@@ -1375,7 +1427,7 @@ export async function start(root, win = globalThis) {
   };
   const drawPage = () => {
     state.now = clock();
-    if (!state.loaded) { waiting(state.historyError ? 'snapshot unavailable' : 'loading snapshot…'); return; }
+    if (!state.loaded) { waiting(state.historyError ? 'the feed could not be read' : 'reading…'); return; }
     {
       const need = routeFile();
       if (need && !need.ready) { loadRoute(need.rel); if (pre.failed.has(need.rel)) waiting('could not load this page', true); else waiting('loading this page…'); return; }
@@ -1399,7 +1451,7 @@ export async function start(root, win = globalThis) {
       const floor = homeFloor();
       const items = buildFeed(state.apps, state.events).filter((i) => floor == null || (i.block != null && i.block >= floor));
       homeCount = items.length;
-      partial = { activity: previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now, state.apps), feedItems: items,
+      partial = { activity: weekCounts(state) || previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now, state.apps), feedItems: items,
         hasOlder: nextHomePage() != null };
     }
     renderHome(root, { ...state, ...partial, state, filter: homeFilter, onFilter: (k) => { homeFilter = k; homeShown = STEP; draw(); },
@@ -1609,6 +1661,7 @@ export async function start(root, win = globalThis) {
     state.pendingResults = { ...liveKept.pending };
     addSwarm(liveKept.swarm); addResults(liveKept.results); addSenders(liveKept.senders);
     state.media = { ...liveKept.media, ...state.media };
+    if (num(kept.at) != null) state.newestAt = num(kept.at);
     state.liveTo = num(kept.liveTo); if (num(kept.swarmTo) != null) state.swarmTo = num(kept.swarmTo);
     rebuild();
     return true;
@@ -1628,17 +1681,29 @@ export async function start(root, win = globalThis) {
     }
     if (!state.loaded) { draw(); return; }
     const live = cur().live;
-    if (typeof live !== 'function') { draw(); return; }
+    if (typeof live !== 'function') { state.wait = null; draw(); return; }
     liveTried = true;
     const readEpoch = epoch;
-    liveStatus = { state: 'loading', text: `showing snapshot${cutoffText()} · reading newer blocks…` };
+    liveStatus = { state: 'loading', text: readingWords() };
     updateStatus(); draw();
     try {
       // live.mjs writes its cursor/caches into its input. Commit its cursor only
       // on success, and only if the underlying snapshot has not changed meanwhile.
       if (!(state.txInfo instanceof Map)) state.txInfo = new Map(); // shared with the read, kept in IndexedDB
       const input = { ...state };
-      const fresh = await live(input, engaged ? {} : { maxNames: 0 });
+      // events, senders and deliveries as they are read: the newest day first, then the gap to the snapshot
+      const current = () => { state.freshAt = clock(); state.newestAt = clock(); liveStatus = { state: 'live', text: '' }; };
+      const take = (r) => {
+        const evs = (Array.isArray(r?.events) ? r.events : []).filter((ev) => ev && (state.snapTo == null || (num(ev.block) != null && num(ev.block) > state.snapTo)));
+        newerEvents = mergeEvents(newerEvents, evs);
+        if (r?.swarm) addSwarm(r.swarm);
+        if (r?.senders) addSenders(r.senders);
+        rebuild();
+      };
+      const fresh = await live(input, { ...(engaged ? {} : { maxNames: 0 }),
+        // every block is read: the page is up to date, whatever pictures, names and launches still take
+        onHead: (r) => { if (readEpoch !== epoch) return; if (r.complete) current(); take(r); state.wait = r.complete ? null : 'gap'; draw(); },
+        onGap: (r) => { if (readEpoch !== epoch) return; if (!r.partial) current(); take(r); state.wait = null; draw(); } });
       if (readEpoch !== epoch) { refreshNeeded = true; return; }
       if (fresh?.apps && typeof fresh.apps === 'object') newerApps = { ...newerApps, ...fresh.apps };
       const events = Array.isArray(fresh?.events) ? fresh.events.filter((ev) => ev &&
@@ -1660,14 +1725,17 @@ export async function start(root, win = globalThis) {
       const to = num(fresh?.toBlock) ?? num(input.liveTo);
       if (to != null) state.liveTo = to;
       liveStatus = fresh?.partial
-        ? { state: 'error', text: `live to block ${state.liveTo} · newer blocks could not be read yet` }
-        : { state: 'live', text: `live · snapshot${cutoffText()}` };
+        ? { state: 'error', text: 'some of the last days could not be read' }
+        : { state: 'live', text: '' };
+      state.wait = null;
+      if (!fresh?.partial) { state.freshAt = clock(); state.newestAt = clock(); }
       rebuild();
       keepLive();
     } catch {
       if (readEpoch !== epoch) { refreshNeeded = true; return; }
-      liveStatus = { state: 'error', text: `live data failed · showing the snapshot${cutoffText()}` };
-      updateStatus();
+      state.wait = null;
+      liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` };
+      rebuild();
     }
     draw();
   }
@@ -1758,17 +1826,23 @@ export async function start(root, win = globalThis) {
   if (!state.loaded) state.historyError = true;
   rebuild();
   state.history = Promise.resolve(state.loaded);
+  // a return visit continues from the last block read (IndexedDB), before the first draw; then the top of the
+  // feed holds placeholder rows until the newest day is read, unless what is kept is minutes old
+  if (state.loaded) await Promise.race([restoreLive().catch(() => false), new Promise((r) => setTimeout(r, 600))]);
+  if (state.loaded && typeof win.requestAnimationFrame === 'function' && clock() - newestAt() > 600) state.wait = 'head';
+  updateStatus();
   ready = true;
   if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = draw; o.renderHome = renderHome; o.namesSoon = ns.namesSoon; }
   draw();
   // Age the visible "x ago" labels in place (no redraw, focus untouched), every 15 s and
   // whenever the page becomes visible again.
-  const tick = () => { state.now = clock(); updateTimes(root, state.now); };
+  const tick = () => { state.now = clock(); updateTimes(root, state.now); updateStatus(); if (win.document) footStatus(win.document, state.status, refresh); };
   if (typeof win.setInterval === 'function') state.ticker = win.setInterval(tick, 15000);
   win.document?.addEventListener?.('visibilitychange', () => { if (win.document.visibilityState !== 'hidden') tick(); });
   win.addEventListener?.('pageshow', tick);
   win.addEventListener?.('focus', tick);
   setupSearch(win, () => state);
+  setupPictures(win);
   // Jobs ordered from the swarm (Intake contract): only the profile "ordered" view and the people
   // page's "builders" use them; they never enter the home feed.
   // The bundled snapshot is shown as soon as it loads; newer blocks are then read in consecutive
@@ -1814,9 +1888,43 @@ export async function start(root, win = globalThis) {
   const needsOrders = () => /^#\/(profile\/0x[0-9a-fA-F]{40}\?(?:.*&)?view=(built|ordered)|people\?(?:.*&)?who=builders)/.test(String(win.location?.hash || ''));
   if (needsOrders()) loadOrders();
   win.addEventListener?.('hashchange', () => { if (needsOrders() && !Array.isArray(state.ordersNew)) loadOrders(); });
+  // Back returns to where you were: every history entry carries a key; its scroll place (the row at the top
+  // and how far it is from the edge), the rows drawn and the filter are kept under it while the page is open
+  const places = new Map(); let entry = null; let entries = 0;
+  const nameEntry = () => {
+    const k = win.history?.state?.appcaster;
+    if (typeof k === 'string') { entry = k; return places.has(k); }
+    entry = `${Date.now().toString(36)}-${++entries}`;
+    try { win.history?.replaceState?.({ ...(win.history.state || {}), appcaster: entry }, ''); } catch { /* no history */ }
+    return false;
+  };
+  const keyed = () => Array.from(root.querySelectorAll?.('li[data-key]') || []);
+  const keepPlaceOf = () => {
+    if (!entry) return;
+    const row = keyed().find((li) => li.getBoundingClientRect?.().bottom > 0);
+    places.set(entry, { y: win.scrollY || 0, key: row?.getAttribute('data-key') || null, off: row?.getBoundingClientRect?.().top ?? 0,
+      homeShown, homeFilter, shown: cur().views?.shown?.() || null });
+  };
+  const goBackTo = (p) => {
+    const row = p.key && p.y > 0 ? keyed().find((li) => li.getAttribute('data-key') === p.key) : null;
+    win.scrollTo?.(0, row ? Math.max(0, (win.scrollY || 0) + row.getBoundingClientRect().top - p.off) : p.y);
+  };
+  try { if (win.history && 'scrollRestoration' in win.history) win.history.scrollRestoration = 'manual'; } catch { /* the browser keeps its own */ }
+  nameEntry();
   win.addEventListener?.('hashchange', () => {
-    homeShown = STEP; failedNames.clear(); visit++; // a new route visit asks again for names that failed
-    draw(); win.scrollTo?.(0, 0);
+    keepPlaceOf(); // the page being left is still drawn and scrolled
+    const back = nameEntry() ? places.get(entry) : null;
+    homeShown = back ? back.homeShown : STEP; if (back) homeFilter = back.homeFilter;
+    cur().views?.setShown?.(back?.shown || null);
+    failedNames.clear(); visit++; // a new route visit asks again for names that failed
+    draw();
+    if (back) {
+      goBackTo(back);
+      // pictures and page chunks can still move the rows: settle twice, unless the visitor scrolls
+      let moved = false; const at = entry;
+      for (const ev of ['wheel', 'touchstart', 'keydown', 'pointerdown']) win.addEventListener?.(ev, () => { moved = true; }, { once: true, passive: true });
+      for (const ms of [120, 450]) win.setTimeout?.(() => { if (!moved && at === entry) goBackTo(back); }, ms);
+    } else win.scrollTo?.(0, 0);
     // A route change moves focus to the new page's heading (or <main>), so keyboard and
     // screen-reader users start at the top of what changed. Live redraws never move focus.
     try {
@@ -1828,12 +1936,12 @@ export async function start(root, win = globalThis) {
   // The live catch-up starts after the first items are on screen, never before. A return visit
   // continues from the last block read (IndexedDB), so only newer blocks are read.
   await new Promise((r) => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => (win.setTimeout || setTimeout)(r, 0)) : setTimeout(r, 0)));
-  if (state.loaded && await restoreLive().catch(() => false)) draw();
   // sites and other swarm work: after the first items are on screen, before the chain catch-up
   loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch);
   // the live reader is its own chunk too, read after the first items are drawn
-  if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { /* the snapshot stays */ } }
+  if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` }; updateStatus(); } }
   if (state.loaded && typeof cur().live === 'function') await refresh();
+  else if (state.wait) { state.wait = null; draw(); }
   return state;
 }
 

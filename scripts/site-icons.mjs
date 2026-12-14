@@ -2,11 +2,12 @@
 // and a real screenshot for sites that have none (Playwright, when PLAYWRIGHT points at its package).
 // Writes site/media/favicons/{sha256-12}.{ext} (identical icons share one file) and
 // site/site-icons.json: { icons: { "<host>": "media/favicons/<file>" }, shots: { "<host>": "media/sites/<file>" } }.
-// A site without an icon is left out: the page draws a letter tile.
+// A site without an icon is left out: the page draws a letter tile. titles: { "<host>": "<its page's title>" }.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { pageTitle } from '../site/site-link.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const src = JSON.parse(await readFile(resolve(root, 'site/sites.json'), 'utf8'));
@@ -15,16 +16,22 @@ const prev = existsSync(outFile) ? JSON.parse(await readFile(outFile, 'utf8')) :
 const TYPES = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/gif': 'gif' };
 const hosts = new Map();
 for (const s of src.sites || []) if (s?.host && s.url) hosts.set(s.host, s);
+for (const l of src.linked || []) if (l?.host && !hosts.has(l.host)) hosts.set(l.host, l);
 for (const l of Object.values(src.appSites || {})) if (l?.host && !hosts.has(l.host)) hosts.set(l.host, { host: l.host, url: `https://${l.host}` });
 await mkdir(resolve(root, 'site/media/favicons'), { recursive: true });
 const icons = { ...(prev.icons || {}) };
 const shots = { ...(prev.shots || {}) };
+// titles are read again when the site has a newer version than the one the title came from
+const titles = { ...(prev.titles || {}) }; const titleJob = { ...(prev.titleJob || {}) };
 const MAX = 64 * 1024;
 
 async function iconOf(site) {
   const r = await fetch(site.url.replace(/\/+$/, '') + '/', { redirect: 'follow', signal: AbortSignal.timeout(12000) });
   if (!r.ok) return null;
   const html = (await r.text()).slice(0, 200000);
+  const t = pageTitle(html); if (t) titles[site.host] = t;
+  titleJob[site.host] = site.job || 1;
+  if (icons[site.host]) return icons[site.host];
   const links = [...html.matchAll(/<link\b[^>]*>/gi)].map((m) => m[0]);
   const icon = links.find((l) => /\brel\s*=\s*["']?(?:shortcut\s+)?icon\b/i.test(l) && /\bhref\s*=/i.test(l))
     || links.find((l) => /\brel\s*=\s*["']?apple-touch-icon/i.test(l) && /\bhref\s*=/i.test(l));
@@ -54,15 +61,18 @@ async function iconOf(site) {
   return `media/favicons/${name}`;
 }
 
-const list = [...hosts.values()].filter((s) => !icons[s.host]);
+// the newest first; a run stops asking after BUDGET seconds (default 60) and the next run goes on from there
+const list = [...hosts.values()].filter((s) => titleJob[s.host] !== (s.job || 1)).sort((a, b) => (b.at ?? 9e9) - (a.at ?? 9e9));
+const over = Date.now() + (Number(process.env.BUDGET) || 60) * 1000;
 let ok = 0; let fail = 0; let i = 0;
 async function worker() {
-  while (i < list.length) {
+  while (i < list.length && Date.now() < over) {
     const s = list[i++];
     try { const p = await iconOf(s); if (p) { icons[s.host] = p; ok++; } else fail++; } catch { fail++; }
   }
 }
 await Promise.all(Array.from({ length: 12 }, worker));
+console.log(`titles: ${Object.keys(titles).length}`);
 console.log(`favicons: ${ok} read, ${fail} without one, ${Object.keys(icons).length} known of ${hosts.size} sites`);
 
 // real screenshots for sites in the feed that have none (the "imd christmas tree" case)
@@ -113,4 +123,4 @@ if (want.length && process.env.PLAYWRIGHT) {
   const { readdir } = await import('node:fs/promises');
   for (const f of await readdir(resolve(root, 'site/media/favicons'))) if (!used.has(`media/favicons/${f}`)) await unlink(resolve(root, 'site/media/favicons', f));
 }
-await writeFile(outFile, JSON.stringify({ readAt: new Date().toISOString(), icons, shots }, null, 0) + '\n');
+await writeFile(outFile, JSON.stringify({ readAt: new Date().toISOString(), icons, shots, titles, titleJob }, null, 0) + '\n');

@@ -3,6 +3,11 @@
 // feed all read. No DOM here.
 
 import { markHidden } from './site-hide.mjs';
+import { orderNames, replacedHosts, pageTitle } from './site-link.mjs';
+
+const LINKS = new Map(); // site host -> the app (lead contract) it belongs to, found after the build
+const WAS = new Map(); // older site host -> the host of the site that replaced it
+const PAGE_NAMES = new Map(); // site host -> its page title
 
 let base = null;        // the built catalogue once read: {sites: [...], ...}
 let failed = false;     // the last read of data/sites.json failed
@@ -44,7 +49,9 @@ export function retrySites(fetchImpl = globalThis.fetch) { failed = false; retur
 export function sitesList() {
   if (!base) return null;
   if (merged) return merged;
-  const out = base.sites.map((s) => {
+  // a site that turned out to be an app's leaves the list; a replaced one goes on under its new address
+  const moved = base.sites.filter((s) => !LINKS.has(s.host)).map((s) => (WAS.has(s.host) ? { ...s, host: WAS.get(s.host), url: `https://${WAS.get(s.host)}`, name: PAGE_NAMES.get(WAS.get(s.host)) || s.name, was: [...(s.was || []), s.host] } : s));
+  const out = moved.map((s) => {
     const l = live.get(s.host);
     if (!l) return s;
     const have = new Set(s.versions.map((v) => v[0]));
@@ -53,11 +60,11 @@ export function sitesList() {
     const versions = [...s.versions, ...add].sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0));
     return { ...s, versions, n: s.n + add.length, last: Math.max(s.last ?? 0, ...add.map((v) => v[1] ?? 0)), shot: l.shot || s.shot, thumb: l.shot && l.shot !== s.shot ? null : s.thumb };
   });
-  const known = new Set(base.sites.map((s) => s.host));
+  const known = new Set(moved.map((s) => s.host));
   for (const l of live.values()) {
-    if (known.has(l.host)) continue;
+    if (known.has(l.host) || l.app || LINKS.has(l.host)) continue;
     const vs = [...l.versions].sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0));
-    out.push({ host: l.host, url: l.url, name: l.name, maker: null, by: null, first: vs[0]?.[1] ?? null, last: vs[vs.length - 1]?.[1] ?? null,
+    out.push({ host: l.host, url: l.url, name: PAGE_NAMES.get(l.host) || l.name, maker: null, by: null, first: vs[0]?.[1] ?? null, last: vs[vs.length - 1]?.[1] ?? null,
       n: vs.length, walked: true, versions: vs, thumb: null, shot: l.shot, live: true });
   }
   // the hide rule again over built and live sites together (a live version can lift a hidden site,
@@ -81,13 +88,15 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
   const byId = new Map(rows.map((x) => [x.id, x]));
   const headOf = (x) => { const seen = new Set(); let c = x; while (c && c.supersededBy && byId.has(c.supersededBy) && !seen.has(c.id)) { seen.add(c.id); c = byId.get(c.supersededBy); } return c; };
   const appHosts = new Set(meta.appHosts || []);
+  const appOf = (h) => LINKS.get(h) || meta.siteApps?.[h] || null;
+  for (const [a, b] of Object.entries(meta.was || {})) if (!WAS.has(a)) WAS.set(a, b);
   const known = new Map((meta.known || []).map((k) => [k[0], k[1]]));
   const buildBlock = Number(meta.buildBlock) || 0;
   for (const [id, t] of Object.entries(meta.titles || {})) setJobTitle(id, t);
   const fresh = new Map(); // head host -> rows newer than the build
   for (const x of rows) {
-    const head = headOf(x); const h = hostOf(head.url);
-    if (!h || appHosts.has(h)) continue;
+    const head = headOf(x); const h = WAS.get(hostOf(head.url)) || hostOf(head.url);
+    if (!h || (appHosts.has(h) && !appOf(h))) continue;
     if (!(Number(x.blockNumber) > buildBlock)) continue;
     if (!fresh.has(h)) fresh.set(h, { head, list: [] });
     fresh.get(h).list.push(x);
@@ -103,13 +112,14 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
   };
   for (const [h, { head, list }] of fresh) {
     const vs = list.map((x) => { const v = [x.jobId, Math.floor(Date.parse(x.namedAt || x.createdAt) / 1000) || null, 0]; if (TITLES.has(x.jobId)) v.push(TITLES.get(x.jobId)); return v; }).sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0));
-    const name = known.get(h) || head.label || h.split('.')[0];
+    const name = PAGE_NAMES.get(h) || known.get(h) || head.label || h.split('.')[0];
+    const app = appOf(h); // an app's site: its rows are the app's updates, and it is no site of its own
     const shot = /^[0-9a-f]{64}$/.test(head.previewHash || '') ? head.previewHash : null;
-    live.set(h, { host: h, url: `https://${h}`, name, versions: vs, shot });
+    live.set(h, { host: h, url: `https://${h}`, name, versions: vs, shot, app });
     const b0 = builtOf(h);
-    const base = { host: h, name, url: `https://${h}`, ...(b0.icon ? { icon: b0.icon } : {}) };
+    const base = { host: h, name, url: `https://${h}`, ...(app ? { app } : {}), ...(b0.icon ? { icon: b0.icon } : {}) };
     let ups = vs;
-    if (!known.has(h)) {
+    if (!app && !known.has(h)) {
       // the first publication (no screenshot in the feed: the full one loads only on the site's page)
       // its preview (the same artifact the site page shows) as the publication's large screenshot; none: a letter tile
       const pv = shot ? `https://api.imd.fun/artifacts/${shot}` : null;
@@ -119,7 +129,7 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
     const byDay = new Map();
     for (const v of ups) { const d = Math.floor((v[1] || 0) / DAY); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(v); }
     for (const [d, ds] of byDay) {
-      const id = `upd:${h}:${d}`; const last = ds[ds.length - 1];
+      const id = `upd:${app ? `app:${app}` : h}:${d}`; const last = ds[ds.length - 1];
       const i = out.findIndex((r) => r.id === id);
       if (i >= 0) {
         const r = out[i];
@@ -156,6 +166,7 @@ export function mergedHidden(knownList) {
     all.set(k[0], { host: k[0], name: k[1], n: Number(k[2]) || 1, last: Number(k[3]) || 0 });
   }
   for (const l of live.values()) {
+    if (l.app || LINKS.has(l.host)) continue;
     const b = all.get(l.host);
     const last = Math.max(...l.versions.map((v) => v[1] ?? 0), 0);
     if (b) all.set(l.host, { ...b, n: b.n + l.versions.length, last: Math.max(b.last, last) });
@@ -185,5 +196,66 @@ export function applyJobTitles(rows) {
   return out;
 }
 
+/**
+ * A live site's job record (GET https://api.imd.fun/jobs/{id}): whose site is it? An order text that names the
+ * contract of exactly one known app makes it that app's; else one that names an existing site of the same wallet
+ * makes it that site's next version. A site still on its own is asked for its first page (and two scripts): the
+ * page's title is its name, and a known contract in those files links it too. Returns true when files were read.
+ */
+export async function linkLiveSite(jobId, j, { leadOf, meta = {}, fetch: f = null } = {}) {
+  const l = [...live.values()].find((x) => !x.app && x.versions.some((v) => v[0] === jobId));
+  if (!l || LINKS.has(l.host) || !j) return false;
+  const one = (addrs) => { const s = new Set(addrs.map((a) => leadOf(a)).filter(Boolean)); return s.size === 1 ? [...s][0] : null; };
+  const { addrs, hosts } = orderNames([j.objective, ...(Array.isArray(j.project?.versions) ? j.project.versions.map((v) => v?.objective) : [])]);
+  let app = one(addrs);
+  const makers = new Map((meta.known || []).map((k) => [k[0], k[4] || null]));
+  const payer = String(j.paidBy || '').toLowerCase();
+  if (!app) {
+    const old = replacedHosts({ host: l.host, hosts }, (h) => makers.has(h) && payer && makers.get(h) === payer);
+    if (old.length === 1) WAS.set(old[0], l.host);
+  }
+  let read = false;
+  const cid = typeof j.site?.cid === 'string' && /^[a-zA-Z0-9]{40,80}$/.test(j.site.cid) ? j.site.cid : null;
+  if (cid && typeof f === 'function' && !PAGE_NAMES.has(l.host)) {
+    read = true;
+    const text = async (p) => { try { const r = await f(`https://imd-ipfs.xyz/ipfs/${cid}/${p}`); return r.ok ? await r.text() : ''; } catch { return ''; } };
+    const html = await text('index.html');
+    const t = pageTitle(html); if (t) PAGE_NAMES.set(l.host, t);
+    if (!app && html) {
+      const own = [...html.matchAll(/<script[^>]+src=["'](?:\.?\/)?([\w./-]+\.m?js)["']/gi)].map((m) => m[1]).slice(0, 2);
+      app = one(orderNames([html, ...(await Promise.all(own.map(text)))]).addrs);
+    }
+  }
+  if (app) { LINKS.set(l.host, app); l.app = app; }
+  return read;
+}
+/** Feed rows after linking: an app's site reads as the app's update, a replaced site as its new address's, names as page titles. */
+export function applyLinks(rows) {
+  const out = []; const at = new Map(); let touched = false;
+  for (const r of rows || []) {
+    let x = r;
+    if (r?.host && !r.app) {
+      const h = WAS.get(r.host) || r.host; const app = LINKS.get(h) || LINKS.get(r.host); const d = Math.floor((r.t || 0) / DAY);
+      const name = PAGE_NAMES.get(h) || r.name;
+      if (app) x = { ...r, app, name, k: 'upd', id: `upd:app:${app}:${d}` };
+      else if (h !== r.host && r.k !== 'new') x = { ...r, host: h, url: `https://${h}`, name, id: `upd:${h}:${d}` };
+      else if (h !== r.host) x = { ...r, host: h, url: `https://${h}`, name };
+      else if (r.k === 'new' && [...WAS.values()].includes(h)) x = { ...r, name, k: 'upd', id: `upd:${h}:${d}` };
+      else if (name !== r.name) x = { ...r, name };
+    }
+    if (x !== r) touched = true;
+    const i = x?.id != null ? at.get(x.id) : undefined;
+    if (i !== undefined) {
+      const o = out[i]; const both = (k) => [...(o[k] || []), ...(x[k] || [])];
+      out[i] = { ...o, n: (o.n || 0) + (x.n || 0), t: Math.max(o.t ?? 0, x.t ?? 0), thumb: o.thumb || x.thumb, jt: both('jt'), ...(o.lj || x.lj ? { lj: both('lj'), bjt: both('bjt') } : {}) };
+      continue;
+    }
+    if (x?.id != null) at.set(x.id, out.length);
+    out.push(x);
+  }
+  if (touched) changed();
+  return out;
+}
+
 /** For tests. */
-export function resetSites() { base = null; failed = false; flight = null; live = new Map(); merged = null; TITLES.clear(); }
+export function resetSites() { base = null; failed = false; flight = null; live = new Map(); merged = null; TITLES.clear(); LINKS.clear(); WAS.clear(); PAGE_NAMES.clear(); }

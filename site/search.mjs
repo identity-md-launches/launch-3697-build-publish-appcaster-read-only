@@ -2,7 +2,7 @@
 // A wallet address, or an ENS name (resolved forwards, read-only), opens that profile.
 // Results and messages are text nodes only.
 
-import { isAddress, appGroups, ZERO, appIcon, swarmMark } from './home.mjs';
+import { isAddress, listedGroups, ZERO, appIcon, swarmMark } from './home.mjs';
 import { launchTitle, avatar } from './names.mjs';
 
 const lc = (a) => String(a ?? '').toLowerCase();
@@ -24,7 +24,7 @@ export function matchApps(apps, query, max = MAX_MATCHES) {
   };
   // one result per app (all contracts of a launch, and redeploys with the same name, are one app)
   const names = new Set();
-  for (const g of appGroups(apps)) {
+  for (const g of listedGroups(apps)) {
     const t = launchTitle(apps, g.lead, g.launchNumber);
     if (names.has(lc(t))) continue;
     names.add(lc(t));

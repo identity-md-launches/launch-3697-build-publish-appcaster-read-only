@@ -1,23 +1,10 @@
 // appcaster: the apps page, its own chunk (loaded by views.mjs route() on the first visit to it).
 
-import {
-  h, link, img, nameTile, previewOf, feedItem, statusBar, buildFeed, visibleEvents,
-  appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
-  replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
-  appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
-  hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, homeSide,
-} from './home.mjs';
-import { walletName, appNameMark } from './feed.mjs';
-import { launchTitle } from './names.mjs';
-import { placePictures } from './feed.mjs';
-import { groupFeed, mergePeople, groupPlanned, foldPictures, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
-import { avatar } from './names.mjs';
-import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-store.mjs';
-import { CONTRACT_BLOCK } from './contracts.mjs';
-import { verdictOf, requestVerdicts, onVerdicts } from './wallets.mjs';
-import {
-  PERIODS, WEEK_S, appRow, appRows, ctx, page, pageSide, place, plural, redrawSoon, setTitle, shownBy, shownFor, siteRow, sitesData, sitesPending,
-} from './views.mjs';
+import { h, link, num, STEP } from './home.mjs';
+
+import { moreButton } from './feed.mjs';
+
+import { PERIODS, WEEK_S, appRow, appRows, ctx, page, place, plural, redrawSoon, setTitle, shownBy, shownFor, siteRow, sitesData, sitesPending } from './views.mjs';
 
 export function renderApps(root, state, sort = null, filter = 'apps', period = 'week', all = false) {
   const doc = root.ownerDocument;
@@ -82,7 +69,7 @@ export function renderApps(root, state, sort = null, filter = 'apps', period = '
   const counts = show === 'sites' ? siteCount : show === 'all' ? `${appCount}${sd ? ` · ${siteCount}` : ''}` : appCount;
   const showAll = !all && hiddenN > 0 ? h(doc, 'p', { class: 'quiet show-all' },
     link(doc, href(sort, filter, per.key, true), `show all ${sitesAll.length}`, 'q')) : null;
-  place(root, pageSide(doc, c, 'apps-view', 'apps', homeSide(doc, state, c.apps, c.media, c.names, c.now),
+  place(root, page(doc, c, 'apps-view', 'apps',
     h(doc, 'div', { class: 'head' }, h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'apps'),
       h(doc, 'p', { class: 'label counts' }, counts),

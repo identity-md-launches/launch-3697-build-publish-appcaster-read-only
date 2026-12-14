@@ -99,7 +99,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     state.siteMakers = siteMakers;
     const people = { ...meta, users: {}, totals: {}, builders: {}, siteMakers };
     const userRow = (r) => {
-      const chips = [...r.apps.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1));
+      const chips = [...r.apps.entries()].filter(([a]) => H.isListed(apps, a)).sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1));
       return { addr: r.addr, count: r.count, mints: r.mints, last: r.last, apps: chips.slice(0, 3), nApps: chips.length };
     };
     for (const p of V.PERIODS) {
@@ -153,7 +153,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     const delivered = new Set(Object.values(resultsIn || {}).map((r) => r && r.job).filter((j) => typeof j === 'string'));
     // a work picture's bytes (sha256) -> the tokenURI image address of the same picture (scripts/pic-alias.mjs)
     const alias = await rd('pic-alias.json').catch(() => ({}));
-    const sw = sitesIn ? swarmData(sitesIn, slim, appMedia, { icons: iconsIn.icons || {}, shots: iconsIn.shots || {}, titles, delivered, alias }) : null;
+    const sw = sitesIn ? swarmData(sitesIn, slim, appMedia, { icons: iconsIn.icons || {}, shots: iconsIn.shots || {}, names: iconsIn.titles || {}, titles, delivered, alias, lead: (a) => H.leadOf(apps, a) }) : null;
     if (sw) {
       // the stored width and height of every large row picture, so its space is reserved before it loads
       const dims = await mediaDims(Object.fromEntries([...sw.feed.rows, ...sw.pages.flat()].filter((r) => r.thumb).map((r, i) => [i, { src: r.thumb }])), site);
@@ -171,7 +171,17 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     }
     for (const w of jobWallets) await put(`jobs/${w}.json`, { ...meta, wallet: w, jobs: jobsBy[w] });
     await put('catalogue.json', cat);
-    await put('known.json', { swarm: swarm0, contracts: contracts0.contracts });
+    // the last week's counted events, compact: every "this week" number in the browser is counted from these and
+    // the live ones (site/home.mjs weekRows). who is -1 when no known wallet acted
+    const addrs = new Map(); const at = (a) => { if (!addrs.has(a)) addrs.set(a, addrs.size); return addrs.get(a); };
+    const okWallet = V.rankableWallets(V.ctx(state));
+    const week = [];
+    for (const e of H.countable(apps, folded)) {
+      const t = H.num(e.time); if (t == null || t < asOf - WEEK) continue;
+      const who = H.personOfEvent(e);
+      week.push([t, okWallet(who) ? at(who) : -1, at(lc(e.app)), at(lc(e.contract || e.app)), H.isMint(e) ? 1 : 0]);
+    }
+    await put('known.json', { swarm: swarm0, contracts: contracts0.contracts, week: { a: [...addrs.keys()], r: week } });
 
     const home = sorted.slice(0, PAGE_SIZE);
     // the feed's grouping, worked out here so the first draw needs none (site/feed.mjs makePlan):
@@ -333,11 +343,11 @@ export function swarmData(src, apps, media, extra = {}) {
     const n = Math.max(vs.length, (s.updates || 0) + 1);
     // first: the first publication when every version was read; otherwise the oldest version read
     // a long sentence in the explorer's name column (a job's status line) is not a name: the host's label is
-    const name = !s.name || s.name.length > 48 || /^the export|;/.test(s.name) ? s.host.split('.')[0].replace(/-what-people-make-and-m$/, '') : s.name;
+    const name = extra.names?.[s.host] ? extra.names[s.host] : !s.name || s.name.length > 48 || /^the export|;/.test(s.name) ? s.host.split('.')[0].replace(/-what-people-make-and-m$/, '') : s.name;
     // versions: [job, time, small screenshot or 0, job title or 0] (titles of jobs read from the explorer)
     return { host: s.host, url: s.url, name, maker: s.maker, by: vs[0]?.by || null, first: vs[0]?.at ?? s.at, last: Math.max(s.at ?? 0, ...vs.map((v) => v.at)),
       n, walked: vs.length >= n, versions: vs.map((v) => [v.job, v.at, v.shot && thumbs[v.shot] ? thumbs[v.shot] : 0, titles.get(v.job)?.slice(0, 120) || 0]),
-      thumb: (s.shot ? thumbs[s.shot] || null : null) || shots[s.host] || null, shot: s.shot || null, icon: icons[s.host] || null };
+      thumb: (s.shot ? thumbs[s.shot] || null : null) || shots[s.host] || null, shot: s.shot || null, icon: icons[s.host] || null, ...(s.was?.length ? { was: s.was } : {}) };
   }).sort((a, b) => (b.last ?? 0) - (a.last ?? 0));
   markHidden(sites);
   const rows = [];
@@ -357,6 +367,22 @@ export function swarmData(src, apps, media, extra = {}) {
     // versions the lists did not reach: the newest update's day is known, its count is not (n: 0)
     if (!s.walked && !byDay.has(lastDay)) rows.push({ ...base, id: `upd:${s.host}:${lastDay}`, k: 'upd', t: s.last, n: 0, thumb: s.thumb });
   }
+  // a site that belongs to an app: its versions are the app's updates, one row per app and day
+  const siteApps = {}; const appDays = new Map();
+  for (const s of src.linked || []) {
+    const a0 = leads.get(String(s.launch)); if (!a0) continue;
+    const app = extra.lead ? extra.lead(a0) : a0;
+    for (const h of [s.host, ...(s.was || [])]) { siteApps[h] = app; appHosts.add(h); }
+    for (const v of s.versions || []) {
+      if (v.at == null) continue;
+      const id = `upd:app:${app}:${day(v.at)}`;
+      const r = appDays.get(id) || { id, app, host: s.host, name: extra.names?.[s.host] || s.host.split('.')[0], url: s.url, k: 'upd', t: 0, n: 0, jt: [], ...(icons[s.host] ? { icon: icons[s.host] } : {}) };
+      r.n++; r.jt.push(...[titles.get(v.job)?.slice(0, 120)].filter(Boolean));
+      if (v.at >= r.t) { r.t = v.at; r.job = v.job; r.thumb = (v.shot && thumbs[v.shot]) || (s.shot && thumbs[s.shot]) || shots[s.host] || r.thumb || null; }
+      appDays.set(id, r);
+    }
+  }
+  rows.push(...appDays.values());
   const work = new Map();
   for (const w of src.work || []) {
     // a job whose result was delivered to an app already has its "the swarm painted…" row
@@ -374,7 +400,7 @@ export function swarmData(src, apps, media, extra = {}) {
   for (let i = FEED_ROWS; i < rows.length; i += PAGE_SIZE) pages.push(rows.slice(i, i + PAGE_SIZE));
   return {
     list: { readAt: src.readAt, buildBlock: src.buildBlock, counts: src.counts, kinds: src.kinds, sites },
-    feed: { readAt: src.readAt, buildBlock: src.buildBlock, appHosts: [...appHosts], known: sites.map((s) => [s.host, s.name, s.n || 1, s.last ?? null]), rows: rows.slice(0, FEED_ROWS), pages: pages.length, total: rows.length },
+    feed: { readAt: src.readAt, buildBlock: src.buildBlock, appHosts: [...appHosts], known: sites.map((s) => [s.host, s.name, s.n || 1, s.last ?? null, s.maker ? lc(s.maker) : null]), siteApps, was: Object.fromEntries(sites.flatMap((s) => (s.was || []).map((o) => [o, s.host]))), rows: rows.slice(0, FEED_ROWS), pages: pages.length, total: rows.length },
     pages,
   };
 }

@@ -103,7 +103,7 @@ export function placeholder(doc, label = '', app = null) {
   const fig = el(doc, 'figure', z ? 'pic placeholder sized' : 'pic placeholder');
   // the contract's stored picture size holds the picture's space while its address is read (CSSOM: the CSP refuses style attributes)
   if (z && fig.style) fig.style.aspectRatio = `${z[0]} / ${z[1]}`;
-  fig.appendChild(el(doc, 'span', 'sr-only', label ? `loading picture of ${label}` : 'loading picture'));
+  fig.setAttribute('aria-hidden', 'true'); void label; // a grey box: nothing to read until the picture is there
   return fig;
 }
 
@@ -116,12 +116,28 @@ function setChildren(node, kids) {
 /** Turn `fig` into the text card in place (keeps its place in the feed). */
 export function toTextCard(fig, text, label) {
   const doc = fig.ownerDocument;
-  fig.className = 'pic textcard';
+  fig.className = 'pic textcard'; fig.removeAttribute?.('aria-hidden'); if (fig.style) fig.style.aspectRatio = ''; shown(fig);
   setChildren(fig, [clampText(doc, 'p', null, cleanCardText(text) || cleanCardText(label) || 'no picture')]);
   return fig;
 }
 
 export const GATEWAY_WAIT_MS = 8000;
+/** A row waits this long for its picture; then the empty box goes away, and the picture shows when it does arrive. */
+export const PICTURE_WAIT_MS = 5000;
+/** Hide `fig` when it is still an empty box PICTURE_WAIT_MS after it came into view. */
+export function hideIfSlow(fig, waitMs = PICTURE_WAIT_MS) {
+  if (fig.slowTimer || typeof globalThis.setTimeout !== 'function') return;
+  fig.slowTimer = globalThis.setTimeout(() => {
+    fig.slowTimer = null;
+    if (!/\b(?:placeholder|loading)\b/.test(String(fig.className))) return;
+    const im = fig.querySelector?.('img');
+    if (im?.complete && im.naturalWidth) return;
+    im?.setAttribute('loading', 'eager'); // a hidden lazy picture would never load
+    fig.setAttribute('hidden', ''); fig.slow = true;
+  }, waitMs);
+  fig.slowTimer?.unref?.();
+}
+function shown(fig) { if (fig.slow) { fig.slow = false; fig.removeAttribute?.('hidden'); } }
 
 /**
  * Fill `fig` with a mint's picture: the whole image in its own shape (never cropped), on a grey
@@ -164,19 +180,23 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   };
   if (typeof img.addEventListener === 'function') {
     img.addEventListener('error', () => next());
-    img.addEventListener('load', () => { done = true; if (timer) C(timer); fig.className = 'pic mint-pic'; });
+    img.addEventListener('load', () => { done = true; if (timer) C(timer); fig.className = 'pic mint-pic'; shown(fig); });
   }
   img.setAttribute('src', list[0]);
-  fig.className = 'pic mint-pic loading';
+  fig.className = 'pic mint-pic loading'; fig.removeAttribute?.('aria-hidden');
+  img.setAttribute('tabindex', '0'); img.setAttribute('role', 'button');
+  // the picture itself, for a click (home.mjs openPicture): its own address when the row shows a small copy
+  const whole = mintImageSrc(pictureCandidates(m.img || '')[0] || '') || null; if (whole && whole !== list[0]) img.setAttribute('data-full', whole);
+  if (z && fig.style) fig.style.aspectRatio = `${z[0]} / ${z[1]}`;
   const vsrc = m && typeof m === 'object' ? videoSrc(m.video) : null;
   setChildren(fig, vsrc ? [img, playButton(fig, vsrc, list[0], label)] : [img]);
   if (vsrc) sayVideo(fig);
   // The wait per gateway starts once the picture is on screen (lazy pictures do not load before).
   const IO = globalThis.IntersectionObserver;
-  if (eager || typeof IO !== 'function') { seen = true; arm(); }
+  if (eager || typeof IO !== 'function') { seen = true; arm(); hideIfSlow(fig); }
   else {
     try {
-      const io = new IO((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); seen = true; arm(); } });
+      const io = new IO((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); seen = true; arm(); hideIfSlow(fig); } });
       io.observe(fig);
     } catch { seen = true; arm(); }
   }
@@ -290,7 +310,7 @@ export function createMintLoader({ load, concurrency = 3, Observer = globalThis.
     } catch { io = null; }
   }
   const watch = (node, app, id, apply) => {
-    const run = () => get(app, id).then((r) => { try { apply(r); } catch { /* keep the card */ } });
+    const run = () => { if (node && /placeholder/.test(String(node.className))) hideIfSlow(node); return get(app, id).then((r) => { try { apply(r); } catch { /* keep the card */ } }); };
     if (io && node) { pending.set(node, run); io.observe(node); } else run();
   };
   return { get, watch, stats: () => ({ calls, peak, running, queued: queue.length, keys: results.size }) };

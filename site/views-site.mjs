@@ -1,23 +1,11 @@
 // appcaster: the site page, its own chunk (loaded by views.mjs route() on the first visit to it).
 
-import {
-  h, link, img, nameTile, previewOf, feedItem, statusBar, buildFeed, visibleEvents,
-  appName, walletLabel, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num,
-  replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl,
-  appIcon, cleanDesc, launchGroups, rankApps, filterChips, mintId,
-  hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS,
-} from './home.mjs';
-import { walletName, appNameMark } from './feed.mjs';
-import { launchTitle } from './names.mjs';
-import { placePictures } from './feed.mjs';
-import { groupFeed, mergePeople, groupPlanned, foldPictures, fillList, moreButton, isWallet, isKnownContract, walletLink, legacyStart, adoptRows, groupsSig } from './feed.mjs';
-import { avatar } from './names.mjs';
-import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-store.mjs';
-import { CONTRACT_BLOCK } from './contracts.mjs';
-import { verdictOf, requestVerdicts, onVerdicts } from './wallets.mjs';
-import {
-  ARTIFACT, ctx, dateText, page, place, redrawSoon, setTitle, siteIcon, sitesData, sitesPending,
-} from './views.mjs';
+import { h, link, img } from './home.mjs';
+import { cutTitle } from './feed.mjs';
+
+import { walletLink } from './feed.mjs';
+
+import { ARTIFACT, ctx, dateText, page, place, redrawSoon, setTitle, siteIcon, sitesData, sitesPending } from './views.mjs';
 
 const VERSIONS_SHOWN = 5;
 let allVersions = '';
@@ -25,7 +13,7 @@ export function renderSite(root, state, host) {
   const doc = root.ownerDocument;
   const c = ctx(state);
   const sd = sitesData();
-  const s = sd ? sd.sites.find((x) => x.host === host) : null;
+  const s = sd ? sd.sites.find((x) => x.host === host || x.was?.includes(host)) : null;
   setTitle(doc, s ? s.name : 'site');
   if (!sd) { place(root, page(doc, c, 'site-view', 'site', sitesPending(doc))); return { site: null }; }
   if (!s) { place(root, page(doc, c, 'site-view', 'site', h(doc, 'p', { class: 'empty' }, 'no site with that address in the list'), h(doc, 'div', { class: 'links pad' }, link(doc, '#/apps?filter=sites', 'all sites', 'btn')))); return { site: null }; }
@@ -65,7 +53,7 @@ export function renderSite(root, state, host) {
     h(doc, 'h2', { class: 'section-title' }, 'versions'),
     // the newest 5, each "{date} · {job title}" linking to the explorer job
     h(doc, 'ol', { class: 'versions' }, ...shownVs.map((v) => h(doc, 'li', null,
-      link(doc, `https://explorer.imd.fun/jobs/${v[0]}`, `${dateText(v[1])} · ${v[3] ? String(v[3]) : 'explorer job'}`, 'version-link', true)))),
+      link(doc, `https://explorer.imd.fun/jobs/${v[0]}`, `${dateText(v[1])} · ${cutTitle(v[3], 80) || 'explorer job'}`, 'version-link', true)))),
     more,
     s.n > vs.length ? h(doc, 'p', { class: 'quiet pad' }, `${s.n - vs.length} earlier ${s.n - vs.length === 1 ? 'version is' : 'versions are'} listed on the explorer`) : null));
   return { site: s.host };
