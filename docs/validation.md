@@ -6,9 +6,9 @@ Run on the build whose block is in the README.
 | --- | --- |
 | `npm run build` | passes; reads the chain first; 2,743 files in dist (limit 4,000) |
 | `npm run typecheck` | passes |
-| `npm test` | all pass |
+| `npm test` | 164 tests, all pass |
 | Chromium at 1280 and 390 px, live data | no script errors, no sideways scroll |
-| design probe (`taste.mjs`) | 14 of 16 pass; see below |
+| design probe (`taste.mjs`) | 15 of 16 pass (`casing` fails); see below |
 
 Measured in the browser against the live chain:
 
@@ -20,6 +20,7 @@ Measured in the browser against the live chain:
 - Swarmvent Calendar reads 124 this week on the strip and on the apps page; hisdudeness.eth reads 27 events on home and on the people page
 - at 390 px no link or button is under 32 px on home, apps, people and an app page
 - the IMD Christmas Tree V3 app has the site's updates; "christmastree" is gone from the sites list
+- Sidenotes, a site that names its contract only in its own `imd-deployment.json`: at 390 and 1280 the page reads `index.html`, `assets/index-BDJL6gUD.js` and `imd-deployment.json` from the site's CID. Its row reads "Sidenotes was updated today", no "a new site was published: Sidenotes" row is left, and the "new sites" box no longer lists it. No script errors and no sideways scroll at either width
 
 Not run in a browser: a gap of several days between the snapshot and the head. The snapshot was 20 minutes old, so the first call covered it. The gap read is covered by `tests/live.test.mjs` only. Offline and failed-node states were not opened in a browser either.
 
@@ -27,8 +28,8 @@ Not run in a browser: a gap of several days between the snapshot and the head. T
 
 ## Probe
 
-- `layout` fails on "text boxes overlap" at 390. It measures the taller tap area of links inside a sentence. The text does not overlap, and the 32 px height is asked for, so it stays.
-- `casing` fails on three uppercase box titles, such as "new apps". They are the existing look and stay.
+- `layout` passes in this run.
+- `casing` fails on three uppercase box titles, such as "new apps", and on the site name "IMD PICKS", which is that site's own title as written. The titles are the existing look and stay.
 - 12 text boxes over pictures were not measured for contrast.
 
 ## Better Interface review

@@ -215,9 +215,27 @@ export function applyJobTitles(rows) {
 }
 
 /**
+ * The site's own JSON files named in its page and scripts: whole relative paths ending in .json, quoted or built
+ * from a base (`${base}imd-deployment.json`); no other site's address, no "..", no `.json()` call. Ones named for a
+ * deployment come first, at most two. Only read as text for contract addresses, never run.
+ */
+export function jsonRefs(texts) {
+  const all = [];
+  for (const t of texts || []) {
+    for (const m of String(t || '').matchAll(/(?<![\w.:/-])(?:\.?\/)?([\w-][\w./-]{0,80}\.json)(?![\w(-])/g)) {
+      const p = m[1];
+      if (p.includes('..') || p.includes('//') || /^(package|tsconfig|manifest)\.json$/.test(p) || all.includes(p)) continue;
+      all.push(p);
+      if (all.length >= 40) break;
+    }
+  }
+  return [...all.filter((p) => /deploy/i.test(p)), ...all.filter((p) => !/deploy/i.test(p))].slice(0, 2);
+}
+
+/**
  * A live site's job record (GET https://api.imd.fun/jobs/{id}): whose site is it? An order text that names the
  * contract of exactly one known app makes it that app's; else one that names an existing site of the same wallet
- * makes it that site's next version. A site still on its own is asked for its first page (and two scripts): the
+ * makes it that site's next version. A site still on its own is asked for its first page, two scripts and two JSON files they name: the
  * page's title is its name, and a known contract in those files links it too. Returns true when files were read.
  */
 export async function linkLiveSite(jobId, j, { leadOf, meta = {}, fetch: f = null } = {}) {
@@ -241,7 +259,10 @@ export async function linkLiveSite(jobId, j, { leadOf, meta = {}, fetch: f = nul
     if (html) {
       // the site's own files: its page and its first two scripts; the contracts they name are kept for later apps too
       const own = [...html.matchAll(/<script[^>]+src=["'](?:\.?\/)?([\w./-]+\.m?js)["']/gi)].map((m) => m[1]).slice(0, 2);
-      for (const x of orderNames([html, ...(await Promise.all(own.map(text)))]).addrs) e.files.add(x);
+      const scripts = await Promise.all(own.map(text));
+      // and the site's own JSON files those name (a deployment manifest such as imd-deployment.json), read as text
+      const json = jsonRefs([html, ...scripts]);
+      for (const x of orderNames([html, ...scripts, ...(await Promise.all(json.map(text)))]).addrs) e.files.add(x);
     }
   }
   relinkLive({ leadOf, meta });

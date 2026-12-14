@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { orderNames, pageTitle } from '../site/site-link.mjs';
-import { addLiveSites, applyLinks, linkLiveSite, resetSites } from '../site/sites-store.mjs';
+import { addLiveSites, applyLinks, jsonRefs, linkLiveSite, loadSites, resetSites, sitesList } from '../site/sites-store.mjs';
 
 const APP = '0xfe324945bf6dd21f293cfadeabf2515a76874055';
 const M = '0x1111111111111111111111111111111111111111';
@@ -84,4 +84,33 @@ test('a live-only site replaced at a new address by the same wallet is one site 
   const sites = sitesList().sites;
   assert.equal(sites.length, 1);
   assert.deepEqual([sites[0].host, sites[0].versions.length, sites[0].was], ['new.imd.site', 2, ['old.imd.site']]);
+});
+
+test('a deployment JSON the site\'s script names links it to its app and takes it off the sites list', async () => {
+  resetSites();
+  const SN = '0x6225e2eacdf209fa4c28c14e645135176b805898';
+  await loadSites(async () => ({ ok: true, json: async () => ({ sites: [] }) }));
+  const m = { buildBlock: 100, known: [] };
+  const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const rows = addLiveSites([{ id, jobId: id, status: 'named', url: 'https://sidenotes.imd.site', label: 'sidenotes', blockNumber: 200, namedAt: at }], m, []);
+  assert.ok(sitesList().sites.some((s) => s.host === 'sidenotes.imd.site'));
+  const files = {
+    'index.html': '<title>Sidenotes</title><script type="module" src="./assets/index.js"></script>',
+    'assets/index.js': 'fetch("./imd-deployment.json").then(r=>r.json()).then(d=>start(d.contracts));',
+    'imd-deployment.json': JSON.stringify({ version: 1, contracts: [{ name: 'Sidenotes', address: SN }] }),
+  };
+  const trace = [];
+  const fetch = async (u) => { const p = u.split('/').slice(5).join('/'); trace.push(p); const t = files[p]; return { ok: Boolean(t), text: async () => t }; };
+  await linkLiveSite(id, { objective: 'Build the frontend using its deployment manifest', site: { cid: 'b'.repeat(59) } }, { leadOf: (a) => (a === SN ? SN : null), meta: m, fetch });
+  assert.deepEqual(trace, ['index.html', 'assets/index.js', 'imd-deployment.json']);
+  const r = applyLinks(rows)[0];
+  assert.deepEqual([r.k, r.app, r.name], ['upd', SN, 'Sidenotes']);
+  assert.ok(!sitesList().sites.some((s) => s.host === 'sidenotes.imd.site'));
+  resetSites();
+});
+
+test('only the site\'s own relative JSON paths are read, at most two', () => {
+  assert.deepEqual(jsonRefs(['fetch("/imd-deployment.json")', '"https://x.io/a.json" "../b.json" "package.json" `cfg/c.json` "d.json"']), ['imd-deployment.json', 'cfg/c.json']);
+  // built from a base, after a call to .json() that is not a file
+  assert.deepEqual(jsonRefs(['then(r=>r.json());"a/x.json";fetch(`${e}imd-deployment.json`,{})']), ['imd-deployment.json', 'a/x.json']);
 });
