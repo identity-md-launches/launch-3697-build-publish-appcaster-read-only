@@ -58,10 +58,10 @@ test('a picture whose request is in flight keeps its reserved box past the five 
   hideIfSlow(fig, 5);
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(fig.getAttribute('hidden'), null);
-  // an empty unsized placeholder (no request begun) still goes
+  // an empty unsized placeholder (its metadata still being read) keeps its square too (hide-lists pass, finding 5)
   const ph = mk('figure'); ph.className = 'pic placeholder';
   hideIfSlow(ph, 5); await new Promise((r) => setTimeout(r, 30));
-  assert.equal(ph.getAttribute('hidden'), '');
+  assert.equal(ph.getAttribute('hidden'), null);
 });
 
 test('IMD Daily issue #54: the build recorded its original file, and the corner button has it from the first draw', () => {

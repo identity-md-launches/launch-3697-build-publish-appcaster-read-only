@@ -238,3 +238,34 @@ Better Interface review of the changed parts:
 - writing, typography, colors: no new words, sizes or colours. The failed frame uses the text card's own.
 
 Not checked: the original reviewer's machine, WebKit, a real phone, a screen reader, a real post with a funded wallet, and the hosted page. The "Hosted" row and appcaster.imd.site come from the publisher.
+
+
+## Hide lists pass (16 dec)
+
+Commands run on this machine, all after the last source change:
+
+- `npm ci`: ok.
+- `npm test`: 224 tests, 224 pass, 0 fail. This includes `tests/hide-lists.test.mjs`, which uses a fixture with one hidden top-level note, one hidden reply, a reply under the hidden note, a like on it and one visible note. It covers feed rows and the "notes" filter, the thread, replies, the notes tab ("everything · 1", "just the app · 1"), profile rows and counts, people counts, the "2 notes hidden: spam" / "1 note hidden: spam" lines, and that no element names a hidden note. It also checks that a newly hidden note stays while it is on screen. The pinned-hash test confirms that the pinned file passes and that a one-bit change, a download with other bytes or a changed kept copy stops the step. The fixture runs the real pinned `hidelists.js` (`check()` and `line()`) with a fixture list file.
+- `npm run typecheck` (`tsc --noEmit`): no errors.
+- `npm run build`: ok. Chain read to block 26638947 (2026-12-15 23:18 UTC). `hidelists: pinned script ok (2fadb02b0474…); lists general, trial; 1 hidden note`. 2745 files in dist (limit 4000). `sha256sum dist/hidelists.js` matches the pin. Vite notes that the classic `<script src="./hidelists.js">` is not bundled, which is intended: the file is copied byte for byte.
+- Browser checks on the export (served by `python3 -m http.server`; Playwright with Chromium headless shell 1255, system libraries unpacked into the scratch directory). Run at 1280×900 and 390×844, each with no wallet and with a stub `window.ethereum`:
+  - first rows in 679–798 ms. `window.hidelists` loaded from the page's own file. The trial list's note is not in the page. The footer reads "… wallet only for posting notes notes filtered by hide lists: general, trial ↗", the link goes to `https://hidelists.imd.site/` with `target=_blank rel="noopener noreferrer"`, and the lists were read, so there is no "could not be read". No horizontal overflow. No hide-list line in the feed.
+  - "notes" filter: 3 note rows, the hidden one absent.
+  - Sidenotes app page: the tab reads "notes · 2". The notes tab shows "everything · 2" / "just the app · 2", 2 notes, and the line "1 note hidden: spam" under both views.
+  - Post box: with no wallet, "not posted: posting needs a browser wallet in this browser…" and nothing asked. With the stub, `eth_accounts` (silent) then `eth_requestAccounts` only when "post note" was pressed, and the stub's decline shows "you declined in your wallet; nothing was sent".
+  - Focus room: the app tabs' scroll area is 44 px with the tab 4 px in on top and left, on one line. The "all N notes" scroll area is 40 px with 4 px around the button, and the bar stays 32 px.
+  - Hosts requested: the page itself, rpc.mevblocker.io, ethereum-rpc.publicnode.com, imd-ipfs.xyz, the-imd-daily.duckdns.org (existing), and api.imd.fun and raw.githubusercontent.com (the hide lists).
+  - Console: 3 "Failed to load resource: 404" on every run. Their URLs were not traced in this pass. `hidelists.js` itself answered 200.
+- Design probe `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` (with the same Playwright): 15 of 16 checks pass (render, layout, targets, contrast, tracking, eyebrows, type-sizes, type-faces, glyphs, slogans, repetition, copy-budget, chrome, motion, share). **casing** fails at 1440 px on the existing desktop side boxes ("most active this week", "new apps", "new sites" set in uppercase by CSS) and on a site's own name "IMD PICKS". These boxes are not on the 390 first screen. They are left as they are because this pass changes nothing beyond the hide lists and the two findings. The 390 screenshot shows the header, the apps strip with "open" buttons, the filters and the first feed row on the first screen.
+
+### Better Interface review of this pass
+
+Coverage: the six domains, without-a-browser checks on the changed source, plus the rendered checks above. Contrast and screenshots were limited to what the probe measured.
+
+- Accessibility: the footer link is an arrow with an `aria-label` ("about hide lists at hidelists.imd.site (opens in a new tab)") and a 24×24 px target (`site/style.css`, `.foot .hl-link`). `#hl-state` is `role="status"`, so "hide lists could not be read" is announced. The focus outlines of the "all N notes" button and the app page tabs were clipped and now have 4 px room (`site/style.css` `.bar .all-notes-wrap`, `.tabs.view-tabs`).
+- Layout: no row is added for a hidden note and no row moves when an answer changes (`settleLater`, `site/notes.mjs`). Picture boxes keep their square (`site/mint-picture.mjs` `hideIfSlow`).
+- Writing: the line uses the script's own words. The footer follows the brief's wording.
+- Typography and colors: the new line uses the existing `.note-meta` style and the footer's existing type. No new sizes or colors.
+- UI: no reveal control, as the brief requires.
+
+Remaining limitations: the 404s above, the pre-existing uppercase side-box titles, and no check against a real wallet extension (a stub stood in).

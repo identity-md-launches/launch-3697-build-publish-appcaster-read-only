@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26638277, 2026-12-15 21:04 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26638947, 2026-12-15 23:18 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -14,6 +14,7 @@ npm run preview     serve dist/ on this machine
 npm run dev         the page from source (needs a dist/data/ from a build)
 npm run typecheck
 npm test
+node scripts/hidelists.mjs   only the hide-list step: check the pinned script, read the lists into site/notes.json
 ```
 
 `npm run build` needs a node. It uses https://rpc.mevblocker.io unless `RPC_URL` names another. When no node answers, the build stops with a message and leaves the last export as it was; it never ships the old snapshot quietly.
@@ -40,7 +41,7 @@ Public notes are events on the Sidenotes contract `0x6225e2eacdf209fa4c28c14e645
 - **App and site pages**: tabs "activity"/"versions" and "notes · 12"; the notes tab has the post box first, then "everything · 12" / "just the app · 4" (or "just the site"), then the thread newest first with replies indented. The Sidenotes app's activity is its notes, and its events count is its Note logs.
 - **Posting**: "post note", "reply", "like" and "hide" ask `window.ethereum` for accounts, the chain (a switch to Ethereum only when another chain is selected) and then one `eth_sendTransaction` to the Sidenotes contract calling `post`, value 0. No connect button, no approvals, no signing, no wallet library. After the receipt the note shows at once with "posted · view transaction". `eth_accounts` is read silently, only to show "hide" on your own notes. One action at a time for each box or note: the button stays off until the wallet or the receipt answers. The text can be edited meanwhile, and an edited draft stays in its box. An incoming note leaves a text box's focus, selection and place on the screen as they were.
 - **Cost line**: "recent notes cost 5 to 19 cents · public forever" from the receipts of the newest 8 note transactions (gas used × effective gas price) and the Chainlink ETH/USD feed `0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419`; under 3 receipts, "posting costs gas · public forever". This is the only dollar figure appcaster shows.
-- **What shows**: `noteShows()` in `site/notes.mjs` is the one function: a note (kind 0) shows unless its own author hid it (kind 2) or its id is on `HIDE_LIST` (empty in this pass, the place to plug in moderation). Likes count once per author. Text is limited to 4,000 bytes, counted as typed.
+- **What shows**: `noteShows()` in `site/notes.mjs` is the one function: a note (kind 0) shows when its own author did not hide it (kind 2), the hide lists answered "show" for it (see Hide lists below) and no note above it is hidden by a list. Likes count once per author. Text is limited to 4,000 bytes, counted as typed.
 
 ## The notes fix pass
 
@@ -155,3 +156,21 @@ Limit: an app link that uses a helper contract's address opens the right app, bu
 - Hosting (the explorer job's "Hosted" row, appcaster.imd.site) is done by the publisher from the committed dist/; this job did not publish.
 - "Back" keeps your place while the page stays open. A reload starts at the top.
 - An app is left off the lists when every contract of its launch is named as a token or a pool hook and it has no site.
+
+## Hide lists (16 dec)
+
+Notes that a public hide list marks as hidden are not shown. Nothing changes onchain and no note is deleted; appcaster has no way to reveal a hidden note.
+
+- **Pinned script.** `npm run build` downloads https://hidelists.imd.site/hidelists.js and keeps it as `site/hidelists.js` (copied to `dist/hidelists.js`) only when its sha-256 is `2fadb02b047446ebe428879491d3c6fbd58869b74afd5212a8874b0d48329531` (34,290 bytes); `scripts/hidelists.mjs` `checkPinned()`. Any other file stops the build with that message and nothing is shipped. If the download fails, the kept copy is used only when it has the same hash. The file fetched for this build matched the pin. `dist/index.html` loads it with the one tag `<script src="./hidelists.js" data-lists="b9c08bf8-…,88b52f3c-…" data-show="all" data-fallback="show">`: the first list is "general", the second "trial". No script is loaded from another site.
+- **At build.** The same pinned script runs in a Node sandbox (`sandbox()`, `readHidden()`) and reads both lists. The note ids they hide go into `site/notes.json` as `hidden` (`{read, lists, ids: {noteId: reason}}`). That file travels inside `data/home.json` and `data/notes.json`, so the first draw already leaves those notes out. This build: general had no entries, trial hid one note (`0x7a6427f3…0ff9`, spam).
+- **In the browser.** Every note (kind 0, top-level or reply) is asked `hidelists.check("eip155:1:0x6225…5898/<note id>", author, block)`, starting 1 s after the first rows. A note is drawn only on `{action: "show"}`. A note with no answer yet (newer than the build) waits for its answer. The rule is applied in `noteShows()`, so it covers feed rows, the "notes" filter, threads under a row, replies, an app's or site's notes tab ("everything" and "just the app"), profile rows and the "all N notes" list. A hidden note has no row, text, author or placeholder. Its replies are not shown, and likes on it are not counted (`countable()`). Counts follow what is shown: the bubble, "notes · N", "all N notes", and profile and people counts.
+- **The line.** Under a thread, a replies panel or a notes tab that has hidden notes, the script's own `hidelists.line(answers)` is shown (for example "1 note hidden: spam"). The feed shows no such line.
+- **Still.** If an answer from the script hides a note that is already drawn, or shows it again, the change waits (`settleLater()`). A newly hidden note goes once it is no longer in the page, for example the next time its thread is opened. Everything takes effect on the next page change. Rows the visitor is looking at do not disappear or move. A note the visitor has just posted shows at once.
+- **Fallback.** If the script or a list cannot be read, notes are shown (`data-fallback="show"`) and the footer adds "· hide lists could not be read".
+- **Footer.** "notes filtered by hide lists: general, trial ↗". The arrow links to https://hidelists.imd.site in a new tab, and the list names are plain text.
+- **New outside calls.** The script reads `api.imd.fun` and `raw.githubusercontent.com`. With `data-show="all"` it never reads its RPC hosts and never asks for a wallet. (`ethereum-rpc.publicnode.com`, also seen in the browser, is appcaster's own second node in `site/chain.mjs`, not new.)
+- **Last review's findings.** `site/mint-picture.mjs`: a picture box is never hidden while it waits (`hideIfSlow` keeps it). An uncached picture keeps its square through the metadata and image loads. A box that was waiting loads its image eagerly as soon as its source is set, and a failed source keeps its frame. `site/style.css`: the "all N notes" scroll area (`.bar .all-notes-wrap`) and the app and site page tabs (`.tabs.view-tabs`) have the feed filters' 4 px focus room, with negative margins so the bar stays one 32 px line.
+
+Checks for this pass are in [docs/validation.md](docs/validation.md#hide-lists-pass-16-dec).
+
+Not done here: the job page's "Hosted" row and the live address at appcaster.imd.site come from the publisher after this job. Nothing was published from this machine.

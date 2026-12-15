@@ -133,24 +133,16 @@ function toFailedFrame(fig, z, text, label) {
 }
 
 export const GATEWAY_WAIT_MS = 8000;
-/** A row waits this long for its picture; then the empty box goes away, and the picture shows when it does arrive. */
+/** Kept for callers: a row used to wait this long before its empty box went away. */
 export const PICTURE_WAIT_MS = 5000;
 /**
- * Hide `fig` when it is still an empty, unsized box PICTURE_WAIT_MS after it came into view. A figure whose picture
- * request is in flight (it holds an <img>), or whose box already has its stored size, keeps its reserved space for as
- * long as the request runs: only an answer ends it (the picture fades in; a failed one leaves its text in the same
- * frame, or the figure is removed by its error handler).
+ * A picture's box is never hidden while it waits. An uncached picture keeps its square placeholder through the
+ * metadata read and the image load (the row never changes height, and a hidden box would keep a lazy image from
+ * ever loading); a source that fails keeps the frame too (toFailedFrame). Only an answer changes the box.
  */
-export function hideIfSlow(fig, waitMs = PICTURE_WAIT_MS) {
-  if (fig.slowTimer || typeof globalThis.setTimeout !== 'function') return;
-  if (fig.querySelector?.('img') || /\bsized\b/.test(String(fig.className))) return;
-  fig.slowTimer = globalThis.setTimeout(() => {
-    fig.slowTimer = null;
-    if (!/\b(?:placeholder|loading|waiting)\b/.test(String(fig.className))) return;
-    if (fig.querySelector?.('img') || /\bsized\b/.test(String(fig.className))) return; // a request began meanwhile
-    fig.setAttribute('hidden', ''); fig.slow = true;
-  }, waitMs);
-  fig.slowTimer?.unref?.();
+export function hideIfSlow(fig) {
+  if (fig?.slowTimer) { globalThis.clearTimeout?.(fig.slowTimer); fig.slowTimer = null; }
+  shown(fig);
 }
 function shown(fig) { if (fig.slow) { fig.slow = false; fig.removeAttribute?.('hidden'); } }
 
@@ -174,7 +166,9 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   // the stored size (scripts/split.mjs): the row reserves the picture's space before it loads
   const z = m && Number(m.w) > 0 && Number(m.h) > 0 ? [Number(m.w), Number(m.h)] : storedSize(app);
   if (z) { img.setAttribute('width', String(z[0])); img.setAttribute('height', String(z[1])); }
-  img.setAttribute('loading', eager ? 'eager' : 'lazy');
+  // a box that was waiting for its metadata is on screen already: its image loads as soon as its source is set
+  const waited = /\b(?:placeholder|loading|waiting)\b/.test(String(fig.className || ''));
+  img.setAttribute('loading', eager || waited ? 'eager' : 'lazy');
   img.setAttribute('decoding', 'async');
   img.setAttribute('referrerpolicy', 'no-referrer');
   let at = 0; let timer = null; let seen = false; let done = false;

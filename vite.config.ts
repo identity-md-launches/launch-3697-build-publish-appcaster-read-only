@@ -17,6 +17,10 @@ function copyData(): Plugin {
       const { fresh } = await import(pathToFileURL(resolve(__dirname, 'scripts/fresh.mjs')).href);
       const r = await fresh();
       console.log(`snapshot: ${r.events} events up to block ${r.toBlock} (${new Date(r.toTime * 1000).toISOString()})`);
+      // hide lists: the pinned hidelists.js (sha-256 checked; any other file stops the build) and the note ids both
+      // lists hide, written into site/notes.json so the first draw already leaves them out (scripts/hidelists.mjs)
+      const { hidelistsStep } = await import(pathToFileURL(resolve(__dirname, 'scripts/hidelists.mjs')).href);
+      await hidelistsStep();
       // each app's and site's icon is read again from its own page (its <link rel="icon">, then /favicon.ico, else the
       // letter tile); a site that cannot be reached keeps the file read from it last time
       const { spawnSync } = await import('node:child_process');
@@ -30,6 +34,12 @@ function copyData(): Plugin {
       const dist = resolve(__dirname, 'dist');
       await mkdir(dist, { recursive: true });
       for (const f of DATA) if (existsSync(resolve(site, f))) await copyFile(resolve(site, f), resolve(dist, f));
+      // the pinned hide-list script, loaded by index.html from the page's own files; checked again byte for byte
+      {
+        const { checkPinned } = await import(pathToFileURL(resolve(__dirname, 'scripts/hidelists.mjs')).href);
+        const { readFile, writeFile } = await import('node:fs/promises');
+        await writeFile(resolve(dist, 'hidelists.js'), checkPinned(await readFile(resolve(site, 'hidelists.js'))));
+      }
       if (existsSync(resolve(site, 'media'))) await cp(resolve(site, 'media'), resolve(dist, 'media'), { recursive: true });
       // loaded at build time from its file (not bundled into the config)
       const { split } = await import(pathToFileURL(resolve(__dirname, 'scripts/split.mjs')).href);

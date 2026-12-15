@@ -398,7 +398,7 @@ export function sentenceForms(c, addr, feed) {
 export const appTab = new Map(); // app -> 'activity' | 'notes'
 /** Two or more tabs as pressed buttons ("activity", "notes · 12"); onPick(key) redraws. */
 export function noteTabs(doc, list, on, onPick) {
-  return h(doc, 'div', { class: 'tabs', role: 'group', 'aria-label': 'what to show' }, ...list.map(([k, words]) => {
+  return h(doc, 'div', { class: 'tabs view-tabs', role: 'group', 'aria-label': 'what to show' }, ...list.map(([k, words]) => {
     const b = h(doc, 'button', { type: 'button', class: `tab${k === on ? ' on' : ''}`, 'aria-pressed': String(k === on), 'data-focus': `notes-tab:${k}` }, words);
     // the redraw replaces the button and its count: restoreFocus finds it again by its data-focus key
     b.addEventListener?.('click', () => onPick(k));

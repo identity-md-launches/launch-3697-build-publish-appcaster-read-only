@@ -75,3 +75,11 @@ Taken from `site/style.css` (section "fix pass (15 dec)") and `rowBarOf` / `actI
 - A row's opened list ("show each", "3 more wallets") is part of the row body: it sits under the time line and any picture, above the bar.
 - An app link opened cold draws its head, side boxes and first 8 rows, then the remaining rows and "top users" in the next frame, below the first screen. Rows already drawn are kept.
 
+
+
+## Hide lists (16 dec)
+
+- **Hidden-notes line** (`.hl-line`, `site/notes.mjs` `hlLine`): one `p.note-meta` line, 8 px above, under a thread, a replies panel or a notes tab that has hidden notes. The text comes from the pinned script's `hidelists.line()` ("1 note hidden: spam"). The feed has none, and nothing reveals a hidden note.
+- **Footer** (`site/index.html`): a third footer line in the footer's type (`--fs-xs` mono, `--mute`): "notes filtered by hide lists: general, trial ↗". The arrow is a link (`.hl-link`, inline-flex, at least 24×24 px, colour inherited) to https://hidelists.imd.site in a new tab. `#hl-state` adds " · hide lists could not be read" when the lists cannot be read.
+- **Focus room in scroll areas**: the "all N notes" box in a bar (`.bar .all-notes-wrap`) is 40 px tall with 4 px padding and -4 px margins (10 px left margin, so it still starts 14 px after the heart). The bar stays one 32 px line. The app and site page tabs (`.tabs.view-tabs`) have 4 px padding and -4 px -4px 8px margins with 4 px scroll padding, as the feed filters do. A 2 px outline at 2 px offset is never clipped.
+- **Picture boxes**: a picture's square placeholder stays through the metadata and image loads and is never hidden by a timer. A failed source keeps the frame with the mint's text in it.

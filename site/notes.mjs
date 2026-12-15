@@ -61,7 +61,7 @@ const call = (m, p) => rpcCall(DEFAULT_RPC, m, p);
 export function addNotes(list) {
   let n = 0;
   for (const x of list) if (x && !store.byId.has(x.id)) { store.byId.set(x.id, x); store.notes.push(x); const t = RE_TX.exec(x.target); if (t) store.byTx.add(t[1]); n++; }
-  if (n) store.notes.sort((a, b) => b.block - a.block || b.logIndex - a.logIndex);
+  if (n) { store.notes.sort((a, b) => b.block - a.block || b.logIndex - a.logIndex); askLists(); }
   return n;
 }
 // The contract's own index, as the Sidenotes page reads it: lastGlobal() names the block of the newest note and every
@@ -105,6 +105,7 @@ export function loadBuilt(d) {
   for (const [b, t] of Object.entries(d.times || {})) if (Number.isFinite(Number(t))) store.times.set(Number(b), Number(t));
   const ns = d.logs.map(decodeNote).filter(Boolean);
   for (const x of ns) BUILT.add(x.id);
+  builtAnswers(d.hidden, ns);
   const n = addNotes(ns);
   const top = ns.reduce((m, x) => Math.max(m, x.block), 0);
   if (top > walk.top) walk.top = top;
@@ -149,7 +150,7 @@ export const cutOf = () => CUT;
 export const accepted = (n) => Boolean(n) && (BUILT.has(n.id) || ACCEPTED.has(n.id) || MINE.has(n.id));
 /** "N new · show": exactly the notes read so far (the ones it counted) join; anything read after waits for the next press. */
 /** Likes and hides read after the first draw and not accepted yet: "N new · show" offers them too, also alone. */
-export function pendingActs() { if (CUT == null) return 0; let k = 0; for (const n of store.notes) if ((n.kind === 1 || n.kind === 2) && !accepted(n)) k++; return k; }
+export function pendingActs() { if (CUT == null) return 0; let k = 0; for (const n of store.notes) if ((n.kind === 1 || n.kind === 2) && !accepted(n) && countable(n)) k++; return k; }
 /** The key of a reply box: one per note and per panel, so two open boxes for one note keep their own label, focus and draft. */
 export const replyKey = (id, panel) => `reply:${id}@${panel}`;
 let BOX_N = 0;
@@ -157,19 +158,124 @@ export function acceptNotes() { let k = 0; for (const n of store.notes) if (!acc
 const seen = (n) => CUT == null || accepted(n);
 /** The notes rows may show now: every note read, up to the accepted cut. */
 const notesNow = () => (CUT == null ? store.notes : store.notes.filter(seen));
-/** Extra ids to leave out (a hide list later); empty in this pass. */
-export const HIDE_LIST = new Set();
+// ---------- hide lists (https://hidelists.imd.site) ----------
+// Every note (kind 0) is asked of the page's pinned ./hidelists.js: hidelists.check(ref, author, block) answers
+// {action: "show"} or {action: "hide", reason}. A note is drawn only on "show". The build's answers come with its
+// notes (data/home.json, data/notes.json "hidden", scripts/hidelists.mjs), so the first draw already leaves hidden
+// notes out; the script reads the lists again in the background. A note this visitor posted shows at once.
+export const HL_LISTS = ['b9c08bf8-dc01-4140-b2ce-554b816e095a', '88b52f3c-9b7d-4310-acd2-7534595882dc'];
+export const noteRef = (id) => `eip155:1:${SIDENOTES}/${lc(id)}`;
+const HL = { answers: new Map(), later: new Map(), asked: new Set(), builtHidden: new Map(), state: 'built', timer: null, wait: 1000 };
+/** The note ids the lists hide, with their reasons (what is in force now). */
+export const HIDE_LIST = new Map();
+const SHOW = Object.freeze({ action: 'show', reason: '' });
+function setAnswer(id, a) { HL.answers.set(id, a); if (a.action === 'hide') HIDE_LIST.set(id, a.reason); else HIDE_LIST.delete(id); }
+/** The build's answers: every built note "show" unless a list hid it then (`hidden.ids`: note id -> reason). */
+export function builtAnswers(hidden, ns = []) {
+  const ids = hidden && typeof hidden.ids === 'object' && hidden.ids ? hidden.ids : null;
+  if (!ids) return 0;
+  for (const [id, reason] of Object.entries(ids)) HL.builtHidden.set(lc(id), String(reason || 'hidden'));
+  if (hidden.read === false && HL.state === 'built') HL.state = 'unreadable';
+  let k = 0;
+  for (const n of ns) if (n.kind === 0 && !HL.answers.has(n.id)) { setAnswer(n.id, HL.builtHidden.has(n.id) ? { action: 'hide', reason: HL.builtHidden.get(n.id) } : SHOW); k++; }
+  return k;
+}
+const hlApi = () => { const a = WIN.hidelists || globalThis.hidelists; return a && typeof a.check === 'function' ? a : null; };
+/** The script's answer for a note: a first answer is used at once; one that turns a shown note hidden (or back) waits (settleLater). */
+function decide(id, a) {
+  const ans = a && a.action === 'hide' ? { action: 'hide', reason: String(a.reason || '') } : SHOW;
+  const cur = HL.answers.get(id);
+  if (!cur) { setAnswer(id, ans); return true; }
+  if (cur.action === ans.action) { if (cur.reason !== ans.reason) setAnswer(id, ans); HL.later.delete(id); return false; }
+  HL.later.set(id, ans);
+  return false;
+}
+/** Asks the script about every note not asked yet. Without the script (it could not load) notes show: data-fallback="show". */
+function askLists() {
+  const fresh = store.notes.filter((n) => n.kind === 0 && !HL.asked.has(n.id));
+  if (!fresh.length) return;
+  const api = hlApi();
+  if (!api) {
+    // a note a list hid at build time stays out; the rest show
+    let k = 0; for (const n of fresh) { HL.asked.add(n.id); if (!HL.answers.has(n.id)) { setAnswer(n.id, HL.builtHidden.has(n.id) ? { action: 'hide', reason: HL.builtHidden.get(n.id) } : SHOW); k++; } }
+    if (WIN.document && HL.state !== 'unreadable') { HL.state = 'unreadable'; sayLists(); }
+    if (k) store.version++;
+    return;
+  }
+  // a note the build already knows a list hides stays out while the script reads (no flash of it)
+  for (const n of fresh) if (!HL.answers.has(n.id) && HL.builtHidden.has(n.id)) setAnswer(n.id, { action: 'hide', reason: HL.builtHidden.get(n.id) });
+  // the lists are read in the background, after the first rows are drawn
+  if (HL.timer) return;
+  const run = () => {
+    HL.timer = null;
+    const batch = store.notes.filter((n) => n.kind === 0 && !HL.asked.has(n.id));
+    for (const n of batch) HL.asked.add(n.id);
+    Promise.all(batch.map((n) => Promise.resolve().then(() => api.check(noteRef(n.id), n.author, n.block)).then((a) => decide(n.id, a), () => decide(n.id, SHOW))))
+      .then((got) => {
+        let unread = false; try { unread = /skipped/.test(String(api.line([]) || '')); } catch { unread = true; }
+        const st = unread ? 'unreadable' : 'read';
+        if (st !== HL.state) { HL.state = st; sayLists(); }
+        if (got.some(Boolean)) changed(); else if (settleLater()) changed();
+      });
+  };
+  HL.timer = typeof setTimeout === 'function' ? setTimeout(run, HL.wait) : (run(), null);
+}
+/** Whether a note (or one of its replies) is in the page now: a row the visitor may be looking at keeps its place. */
+function onScreen(id) {
+  const doc = WIN.document;
+  if (!doc?.querySelector) return false;
+  const drawn = (x) => Boolean(doc.querySelector(`[data-note="${x}"],[data-key="note:${x}"]`));
+  return drawn(id) || store.notes.some((x) => x.kind === 0 && answers(x, id) && drawn(x.id));
+}
+/** Changed answers take effect where they move nothing: a newly hidden note once it is not in the page; everything on a page change (`all`). */
+export function settleLater(all = false) {
+  let k = 0;
+  for (const [id, a] of [...HL.later]) {
+    if (!all && (a.action === 'show' || onScreen(id))) continue;
+    HL.later.delete(id); setAnswer(id, a); k++;
+  }
+  if (k) { store.version++; memo.clear(); }
+  return k;
+}
+/** The footer: "hide lists could not be read" when the script or a list could not be read (notes then show). */
+function sayLists() {
+  const el = WIN.document?.getElementById?.('hl-state');
+  if (el) el.textContent = HL.state === 'unreadable' ? ' · hide lists could not be read' : '';
+}
+export const hideListsState = () => HL.state;
+/** A note a list hides, by its own answer (a note this visitor posted is never hidden from them). */
+const listHidden = (n) => Boolean(n) && n.kind === 0 && !MINE.has(n.id) && HL.answers.get(n.id)?.action === 'hide';
+/** Whether the lists have answered "show" for a note. */
+const listShows = (n) => MINE.has(n.id) || HL.answers.get(n.id)?.action === 'show';
+/** A note under a hidden note: not shown either. */
+function underHidden(n) { let p = store.byId.get(n.parent); for (let i = 0; p && i < 50; i++) { if (listHidden(p)) return true; p = store.byId.get(p.parent); } return false; }
+/** Whether a like, a hide or a note counts anywhere: not a hidden note, nor anything about one. */
+export function countable(n) { return Boolean(n) && !listHidden(n) && !underHidden(n); }
+/** The script's own line ("1 note hidden: spam") for the answers of the hidden notes; empty when none. */
+export function hiddenLine(list) {
+  const as = list.map((n) => HL.answers.get(n.id)).filter((a) => a && a.action === 'hide');
+  if (!as.length) return '';
+  const api = WIN.hidelists || globalThis.hidelists;
+  try { if (api && typeof api.line === 'function') return String(api.line(as) || ''); } catch { /* the same words below */ }
+  const order = ['threat', 'doxxing', 'scam', 'illegal', 'spam']; const rs = order.filter((r) => as.some((a) => a.reason === r));
+  return `${as.length} ${as.length === 1 ? 'note' : 'notes'} hidden${rs.length ? `: ${rs.join(', ')}` : ''}`;
+}
+function hlLine(doc, list) { const t = hiddenLine(list); return t ? h(doc, 'p', { class: 'hl-line note-meta' }, t) : null; }
+export const _hl = HL; // tests
+
 function hiddenByAuthor(n) {
   return notesNow().some((x) => x.kind === 2 && x.parent === n.id && x.author === n.author);
 }
-/** The one place that decides whether a note shows: a note (kind 0), not hidden by its own author, not on the hide list. */
-export function noteShows(n) { return Boolean(n) && n.kind === 0 && !hiddenByAuthor(n) && !HIDE_LIST.has(n.id); }
+/** The one place that decides whether a note shows: a note (kind 0), not hidden by its own author, answered "show" by the hide lists, and not under a hidden note. */
+export function noteShows(n) { return Boolean(n) && n.kind === 0 && !hiddenByAuthor(n) && listShows(n) && !underHidden(n); }
+/** Notes of a thread the hide lists keep out (the ones its line counts). */
+function hiddenIn(pick) { return notesNow().filter((n) => listHidden(n) && !hiddenByAuthor(n) && !underHidden(n) && pick(n)); }
 /** Likes of a thing (a kind-1 note with the thing as target and no parent), once per author. */
 export function thingLikes(t) { return new Set(notesNow().filter((x) => x.kind === 1 && x.target === t && (!x.parent || x.parent === ZERO_ID)).map((x) => x.author)); }
 /** What this visitor liked in this visit (a note id or a thing), so the heart fills at once. */
 export const LIKED = new Set();
-/** Likes, once per author. */
-export function likesOf(id) { return new Set(notesNow().filter((x) => x.kind === 1 && x.parent === id).map((x) => x.author)); }
+/** Likes, once per author; none on a hidden note. */
+export function likesOf(id) { if (listHidden(store.byId.get(id))) return new Set(); return new Set(notesNow().filter((x) => x.kind === 1 && x.parent === id).map((x) => x.author)); }
 
 // ---------- subjects ----------
 export const appSubject = (a) => `eip155:1:${lc(a)}`;
@@ -637,6 +743,11 @@ export function threadList(doc, subject, only, tkey, onLabel, self = null, onAll
   if (!top.length) return h(doc, 'p', { class: 'empty note-empty' }, emptyWords());
   return h(doc, 'ol', { class: 'thread' }, ...top.map((x) => item(x)));
 }
+/** Under a thread or a notes tab with hidden notes: the script's line ("1 note hidden: spam"). No way to reveal them. */
+export function threadLine(doc, subject, only = false) {
+  const scoped = (n) => (only ? n.target === subject : inScope(n.target, subject) || (() => { let p = store.byId.get(n.parent); for (let i = 0; p && i < 50; i++) { if (inScope(p.target, subject)) return true; p = store.byId.get(p.parent); } return false; })());
+  return hlLine(doc, hiddenIn(scoped));
+}
 /** The replies to one note (and replies to those), oldest first, without the note itself. */
 export function repliesOf(id) {
   const out = []; const want = new Set([id]);
@@ -667,6 +778,7 @@ export function repliesInPlace(doc, n, rowKey, onLabel, onEscape = null) {
     // the hide's "asking your wallet…", "posted" or "not posted" belongs to this panel and goes when it closes
     hideOwn ? status(doc, `act:${n.id}`, key) : null,
     list.length ? h(doc, 'ol', { class: 'thread' }, ...list.filter((x) => !ids.has(x.parent)).map((x) => item(x))) : null,
+    hlLine(doc, hiddenIn((x) => answers(x, n.id))),
     to ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: replyKey(n.id, key), onEscape, owner: key }) : null);
 }
 const VIEW = new Map(); // host key -> subject being shown after a label was pressed
@@ -683,6 +795,7 @@ export function threadInPlace(doc, subject, key, { self = null, onEscape = null 
   box = h(doc, 'div', { class: 'thread-box' },
     cur !== subject ? h(doc, 'p', { class: 'note-meta' }, `notes on ${thingWords(cur, true)}`) : null, back,
     threadList(doc, cur, false, key, view, self, onAll),
+    threadLine(doc, cur, false),
     to ? postBox(doc, to, { label: `add a note on ${thingWords(to, true)}`, key: `box:${key}:${to}`, posted: () => { if (to !== cur) VIEW.set(key, to); }, onEscape, owner: key }) : null);
   return box;
 }
@@ -745,6 +858,7 @@ function local(el) {
   let e = el; while (e && !e.notesRepaint) e = e.parentNode;
   if (!e || e.isConnected === false) { changed(); return; }
   const doc = e.ownerDocument; const a = doc?.activeElement;
+  settleLater(); // a newly hidden note is left out when this thread is drawn again
   const fk = a && e.contains?.(a) ? a.getAttribute?.('data-focus') : null;
   const top0 = e.getBoundingClientRect?.().top;
   const nu = e.notesRepaint() || e;
@@ -905,7 +1019,8 @@ export function notesPanel(doc, subject, ownWord = 'just the app', onClose = nul
   panel = h(doc, 'div', { class: 'notes-panel' },
     to ? postBox(doc, to, { label: `add a note on ${thingWords(to, true)}`, key: `box:${key}:${to}`, posted: () => { if (cur && to !== cur) VIEW.set(key, to); }, onEscape: onClose ? escPanel : null, owner: key }) : null,
     cur ? h(doc, 'p', { class: 'note-meta' }, `notes on ${thingWords(cur, true)} `, back) : h(doc, 'div', { class: 'chips', role: 'group', 'aria-label': 'which notes' }, chip('all', `everything · ${all}`), chip('own', `${ownWord} · ${own}`)),
-    threadList(doc, cur || subject, cur ? false : mode === 'own', key, view, null, onAll));
+    threadList(doc, cur || subject, cur ? false : mode === 'own', key, view, null, onAll),
+    threadLine(doc, cur || subject, cur ? false : mode === 'own'));
   const me = panel;
   me.notesRepaint = () => { const nu = notesPanel(doc, subject, ownWord, onClose); me.parentNode?.replaceChild(nu, me); return nu; };
   return panel;
@@ -917,6 +1032,7 @@ export function closePanel(subject) { const key = `panel:${subject}`; dropFlash(
 export function notePeople(since = null) {
   const m = new Map();
   for (const n of store.notes) {
+    if (!countable(n)) continue;
     const t = placeTime(n);
     if (since != null && t != null && t < since) continue;
     const r = m.get(n.author) || { addr: n.author, count: 0, mints: 0, last: -1 };
@@ -928,7 +1044,7 @@ export function notePeople(since = null) {
 /** One wallet's notes and replies as feed rows, and how many Note logs (likes and hides too) it wrote. */
 export function notesBy(addr) {
   const a = lc(addr);
-  return { rows: noteGroups().filter((g) => g.author === a), events: store.notes.filter((n) => n.author === a).length };
+  return { rows: noteGroups().filter((g) => g.author === a), events: store.notes.filter((n) => n.author === a && countable(n)).length };
 }
 /** Fills the hooks and starts reading. Each change redraws the page (rows that did not change are kept). */
 export function install(win = globalThis, { built = 'file' } = {}) {
@@ -936,10 +1052,11 @@ export function install(win = globalThis, { built = 'file' } = {}) {
   Object.assign(NOTES, {
     ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut, accepted, acceptNotes, pendingActs,
     sig: () => `${store.version}`, empty: emptyWords, appSubject, siteSubject, sidenotes: SIDENOTES,
-    builtTo, events: () => store.notes.length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
+    builtTo, events: () => store.notes.filter(countable).length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
   });
   let t = null;
-  listeners.add(() => { clearTimeout(t); t = setTimeout(() => { try { win.appcaster?.redraw?.(); } catch { /* next change */ } }, 30); });
+  listeners.add(() => { clearTimeout(t); t = setTimeout(() => { try { settleLater(); win.appcaster?.redraw?.(); } catch { /* next change */ } }, 30); });
+  sayLists();
   readAccount(win);
   // opened threads, boxes and messages belong to their page: a new page starts with all of them closed
   const pageOf = () => String(win.location?.hash || '').split('?')[0].replace(/^#?\/?/, '');
@@ -947,6 +1064,7 @@ export function install(win = globalThis, { built = 'file' } = {}) {
   // called by home.mjs first thing on every hashchange, before the new page is drawn
   NOTES.leave = () => {
     const now = pageOf(); if (now === page) return; page = now;
+    settleLater(true); // a note a list newly hides (or shows again) is left out (or drawn) on the next page
     OPEN.clear(); VIEW.clear(); REPLYING.clear(); SHOWN.clear();
     // every message of the page left goes, a pending one too: PAGE_GEN keeps its late answer off the new page
     PAGE_GEN++; FLASH.clear();

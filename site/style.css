@@ -928,6 +928,9 @@ dialog.picture img { min-width: min(80vw, 480px); }
    inside the space between the heart and "tx ↗" (flex-basis 0, so it never pushes the bar onto a second line) */
 .bar .all-notes-wrap { flex: 1 1 0; min-width: 48px; max-width: max-content; margin-left: 14px; overflow-x: auto; overflow-y: hidden;
   scrollbar-width: none; justify-content: flex-start; }
+/* its scroll area keeps 4 px of room on every side for the button's focus outline (2 px at 2 px out), as the feed
+   filters do: 40 px tall with -4 px margins, so the bar stays one 32 px line and the label stays 14 px after the heart */
+.bar .all-notes-wrap { height: 40px; min-height: 40px; padding: 4px; margin: -4px -4px -4px 10px; scroll-padding: 0 4px; }
 .bar .all-notes-wrap::-webkit-scrollbar { display: none; }
 .bar .all-notes-wrap > .all-notes { flex: none; height: 32px; margin: 0; padding: 0; white-space: nowrap; }
 .bar .all-notes-wrap + .bar-hide { margin-left: 14px; }
@@ -1048,3 +1051,10 @@ a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, 
 @media (max-width: 680px) {
   .feed > .chips { padding: 4px 12px; margin: -4px 0 8px; scroll-padding: 0 12px; }
 }
+
+/* hide lists: the script's line under a thread or notes tab ("1 note hidden: spam"); the footer's link to hidelists.imd.site */
+.hl-line { margin: 8px 0 0; }
+.foot .hl-link { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; color: inherit; }
+/* the app and site page tabs ("activity", "notes · 12") scroll on one line: 4 px of room inside the scroll area for a
+   tab's focus outline, the negative margins keep the bar where it was */
+.tabs.view-tabs { padding: 4px; margin: -4px -4px 8px; scroll-padding: 0 4px; }
