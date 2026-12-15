@@ -205,6 +205,23 @@ export function legacyStart(items, groups, pageNo) {
   return i < 0 ? 0 : i;
 }
 
+/** "{wallet} got issue #54 of IMD Daily from Paper Route": a token another app minted to this wallet (the mint's
+ * operator is a known app other than the token's), with the number the issue's own name prints; else null. */
+export function gotParts(apps, mint, wallet) {
+  const op = lc(mint?.args?.operator); const id = mintId(mint);
+  const via = op && op !== lc(mint.app) && op !== srcOf(mint) && apps?.[op] ? op : null;
+  if (!via || !wallet || id == null) return null;
+  const m = / issue #(\d+)$/.exec(mintLabel(apps, mint, id));
+  return [{ wallet }, ` got ${m ? `issue #${m[1]}` : `#${id}`} of `, { app: lc(mint.app), name: appName(apps, lc(mint.app)) }, ' from ', { app: via, name: appName(apps, via) }];
+}
+/** On a profile, a row in which another app delivered a token to this wallet reads from the wallet's side, even when the
+ * transaction also wrote the sender's sentence ("0x225f…4d1d delivered issue 54"); the general feed keeps that sentence. */
+export function profileParts(it, apps, view) {
+  const w = lc(view?.wallet);
+  if (!w || !it || it.kind !== 'tx') return null;
+  const m = (it.mints || []).find((e) => lc(mintTo(e)) === w && gotParts(apps, e, w));
+  return m ? gotParts(apps, m, w) : null;
+}
 /** Fill in a group's sentence, mints, app and actor. */
 export function describeGroup(g, apps) {
   const evs = [...g.events].sort((x, y) => (num(x.logIndex) ?? 0) - (num(y.logIndex) ?? 0));
@@ -260,13 +277,7 @@ export function describeGroup(g, apps) {
     actor = recipients[0] ?? null;
     parts = actor ? [{ wallet: actor }, ' minted ', appPart, nums] : [appPart, ` minted${nums || ' a token'}`];
     // a copy another app delivered (Paper Route minting an IMD Daily issue to a subscriber): "got issue #54 of IMD Daily from Paper Route"
-    const op = lc(mints[0].args?.operator);
-    const via = op && op !== lc(mints[0].app) && apps?.[op] ? op : null;
-    if (via && actor && ids.length) {
-      const lab = mintLabel(apps, mints[0], ids[0]);
-      const m = / issue #(\d+)$/.exec(lab);
-      parts = [{ wallet: actor }, ` got ${m ? `issue #${m[1]}` : `#${ids[0]}`} of `, appPart, ' from ', { app: via, name: appName(apps, via) }];
-    }
+    if (actor && ids.length) parts = gotParts(apps, mints[0], actor) || parts;
   }
   const also = recipients.filter((a) => a !== actor && !named.has(a));
   g.others = also.length; g.alsoFor = also;
@@ -662,6 +673,7 @@ function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
   const thumb = it.picMode === 'thumb' ? thumbOf(doc, it, apps, media, name) : null;
   const wish = /wish/i.test(String(it.events?.map((e) => e.event).join(' '))) || /made a wish/.test(partsText(it.parts, null));
   const w = wish ? splitWish(it.parts) : null;
+  const got = w ? null : profileParts(it, apps, view);
   // "…to {a} and 3 more" and "also minted for 2 more wallets": the words open the list of those wallets
   const others = it.alsoTo?.length > 1 ? it.alsoTo : it.others ? it.alsoFor || [] : [];
   const list = others.length ? walletLines(doc, it, others, apps, names, now) : null;
@@ -671,7 +683,8 @@ function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
     h(doc, 'div', { class: 'row' },
       h(doc, 'div', { class: 'body' },
         // a wish keeps "on {app}" even on the app's own page: "pegzeus.eth made a wish on changeme"
-        sentence(doc, w ? w.parts : it.parts, names, 'sentence', w && view ? { ...view, app: null } : view, apps, it.alsoTo ? opener : null),
+        // a token another app delivered to this profile's wallet names its app even on that app's page
+        sentence(doc, w ? w.parts : got || it.parts, names, 'sentence', got ? { ...view, app: null } : w && view ? { ...view, app: null } : view, apps, got ? null : it.alsoTo ? opener : null),
         subLine(doc, it, name, now, also, view, apps)),
       thumb),
     w ? clampText(doc, 'p', 'wish-card', w.text) : null,
@@ -802,7 +815,16 @@ export function cutTitle(t, max = 32) {
 /** An update row's title: the job title's first sentence when it is under 40 characters and needs no cut, else ''. */
 export function updTitle(t) {
   const s = cutTitle(t, 39);
-  return !s || s.endsWith('…') || Array.from(s).length >= 40 ? '' : s;
+  return !s || s.endsWith('…') || Array.from(s).length >= 40 || !readsAlone(s) ? '' : s;
+}
+// A stored title can be a fragment ("Build a playful", "Change the page title to"): one that ends on a word that needs
+// another after it (an article, a preposition, a conjunction, "as follows", an adjective after "a"/"the") or opens with
+// markdown is dropped rather than shown half-said.
+const OPEN_END = /\b(?:a|an|the|to|of|for|with|without|and|or|but|on|in|into|onto|at|by|from|as|about|than|this|that|these|those|my|our|your|its|their|is|are|was|be|say|says|follows|following|new|some|every|each|very|more|most)$/i;
+const ADJ_END = /\b(?:a|an|the)\s+\S+(?:ful|ous|ive|able|ible|ic|ical|less|ish|y)$/i;
+export function readsAlone(s) {
+  const t = String(s || '').trim();
+  return Boolean(t) && !/^[#>*\-]/.test(t) && !OPEN_END.test(t) && !ADJ_END.test(t);
 }
 export function swarmRowText(r, now) {
   const day = r.n > 1 ? dayWords(r.t, now) : '';

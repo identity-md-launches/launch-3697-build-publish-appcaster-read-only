@@ -23,7 +23,8 @@ const ETH_USD = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419'; // chainlink ETH /
 const EXPLORER = 'https://etherscan.io';
 export const ZERO_ID = `0x${'0'.repeat(64)}`;
 export const MAX_BYTES = 4000;
-const WINDOW = 10000; // the largest eth_getLogs range a public node answers
+const SEL_LAST_GLOBAL = '0x4313c30f'; // lastGlobal(): the block of the newest note on the contract
+const MAX_STEPS = 300; // single-block reads in one pass; the cursor is kept and the next pass goes on from it
 const POLL_MS = 60000;
 const lc = (a) => String(a ?? '').toLowerCase();
 const enc = new TextEncoder(); const dec = new TextDecoder();
@@ -46,14 +47,14 @@ export function decodeNote(log) {
     const d = String(log.data).replace(/^0x/, '');
     return {
       id: lc(log.topics[1]), author: lc(`0x${log.topics[2].slice(26)}`), parent: lc(`0x${wordAt(d, 0)}`),
-      kind: parseInt(wordAt(d, 1), 16), target: strAt(d, parseInt(wordAt(d, 6), 16)).trim().toLowerCase(), text: strAt(d, parseInt(wordAt(d, 7), 16)),
+      kind: parseInt(wordAt(d, 1), 16), prevGlobal: parseInt(wordAt(d, 4), 16), target: strAt(d, parseInt(wordAt(d, 6), 16)).trim().toLowerCase(), text: strAt(d, parseInt(wordAt(d, 7), 16)),
       block: parseInt(log.blockNumber, 16), logIndex: parseInt(log.logIndex, 16), tx: lc(log.transactionHash),
     };
   } catch { return null; }
 }
 
 // ---------- the store ----------
-const store = { notes: [], byId: new Map(), byTx: new Set(), readTo: DEPLOY_BLOCK - 1, version: 0, state: 'reading', times: new Map(), account: null };
+const store = { notes: [], byId: new Map(), byTx: new Set(), version: 0, state: 'reading', times: new Map(), account: null };
 const listeners = new Set();
 function changed() { store.version++; for (const f of listeners) { try { f(); } catch { /* next change redraws */ } } }
 const call = (m, p) => rpcCall(DEFAULT_RPC, m, p);
@@ -63,19 +64,41 @@ export function addNotes(list) {
   if (n) store.notes.sort((a, b) => b.block - a.block || b.logIndex - a.logIndex);
   return n;
 }
-/** Every Note log from the deploy block to the head, 10,000 blocks a call; each range is drawn as it answers. */
-async function readNotes() {
-  try {
-    const head = parseInt(await call('eth_blockNumber', []), 16);
-    for (let a = store.readTo + 1; a <= head; a += WINDOW) {
-      const b = Math.min(head, a + WINDOW - 1);
-      const logs = await call('eth_getLogs', [{ address: SIDENOTES, fromBlock: `0x${a.toString(16)}`, toBlock: `0x${b.toString(16)}`, topics: [TOPIC] }]);
-      store.readTo = b;
-      if (addNotes((logs || []).map(decodeNote))) { await readTimes(); changed(); }
-    }
-    if (store.state !== 'live') { store.state = 'live'; readCost(); changed(); }
-  } catch { if (store.state === 'reading') { store.state = 'error'; changed(); } }
+// The contract's own index, as the Sidenotes page reads it: lastGlobal() names the block of the newest note and every
+// Note carries prevGlobalBlock, the block of the note before it. Each read asks for one block, so a node that refuses
+// broad log ranges still answers. Stretches of that chain still to read are kept as gaps ({ from: next block to read,
+// stop: a block already read, 0 for the start }); a failed read leaves its gap where it was and the next pass retries it.
+const walk = { top: 0, gaps: [], running: null, installed: false };
+const hexBlock = (b) => `0x${b.toString(16)}`;
+/** One pass over the index: new notes since the last pass first, then anything an earlier pass left unread. Each block's notes are drawn as it answers. */
+export function readNotes(ask = call) {
+  if (walk.running) return walk.running;
+  walk.running = (async () => {
+    let steps = 0;
+    try {
+      const r = String(await ask('eth_call', [{ to: SIDENOTES, data: SEL_LAST_GLOBAL }, 'latest']) || '').replace(/^0x/, '');
+      const last = parseInt(r.slice(0, 64) || '0', 16) || 0;
+      if (last > walk.top) { walk.gaps.unshift({ from: last, stop: walk.top }); walk.top = last; }
+      while (walk.gaps.length && steps < MAX_STEPS) {
+        const g = walk.gaps[0];
+        if (!g.from || g.from <= g.stop || g.from < DEPLOY_BLOCK) { walk.gaps.shift(); continue; }
+        const logs = await ask('eth_getLogs', [{ address: SIDENOTES, fromBlock: hexBlock(g.from), toBlock: hexBlock(g.from), topics: [TOPIC] }]);
+        steps++;
+        const ns = (logs || []).map(decodeNote).filter(Boolean).sort((a, b) => a.logIndex - b.logIndex);
+        g.from = ns.length && ns[0].prevGlobal < g.from ? ns[0].prevGlobal : 0; // the cursor moves only once the block is read
+        if (addNotes(ns)) { await readTimes(); changed(); }
+      }
+      if (!walk.gaps.length) { if (store.state !== 'live') { store.state = 'live'; changed(); } await readCost(ask); }
+    } catch {
+      // what was read stays; with nothing read yet the threads say so, and the kept gap is asked again soon
+      if (store.state === 'reading' && !store.notes.length) { store.state = 'error'; changed(); }
+    } finally { walk.running = null; }
+    if (walk.installed && walk.gaps.length) setTimeout(() => readNotes(), steps >= MAX_STEPS ? 500 : 10000);
+  })();
+  return walk.running;
 }
+export const _walk = walk; // tests
+export const costLine = () => costText;
 async function readTimes() {
   const need = [...new Set(store.notes.filter((n) => !store.times.has(n.block)).map((n) => n.block))].slice(0, 40);
   await Promise.all(need.map((b) => call('eth_getBlockByNumber', [`0x${b.toString(16)}`, false]).then((blk) => { if (blk) store.times.set(b, parseInt(blk.timestamp, 16)); }, () => {})));
@@ -177,6 +200,7 @@ function jobOfDelivery(tx, app = null) {
   return null;
 }
 const TX64 = /^0x[0-9a-f]{64}$/;
+const isAddr = (a) => /^0x[0-9a-f]{40}$/.test(lc(a));
 
 /** Everything a target sits directly under: a token under its app, a site under its app, a job under its site or app, a transaction under every token it carries, the job it delivered and its apps. */
 export function parentsOf(t) {
@@ -258,24 +282,29 @@ function readAccount(win) {
 }
 
 // ---------- cost ----------
-let costText = null; let costAsked = false;
+let costText = null; let costAsked = null; // the newest note the line was worked out from
 /** "recent notes cost 5 to 19 cents · public forever" from the newest receipts; under 3 receipts, "posting costs gas · public forever". */
 export function costWords(cents) {
   if (!Array.isArray(cents) || cents.length < 3) return 'posting costs gas · public forever';
-  const f = (c) => (c < 1 ? 'under a cent' : c < 99.5 ? `${Math.round(c)}` : `$${(c / 100).toFixed(2)}`);
   const lo = Math.min(...cents); const hi = Math.max(...cents);
-  const unit = hi < 99.5 ? (Math.round(hi) === 1 ? ' cent' : ' cents') : '';
   if (hi < 1) return 'recent notes cost under a cent · public forever';
-  const a = lo < 1 ? 'under a cent' : f(lo); const b = f(hi);
-  return `recent notes cost ${a === b ? '' : `${a} to `}${b}${unit} · public forever`.replace('under a cent to', 'under 1 to');
+  // both ends in one unit: cents while the dearest is under a dollar, else dollars ("$0.05 to $5.00")
+  let a; let b; let unit = '';
+  if (hi < 99.5) { a = lo < 1 ? 'under 1' : `${Math.round(lo)}`; b = `${Math.round(hi)}`; unit = b === '1' ? ' cent' : ' cents'; }
+  else { const d = (c) => `$${(Math.max(c, 1) / 100).toFixed(2)}`; a = lo < 1 ? 'under $0.01' : d(lo); b = d(hi); }
+  return `recent notes cost ${a === b ? '' : `${a} to `}${b}${unit} · public forever`;
 }
-async function readCost() {
+async function readCost(ask = call) {
   // asked once the notes are read, so the newest receipts are known
-  if (costAsked || store.state !== 'live') return; costAsked = true;
+  const notes = store.notes.filter((n) => n.kind === 0);
+  if (store.state !== 'live' || costAsked === (notes[0]?.id || '')) return; costAsked = notes[0]?.id || '';
+  if (notes.length < 3) { costText = costWords([]); changed(); return; }
   try {
-    const txs = [...new Set(store.notes.map((n) => n.tx))].slice(0, 8);
-    const rs = (await Promise.all(txs.map((t) => call('eth_getTransactionReceipt', [t]).catch(() => null)))).filter(Boolean);
-    const d = String(await call('eth_call', [{ to: ETH_USD, data: '0xfeaf968c' }, 'latest'])).replace(/^0x/, '');
+    // the newest notes (kind 0) only: a like or a hide is not a note and never counts toward the three receipts
+    const txs = [...new Set(store.notes.filter((n) => n.kind === 0).map((n) => n.tx))].slice(0, 8);
+    const rs = (await Promise.all(txs.map((t) => ask('eth_getTransactionReceipt', [t]).catch(() => null))))
+      .filter((r) => r && r.status === '0x1' && r.gasUsed && r.effectiveGasPrice);
+    const d = String(await ask('eth_call', [{ to: ETH_USD, data: '0xfeaf968c' }, 'latest'])).replace(/^0x/, '');
     const answer = BigInt(`0x${d.substr(64, 64)}`); const updated = parseInt(d.substr(192, 64), 16);
     if (rs.length < 3 || answer <= 0n || d.substr(64, 1) >= '8' || Date.now() / 1000 - updated > 86400) { costText = costWords([]); changed(); return; }
     const cents = rs.map((r) => Number(BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice || '0x0') * answer * 100n / 10n ** 22n) / 10000);
@@ -363,8 +392,10 @@ export function postBox(doc, target, { parent = null, label = null, key = null, 
   ta.value = DRAFTS.get(k) || '';
   const count = h(doc, 'span', { class: 'note-count', 'aria-live': 'polite' });
   const btn = h(doc, 'button', { type: 'submit', class: 'btn primary note-post' }, parent ? 'reply' : 'post note');
-  const upd = () => { const n = bytesOf(ta.value); count.textContent = `${n.toLocaleString('en-US')} / 4,000 bytes`; count.classList?.toggle('over', n > MAX_BYTES); btn.disabled = BUSY.has(k) || n > MAX_BYTES || !ta.value.trim(); DRAFTS.set(k, ta.value); };
-  ta.addEventListener?.('input', upd); upd();
+  // paint() only draws the count and the button; typing is what stores the draft, so a box a redraw has replaced
+  // never writes its old text back over a newer draft
+  const paint = () => { const n = bytesOf(ta.value); count.textContent = `${n.toLocaleString('en-US')} / 4,000 bytes`; count.classList?.toggle('over', n > MAX_BYTES); btn.disabled = BUSY.has(k) || n > MAX_BYTES || !ta.value.trim(); };
+  ta.addEventListener?.('input', () => { DRAFTS.set(k, ta.value); paint(); }); paint();
   if (!costText) readCost();
   const form = h(doc, 'form', { class: 'note-box', 'data-box': k },
     h(doc, 'label', { for: id, class: 'note-label' }, label || (parent ? 'reply' : 'add a note')),
@@ -376,9 +407,15 @@ export function postBox(doc, target, { parent = null, label = null, key = null, 
     e.preventDefault();
     if (BUSY.has(k) || !ta.value.trim() || bytesOf(ta.value) > MAX_BYTES) return;
     const text = ta.value;
-    act(doc, k, upd, (say) => sendPost(WIN, { text, target, parent: parent?.id || ZERO_ID, kind: 0 }, say).then((r) => {
-      // a draft changed while the first one was being sent stays in its box
-      if (DRAFTS.get(k) === text) { DRAFTS.delete(k); ta.value = ''; if (parent) for (const [t, id] of REPLYING) if (id === parent.id) REPLYING.delete(t); }
+    act(doc, k, paint, (say) => sendPost(WIN, { text, target, parent: parent?.id || ZERO_ID, kind: 0 }, say).then((r) => {
+      // a draft changed while the first one was being sent stays in its box (the redraw fills the box from DRAFTS)
+      const same = (DRAFTS.get(k) || '') === text;
+      if (same) { DRAFTS.delete(k); if (ta.value === text) ta.value = ''; }
+      if (parent && same) {
+        // the reply box closes; "posted · view transaction" goes beside the note it answers, where the new reply shows
+        FLASH.set(`act:${parent.id}`, { text: 'posted', hash: r.hash });
+        for (const [t, id] of REPLYING) if (id === parent.id) REPLYING.delete(t);
+      }
       posted?.();
       return r;
     }));
@@ -448,6 +485,9 @@ export function rowSubject(it, apps) {
   if (it.who === 'swarm' && it.kind === 'tx') { const job = jobOfDelivery(it.tx, lc(it.app)); return job ? jobSubject(job) : null; }
   const m = (it.mints || []).find((e) => (e.tokenId ?? e.args?.tokenId ?? e.args?.id) != null);
   if (m) return tokenSubject(lc(m.contract || m.app), String(m.tokenId ?? m.args?.tokenId ?? m.args?.id));
+  // an issue published by the app that holds its tokens (IMD Daily's IssuePublished: issue id 53 is token 53, printed #54)
+  const pub = (it.events || []).find((e) => e?.event === 'IssuePublished' && /^\d+$/.test(String(e.args?.issueId ?? '')) && isAddr(srcOf(e)));
+  if (pub) return tokenSubject(srcOf(pub), String(pub.args.issueId));
   const a = it.app && apps?.[lc(it.app)] ? leadOf(apps, lc(it.app)) : lc(it.app);
   return /^0x[0-9a-f]{40}$/.test(a || '') ? appSubject(a) : null;
 }
@@ -537,8 +577,9 @@ export function install(win = globalThis) {
   listeners.add(() => { clearTimeout(t); t = setTimeout(() => { try { win.appcaster?.redraw?.(); } catch { /* next change */ } }, 30); });
   readAccount(win);
   readJson('owners.json').then((d) => { setOwners(d); changed(); });
+  walk.installed = true;
   readNotes();
-  setInterval(readNotes, POLL_MS);
+  setInterval(() => readNotes(), POLL_MS);
 }
 export const _store = store; // tests
 export { SECOND_RPC };
