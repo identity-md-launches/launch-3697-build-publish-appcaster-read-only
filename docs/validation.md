@@ -152,3 +152,29 @@ Better Interface review of the changed parts:
 - typography, colors: no new sizes or colors.
 
 Not checked: a real post with a funded wallet, WebKit, a screen reader, and the hosted page.
+
+## Review round 2, revision (2026-12-15)
+
+Run on the final build (block in the README). `npm run typecheck`: passes. `npm test`: 206 tests, all pass. `tests/review-round.test.mjs` now checks id-based acceptance, including a late reply from a lower block. `npm run build`: passes, 2,747 files in dist (limit 4,000).
+
+Browser checks used Playwright 1.66 with Chromium headless shell. Playwright, Chromium, its system libraries and a fallback font were installed under `$TMPDIR`, outside the repository. `dist/` was served through request interception, with stubbed RPC answers and wallets; no real note was posted. The scripts were in `test/scratch/` (`f1.mjs`, `f234.mjs`, `f567.mjs`). Every finding was run on the previous commit's export and on this one, at 1280×900 and 390×844, with and without a stub wallet:
+
+| finding | previous export | this export |
+| --- | --- | --- |
+| close the last app row's thread at the page bottom (`#/app/0x512c…fa54`) | scrollY 781→495, bubble y 463.75→749.75 (1280) | scrollY 781→781, y 463.75→463.75 (1280); 1355→1355, y 3.69→3.69 (390); `#keep-room` back to 0 px after scrolling up |
+| `data/notes.json` held, app page first, then the feed | 0 notes on the first draw; 4 inserted on release; `ol.items` replaced | 4 notes on the first draw; still 4 after release; same `ol.items`; no new-items line |
+| "1 new · show" pressed while a lower block is held, then released | 6 rows and 1 reply in the open panel, no new-items line | 5 rows, 0 replies, "1 new · show" |
+| notes filter emptied by hides, 3 notes queued | no `.new-btn` | "3 new · show" above "no notes yet"; pressing it shows 3 rows |
+| one reply in two open panels, heart in each (no wallet, refusing wallet) | first panel's message cleared | both keep their own message; closing panel 2 keeps panel 1's; reopening panel 1 clears it |
+| 6-level own reply chain, author wallet, 390 | fourth-level bar 68 px, `app ↗` 36 px lower (the third level fit by 3 px here) | all six bars 32 px on one line, no overflow; levels past the second keep a 307 px bar |
+| Escape on an empty bubble with a draft in another panel | stays open | `aria-expanded=false`, 0 forms in the row, the other draft intact |
+
+- Probe (`taste.mjs`): 15 of 16 checks pass. `casing` fails at 1440 as before, on the side box titles and the site name "IMD PICKS". The brief changes only listed points, so they stay. The 390 screenshot shows the header, the app strip with "open ↗", the filters, "1 new · show" and the first rows on the first screen.
+- Not done: WebKit and real-device checks, a real wallet, and posting on mainnet.
+
+Better Interface review of the changed parts:
+
+- layout: the note bar could wrap at deep reply levels. It now stays on one line from 360 px up, and replies stop indenting after the second level at phone widths (`site/style.css:970`, `site/style.css:975`). The page end no longer pulls a closing row down (`site/notes.mjs:755`).
+- accessibility: Escape on a bubble reads only its own panel's box (`site/notes.mjs:719`). Focus still returns to the same control with `preventScroll`.
+- writing: each panel's "not sent" line stays in the panel that caused it (`site/notes.mjs:404`). An empty notes filter now offers its queued notes (`site/home.mjs:835`).
+- typography, colors, UI: no changes in this pass. No tokens, sizes or colours were added.

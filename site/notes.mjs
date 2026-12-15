@@ -104,6 +104,7 @@ export function loadBuilt(d) {
   if (!d || !Array.isArray(d.logs)) return 0;
   for (const [b, t] of Object.entries(d.times || {})) if (Number.isFinite(Number(t))) store.times.set(Number(b), Number(t));
   const ns = d.logs.map(decodeNote).filter(Boolean);
+  for (const x of ns) BUILT.add(x.id);
   const n = addNotes(ns);
   const top = ns.reduce((m, x) => Math.max(m, x.block), 0);
   if (top > walk.top) walk.top = top;
@@ -134,13 +135,21 @@ const noteWhen = (n, now) => (noteTime(n) == null ? '' : timeText(noteTime(n), n
 // rows' replies, threads, likes and counts too. A note this visitor posted in this visit shows at once.
 const MINE = new Set();
 let CUT = null;
-/** Sets the block up to which notes show in rows on screen (null: every note read, on pages without "N new · show"). */
+// Which notes are accepted is decided by note, never by block: a note read later from a lower block (the index is
+// walked newest first) still waits behind "N new · show" after an earlier batch was shown.
+const BUILT = new Set(); // ids of the notes known at build time (data/home.json "notes" or data/notes.json)
+const ACCEPTED = new Set(); // ids queued when the visitor pressed "N new · show"
+/** Turns the feed's cut on (any number) or off (null: every note read shows, on pages without "N new · show"). */
 export function setCut(b) {
   const v = b == null || !Number.isFinite(Number(b)) ? null : Number(b);
   if (v !== CUT) { CUT = v; store.version++; memo.clear(); }
 }
 export const cutOf = () => CUT;
-const seen = (n) => CUT == null || n.block <= CUT || MINE.has(n.id);
+/** Whether a note may show in the feed's rows: known at build time, shown by "N new · show", or posted in this visit. */
+export const accepted = (n) => Boolean(n) && (BUILT.has(n.id) || ACCEPTED.has(n.id) || MINE.has(n.id));
+/** "N new · show": exactly the notes read so far (the ones it counted) join; anything read after waits for the next press. */
+export function acceptNotes() { let k = 0; for (const n of store.notes) if (!accepted(n)) { ACCEPTED.add(n.id); k++; } if (k) { store.version++; memo.clear(); } return k; }
+const seen = (n) => CUT == null || accepted(n);
 /** The notes rows may show now: every note read, up to the accepted cut. */
 const notesNow = () => (CUT == null ? store.notes : store.notes.filter(seen));
 /** Extra ids to leave out (a hide list later); empty in this pass. */
@@ -391,7 +400,8 @@ const txLink = (doc, hash, words = 'view transaction') => (/^0x[0-9a-f]{64}$/.te
 // ---------- drawing ----------
 const OPEN = new Map(); // row key -> subject whose thread is open in place
 const DRAFTS = new Map(); // box key -> draft text, so a redraw keeps what was typed
-const FLASH = new Map(); // box key -> { text, hash, error }
+const FLASH = new Map(); // owner + box key -> { key, owner, text, hash, error }: two panels showing one note keep their own messages
+const fkey = (key, owner) => `${owner}\u0000${key}`;
 const REPLYING = new Map(); // thread key -> ids of the notes whose replies and reply box are open
 const isReplying = (tkey, id) => Boolean(REPLYING.get(tkey)?.has(id));
 function setReplying(tkey, id, on) {
@@ -406,8 +416,8 @@ let PAGE_GEN = 0;
 const tokOf = (owner) => { if (!GEN.has(owner)) GEN.set(owner, 0); return `${PAGE_GEN}:${GEN.get(owner)}`; };
 /** Closes an owner and everything opened inside it ("row:x" closes "row:x|reply:7" too). */
 function retire(owner) { for (const o of [...GEN.keys()]) if (o === owner || o.startsWith(`${owner}|`)) GEN.set(o, GEN.get(o) + 1); }
-const flashOf = (key, owner) => { const f = FLASH.get(key); return f && f.owner === owner && f.tok === tokOf(owner) ? f : null; };
-function setFlash(key, owner, f) { FLASH.set(key, { ...f, owner, tok: tokOf(owner) }); }
+const flashOf = (key, owner) => { const f = FLASH.get(fkey(key, owner)); return f && f.tok === tokOf(owner) ? f : null; };
+function setFlash(key, owner, f) { FLASH.set(fkey(key, owner), { ...f, key, owner, tok: tokOf(owner) }); }
 
 function fillStatus(doc, p, key, owner) {
   const f = flashOf(key, owner);
@@ -484,7 +494,7 @@ export function postBox(doc, target, { parent = null, label = null, key = null, 
   const paint = () => { const n = bytesOf(ta.value); count.textContent = `${n.toLocaleString('en-US')} / 4,000 bytes`; count.classList?.toggle('over', n > MAX_BYTES); btn.disabled = BUSY.has(k) || n > MAX_BYTES || !ta.value.trim(); };
   ta.addEventListener?.('input', () => { DRAFTS.set(k, ta.value); paint(); }); paint();
   // Escape closes an open note or reply box while it is empty
-  if (onEscape) ta.addEventListener?.('keydown', (e) => { if (e.key === 'Escape' && !ta.value.trim() && !BUSY.has(k)) { e.preventDefault(); FLASH.delete(k); onEscape(); } });
+  if (onEscape) ta.addEventListener?.('keydown', (e) => { if (e.key === 'Escape' && !ta.value.trim() && !BUSY.has(k)) { e.preventDefault(); FLASH.delete(fkey(k, own)); onEscape(); } });
   if (!costText) readCost();
   const form = h(doc, 'form', { class: 'note-box', 'data-box': k },
     h(doc, 'label', { for: id, class: 'note-label' }, label || (parent ? 'reply' : 'add a note')),
@@ -543,14 +553,14 @@ function noteItem(doc, n, subject, kidsOf, tkey, onLabel, self = null, onAll = n
     talk?.setAttribute?.('aria-expanded', String(isReplying(tkey, n.id)));
     syncSig(rowOf(me));
   };
-  const closeReply = () => { setReplying(tkey, n.id, false); dropFlash(rkey); FLASH.delete(`reply:${n.id}`); const back = me?.contains?.(WIN.document?.activeElement) && WIN.document.activeElement !== talk; retail(); if (back) talk?.focus?.({ preventScroll: true }); };
+  const closeReply = () => { setReplying(tkey, n.id, false); dropFlash(rkey); FLASH.delete(fkey(`reply:${n.id}`, rkey)); const back = me?.contains?.(WIN.document?.activeElement) && WIN.document.activeElement !== talk; retail(); if (back) talk?.focus?.({ preventScroll: true }); };
   const apps = S().apps || {};
   const app = appOfTarget(n.target);
   const bar = rowBarOf(doc, { tx: n.tx, ...outOf(n.target, app, apps) });
   if (to) {
     talk = actButtonOf(doc, 'talk', nReplies, { 'aria-expanded': String(open), 'data-focus': `note:${n.id}:reply`, 'aria-label': nReplies ? `${nReplies} ${nReplies === 1 ? 'reply' : 'replies'} to ${who} · reply` : `reply to ${who}` });
     talk.addEventListener?.('click', () => { if (isReplying(tkey, n.id)) closeReply(); else { setReplying(tkey, n.id, true); retail(); } });
-    talk.addEventListener?.('keydown', (e) => { if (e.key === 'Escape' && isReplying(tkey, n.id) && draftsEmpty(`reply:${n.id}`)) { e.preventDefault(); closeReply(); } });
+    talk.addEventListener?.('keydown', (e) => { if (e.key === 'Escape' && isReplying(tkey, n.id) && boxEmpty(me, (f) => f.parentNode === me)) { e.preventDefault(); closeReply(); } });
     bar.replaceChild(talk, bar.querySelector('[data-slot="talk"]'));
   } else bar.removeChild(bar.querySelector('[data-slot="talk"]'));
   const like = heart(doc, { n }, tkey);
@@ -694,13 +704,22 @@ function dropFlash(key, ids = []) {
   for (const s of [...SHOWN.keys()]) if (s.startsWith(`${key}|`)) { all.push(...SHOWN.get(s)); SHOWN.delete(s); }
   SHOWN.delete(key);
   for (const r of [...REPLYING.keys()]) if (r === key || r.startsWith(`${key}|`)) REPLYING.delete(r);
-  // every message this panel (or a panel inside it) owns goes, a pending one's too; others' by their ids
+  // every message this panel (or a panel inside it) owns goes, a pending one's too; the row's own bar loses the
+  // messages of the notes shown here. Another panel's messages stay, even for the same note: that panel owns them.
   const owned = (f) => f && typeof f.owner === 'string' && (f.owner === key || f.owner.startsWith(`${key}|`));
-  for (const [k, f] of [...FLASH]) if (owned(f) || (!BUSY.has(k) && (k.includes(key) || all.some((id) => k === `act:${id}` || k === `reply:${id}`)))) FLASH.delete(k);
+  for (const [k, f] of [...FLASH]) {
+    const raw = String(f?.key ?? '');
+    if (owned(f) || (!BUSY.has(raw) && (raw.includes(key) || (f?.owner === `bar:${key}` && all.some((id) => raw === `act:${id}` || raw === `reply:${id}`))))) FLASH.delete(k);
+  }
 }
 const focusSoon = (sel) => WIN.setTimeout?.(() => WIN.document?.querySelector?.(`[data-focus="${sel}"]`)?.focus?.({ preventScroll: true }), 60);
 /** Whether every note box whose key holds one of `parts` is empty (Escape on a bubble closes only an empty box). */
 const draftsEmpty = (...parts) => ![...DRAFTS].some(([k, v]) => String(v || '').trim() && parts.some((p) => k.includes(p)));
+/** Whether the box drawn in this panel (`host`'s own, never a box nested deeper or in another panel) is empty. */
+function boxEmpty(host, pick) {
+  const forms = Array.from(host?.querySelectorAll?.('form.note-box') || []).filter((f) => pick(f));
+  return forms.every((f) => !String(f.querySelector?.('textarea')?.value || '').trim());
+}
 /** A row's content signature again after it was repainted in place, so a later page redraw keeps it (adoptRows). */
 function syncSig(li) {
   if (!li || li.rowSig === undefined) return;
@@ -718,9 +737,39 @@ function local(el) {
   if (!e || e.isConnected === false) { changed(); return; }
   const doc = e.ownerDocument; const a = doc?.activeElement;
   const fk = a && e.contains?.(a) ? a.getAttribute?.('data-focus') : null;
+  const top0 = e.getBoundingClientRect?.().top;
   const nu = e.notesRepaint() || e;
   syncSig(nu);
+  keepRow(doc, nu, top0);
   if (fk) { const b = Array.from(nu.querySelectorAll?.('[data-focus]') || []).find((x) => x.getAttribute('data-focus') === fk); b?.focus?.({ preventScroll: true }); }
+}
+// A panel that closes near the end of the page makes the page shorter than where the reader is, and the browser pulls
+// the scroll up to the new end, moving the row down the screen. Room is kept at the page's end (#keep-room) so the row
+// stays where it was; the room shrinks as the reader scrolls back into the shorter page and goes on a page change.
+function room(doc, make) {
+  let sp = doc.getElementById?.('keep-room');
+  if (!sp && make) { sp = doc.createElement('div'); sp.id = 'keep-room'; sp.setAttribute('aria-hidden', 'true'); sp.style.height = '0px'; doc.body.appendChild(sp); }
+  return sp || null;
+}
+const roomOf = (sp) => parseFloat(sp?.style?.height || '0') || 0;
+function keepRow(doc, row, top0) {
+  const win = doc?.defaultView;
+  if (!win || top0 == null || !Number.isFinite(top0) || !row?.getBoundingClientRect || row.isConnected === false) return;
+  const d = row.getBoundingClientRect().top - top0;
+  if (Math.abs(d) < 0.5) return;
+  const want = win.scrollY + d;
+  const max = doc.documentElement.scrollHeight - win.innerHeight;
+  if (want > max) { const sp = room(doc, true); sp.style.height = `${Math.ceil(roomOf(sp) + want - max)}px`; }
+  win.scrollTo(win.scrollX, Math.max(0, want));
+  if (!keepRow.on) {
+    keepRow.on = true;
+    win.addEventListener('scroll', () => {
+      const sp = room(doc, false); const h0 = roomOf(sp); if (!h0) return;
+      const spare = doc.documentElement.scrollHeight - (win.scrollY + win.innerHeight); // room the reader is not using
+      if (spare > 0) sp.style.height = `${Math.max(0, h0 - spare)}px`;
+    }, { passive: true });
+    win.addEventListener('hashchange', () => { const sp = room(doc, false); if (sp) sp.style.height = '0px'; });
+  }
 }
 /** Fills a row's bar: the bubble opens the thing's thread with its note box, the heart likes the thing. */
 function rowBar(doc, li, it, apps) {
@@ -734,7 +783,7 @@ function rowBar(doc, li, it, apps) {
   const talk = actButtonOf(doc, 'talk', n, { 'aria-expanded': String(open), 'data-focus': `${key}:notes`, 'data-slot': 'talk', 'aria-label': n ? `${n} ${n === 1 ? 'note' : 'notes'} on ${thingWords(subject, true)}` : `add a note on ${thingWords(subject, true)}` });
   talk.addEventListener?.('click', () => { if (OPEN.has(key)) close(); else { OPEN.set(key, subject); local(li); } });
   // Escape while focus is still on the bubble closes the open, empty box
-  talk.addEventListener?.('keydown', (e) => { if (e.key === 'Escape' && OPEN.has(key) && draftsEmpty(`box:${key}:`)) { e.preventDefault(); close(); } });
+  talk.addEventListener?.('keydown', (e) => { if (e.key === 'Escape' && OPEN.has(key) && boxEmpty(li, (f) => f.parentNode?.parentNode === li && f.parentNode?.classList?.contains('thread-box'))) { e.preventDefault(); close(); } });
   bar.replaceChild(talk, bar.querySelector('[data-slot="talk"]'));
   const like = heart(doc, { thing: subject }, `bar:${key}`); like.setAttribute?.('data-slot', 'like');
   bar.replaceChild(like, bar.querySelector('[data-slot="like"]'));
@@ -781,12 +830,12 @@ function noteRow(doc, it, apps, names, now, ctx = {}) {
   const close = (m) => { OPEN.delete(key); VIEW.delete(key); dropFlash(key, [n.id, ...repliesOf(n.id).map((x) => x.id)]); local(li); focusSoon(`${key}:${m === 'thing' ? 'thing' : 'replies'}`); };
   const toggle = (m) => {
     if (OPEN.get(key) === m) { close(m); return; }
-    if (OPEN.has(key)) { const own = FLASH.get(`act:${n.id}`); dropFlash(key); if (own) FLASH.set(`act:${n.id}`, own); }
+    if (OPEN.has(key)) { const fk = fkey(`act:${n.id}`, `bar:${key}`); const own = FLASH.get(fk); dropFlash(key); if (own) FLASH.set(fk, own); }
     OPEN.set(key, m); VIEW.delete(key); local(li);
   };
   // Escape while focus is still on the bubble (or "all 3 notes") closes the open, empty box
   // only the box of the panel that is open counts: a draft kept in the other (closed) panel stays where it is
-  const escClose = (m) => (e) => { if (e.key === 'Escape' && OPEN.get(key) === m && draftsEmpty(m === 'replies' ? `reply:${n.id}` : `box:${key}:`)) { e.preventDefault(); close(m); } };
+  const escClose = (m) => (e) => { if (e.key === 'Escape' && OPEN.get(key) === m && boxEmpty(li, (f) => f.parentNode?.parentNode === li && f.parentNode?.classList?.contains('thread-box'))) { e.preventDefault(); close(m); } };
   const who = walletLabel(n.author, names);
   const rep = actButtonOf(doc, 'talk', replies, { 'aria-expanded': String(mode === 'replies'), 'data-focus': `${key}:replies`, 'aria-label': replies ? `${replies} ${replies === 1 ? 'reply' : 'replies'} to ${who}` : `reply to ${who}` });
   rep.addEventListener?.('click', () => toggle('replies'));
@@ -876,7 +925,7 @@ export function notesBy(addr) {
 export function install(win = globalThis, { built = 'file' } = {}) {
   WIN = win;
   Object.assign(NOTES, {
-    ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut,
+    ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut, accepted, acceptNotes,
     sig: () => `${store.version}`, empty: emptyWords, appSubject, siteSubject, sidenotes: SIDENOTES,
     builtTo, events: () => store.notes.length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
   });
@@ -900,10 +949,12 @@ export function install(win = globalThis, { built = 'file' } = {}) {
   // contract's index is then walked only down to the newest of them, so a visit reads only newer notes.
   let booted = null;
   NOTES.boot = new Promise((r) => { booted = r; });
-  let builtDone = false;
+  // home.json's copy is taken whenever it arrives, even after a visit that started on an app page asked for
+  // data/notes.json: both are the same build, and addNotes keeps each note once, so the first feed has them in place
+  let fileAsked = false;
   NOTES.built = (d) => {
-    if (builtDone) return; builtDone = true;
-    if (d && Array.isArray(d.logs)) { loadBuilt(d); booted(); return; }
+    if (d && Array.isArray(d.logs)) { if (loadBuilt(d)) changed(); booted(); return; }
+    if (fileAsked) return; fileAsked = true;
     readJson('notes.json').then((x) => { if (loadBuilt(x)) changed(); }).finally(() => booted());
   };
   if (built === 'file') NOTES.built(null);

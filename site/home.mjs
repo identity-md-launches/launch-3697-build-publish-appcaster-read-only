@@ -798,7 +798,9 @@ export function renderHome(root, opts = {}) {
   const items = cut ? allItems.filter((i) => !isNewer(i, cut)) : allItems;
   const swarmRows = cut && Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => !isNewer({ t: r.t }, cut)) : opts.swarmRows;
   const noteRows = NOTES.groups(null, true); // every note read: the ones past the cut are counted for "N new · show" 
-  const notesNow = cut ? noteRows.filter((g) => !isNewer(g, cut)) : noteRows;
+  // a note is in the rows once accepted (the build's, the ones "N new · show" took in, the visitor's own), whatever its block
+  const noteNew = (g) => (typeof NOTES.accepted === 'function' ? !NOTES.accepted(g.note) : isNewer(g, cut));
+  const notesNow = cut ? noteRows.filter((g) => !noteNew(g)) : noteRows;
   const all = withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), swarmRows, apps), notesNow);
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
   // "notes" always stays, in an empty feed too, with a message when there are none
@@ -806,7 +808,7 @@ export function renderHome(root, opts = {}) {
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
   const feed = filterFeed(all, filter, apps, media);
   const freshN = cut ? filterFeed(withNotes(withSwarmRows(groupPlanned(groupFeed(allItems.filter((i) => isNewer(i, cut)), apps), apps),
-    Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => isNewer({ t: r.t }, cut)) : [], apps), noteRows.filter((g) => isNewer(g, cut))), filter, apps, media).length : 0;
+    Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => isNewer({ t: r.t }, cut)) : [], apps), noteRows.filter(noteNew)), filter, apps, media).length : 0;
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
   // A legacy "#/?page=N" link starts at the group that held that old page's first row.
   const start = legacyStart(items, feed, opts.startPage);
@@ -830,12 +832,13 @@ export function renderHome(root, opts = {}) {
     // a swarm result picture read later (a result.json that failed before and was read on return)
     // changes the row, so the kept, pictureless row is not reused
     [g.tx, ...(g.rows || []).map((r) => r?.tx)].map((t) => (t ? resultPic(t)?.src ?? null : null))]), offered.map((f) => f.key)]);
+  // "3 new · show" whenever this filter has queued rows, above an empty filter's message too (its first notes)
+  if (freshN > 0 && !start && typeof opts.onShowNew === 'function') {
+    const b = h(doc, 'button', { type: 'button', class: 'new-btn', 'data-focus': 'feed:new' }, `${freshN} new · show`);
+    b.addEventListener?.('click', () => opts.onShowNew());
+    sec.appendChild(h(doc, 'div', { class: 'new-line', role: 'status' }, b));
+  }
   if (feed.length) {
-    if (freshN > 0 && !start && typeof opts.onShowNew === 'function') {
-      const b = h(doc, 'button', { type: 'button', class: 'new-btn', 'data-focus': 'feed:new' }, `${freshN} new · show`);
-      b.addEventListener?.('click', () => opts.onShowNew());
-      sec.appendChild(h(doc, 'div', { class: 'new-line', role: 'status' }, b));
-    }
     const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), list, apps, media, names, now,
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
     // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
@@ -1511,7 +1514,8 @@ export async function start(root, win = globalThis) {
     let b = num(state.snapTo) ?? 0;
     for (const e of state.events) { const x = num(e?.block); if (x != null && x > b) b = x; }
     for (const i of buildFeed(state.apps, state.events)) { const x = num(i?.block); if (i?.kind === 'launch' && x != null && x > b) b = x; }
-    for (const g of NOTES.groups(null, true)) if (g.block > b) b = g.block;
+    // notes join by id: exactly the ones read so far; one read later from a lower block still waits for the next press
+    try { NOTES.acceptNotes?.(); } catch { /* notes stay as they were */ }
     state.cut = { block: b, time: clock(), swarmTime: clock() };
     draw();
     try { root.querySelector?.('ol.items > li[data-key] a, ol.items > li[data-key] button')?.focus?.({ preventScroll: true }); } catch { /* focus stays */ }

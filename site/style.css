@@ -962,3 +962,14 @@ dialog.picture img { min-width: min(80vw, 480px); }
   .app-head:not(.site-head) > .shot-lg { width: 280px; max-width: 280px; }
 }
 .col-side > .top-users { margin: 0; }
+
+/* a note's bar stays on one 32 px line at every reply depth (with "hide" on the author's own notes too): nothing in it
+   wraps; the thread link's scroller takes what is left. Past the second level replies are not indented further at phone
+   widths, so a deep reply's bar keeps the room of the second level. Under 360 px the bar may still wrap. */
+@media (min-width: 360px) {
+  .note .bar { flex-wrap: nowrap; }
+  .note .bar > * { flex: none; }
+  .note .bar > .bar-gap { flex: 1 1 auto; min-width: 0; }
+  .note .bar > .all-notes-wrap { flex: 1 1 0; min-width: 32px; }
+}
+@media (max-width: 600px) { .note-replies .note-replies { padding-left: 0; border-left: 0; } }

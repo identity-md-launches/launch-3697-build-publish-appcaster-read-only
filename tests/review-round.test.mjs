@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { addNotes, decodeNote, setCut, cutOf, noteGroups, repliesOf, threadCount, SIDENOTES, TOPIC, ZERO_ID } from '../site/notes.mjs';
+import { addNotes, decodeNote, loadBuilt, acceptNotes, accepted, setCut, cutOf, noteGroups, repliesOf, threadCount, SIDENOTES, TOPIC, ZERO_ID } from '../site/notes.mjs';
 
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
 const str = (s) => { const b = Buffer.from(s); let h = b.toString('hex'); while (h.length % 64) h += '0'; return word(b.length) + h; };
@@ -14,8 +14,10 @@ const log = (id, block, parent = ZERO_ID) => {
 };
 const B = 26700000;
 
-test('a note and a reply past the accepted cut stay out of rows, replies and counts until the cut moves', () => {
-  addNotes([log(701, B), log(702, B + 1, `0x${word(701)}`), log(703, B + 2)].map(decodeNote));
+test('a note and a reply past the accepted cut stay out of rows, replies and counts until "N new · show" accepts them', () => {
+  // the build's note is accepted; notes read later wait, whatever their block, until the visitor presses show
+  loadBuilt({ toBlock: B, logs: [log(701, B)], times: {} });
+  addNotes([log(702, B + 1, `0x${word(701)}`), log(703, B + 2)].map(decodeNote));
   const subject = `eip155:1:${SIDENOTES}`;
   setCut(B);
   assert.equal(cutOf(), B);
@@ -25,9 +27,15 @@ test('a note and a reply past the accepted cut stay out of rows, replies and cou
   const before = threadCount(subject);
   // the feed still counts them for "N new · show"
   assert.ok(noteGroups(null, true).some((g) => g.note.id === `0x${word(703)}`));
-  setCut(B + 2); // "show" pressed
+  assert.equal(acceptNotes(), 2); // "show" pressed: exactly the two queued notes join
   assert.equal(repliesOf(`0x${word(701)}`).length, 1);
   assert.equal(threadCount(subject), before + 2);
+  // a reply read after the press from a lower block (the index is walked newest first) still waits for the next press
+  addNotes([log(704, B + 1, `0x${word(701)}`)].map(decodeNote));
+  assert.equal(repliesOf(`0x${word(701)}`).length, 1, 'a late, lower-block reply is not let in by the earlier press');
+  assert.ok(!accepted(decodeNote(log(704, B + 1, `0x${word(701)}`))));
+  assert.equal(acceptNotes(), 1);
+  assert.equal(repliesOf(`0x${word(701)}`).length, 2);
   setCut(null);
 });
 

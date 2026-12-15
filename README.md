@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26637191, 2026-12-15 17:26 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26637382, 2026-12-15 18:05 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -68,6 +68,18 @@ Eight high and three advisory findings from the last review, each reproduced on 
 - **A launch picture's corner button** opens the catalogue's original screenshot (`data-full`), not the cached copy.
 - **Escape on a note row's bubble** checks only the open panel's box for a draft.
 
+## Review round 2 (15 dec, revision)
+
+Six high and one advisory finding. Each was reproduced on the previous export, then fixed:
+
+- **Closing the last thread at the bottom of the page** no longer moves the row. `local()` measures the row before the repaint (`keepRow` in `site/notes.mjs`). If the shorter page would pull the scroll up, it adds an empty `#keep-room` block at the end of the page and puts the row back. The block shrinks as the reader scrolls back up and goes on a page change.
+- **The build's notes from `data/home.json`** are taken whenever that file arrives, even when an app page already asked for `data/notes.json` (`NOTES.built`). The first feed after an app page has them in place.
+- **"N new · show" accepts notes by id, not by block.** The build's notes, the notes counted when "show" is pressed, and the visitor's own notes are accepted (`accepted` / `acceptNotes` in `site/notes.mjs`). A reply read later from a lower block still waits for the next press, in rows, open replies panels and counts.
+- **An empty notes filter** shows "3 new · show" above "no notes yet" when notes are waiting (`renderHome`, `site/home.mjs`).
+- **Each replies panel keeps its own messages.** A status is stored under its panel and its key (`fkey`), so two panels showing the same reply keep their own "not sent" lines. Closing one panel leaves the other's.
+- **A deep reply's bar stays on one 32 px line at 390 px.** Note bars do not wrap from 360 px up. At phone widths, replies past the second level are not indented further (`site/style.css`, end of file).
+- **Escape on a bubble** checks only the reply box drawn in that bubble's own panel (`boxEmpty`). A draft in another panel for the same note no longer keeps it open.
+
 ## Known limits
 
 - The snapshot ends at the newest finalized block, about 15 minutes behind the head. The browser reads the rest.
@@ -75,6 +87,8 @@ Eight high and three advisory findings from the last review, each reproduced on 
 - api.imd.fun answers about 60 reads a minute. `npm run data` waits, and gives the site files and other swarm work 40 seconds each (`SCAN_SECS`, `WORK_SECS`) and the icons and titles 60 (`BUDGET`). What is left is read by the next run. In this run 180 of 804 sites have their page title; the others keep the explorer's name.
 - A contract launched after the build shows its launch, but its events wait for the next build, because its ABI is not here yet.
 - A delivery may add 8 MB to the repository, so this build keeps 2 MB of new cached pictures, the newest first. Other new pictures load from their own address, and a row loses its empty box after 5 seconds.
+- Under 360 px wide a note bar with Hide and a long thread link may still wrap to a second line. The brief checks 390 and 1280.
+- "N new · show" accepts notes by id. Newer activity rows (events) are still accepted by block, because the live read takes them in order from the build's block up.
 - The build snapshots notes up to its own block (`scripts/notes-snapshot.mjs` → `site/notes.json`). `scripts/split.mjs` puts them into `data/home.json` too, so the feed draws them with its first rows, with no separate request and no hold. A visit that starts on an app page, profile or people page reads them from `data/notes.json` beside its own file, so there a built note can appear a moment after the rows. Newer notes come from the browser's walk of the contract's index, one block per read, once a minute. On the feed they wait behind "N new · show", and that includes replies and counts inside rows already on screen. On other pages they are added when read.
 - A swarm delivery newer than the build has no notes control until its job is read from its result (its receipt, then IPFS or api.imd.fun). `site/deliveries.json` holds the job of all 264 built deliveries; `scripts/swarm.mjs` reads the new ones with every build.
 - A site row writes notes to its site (its swarm job is in the site's thread); a swarm work row writes to its job.
