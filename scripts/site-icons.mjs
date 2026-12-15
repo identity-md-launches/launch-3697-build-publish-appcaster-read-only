@@ -83,6 +83,16 @@ if (!want.length && existsSync(feedFile)) {
   const rows = JSON.parse(await readFile(feedFile, 'utf8')).rows || [];
   want = [...new Set(rows.filter((r) => r.host && !r.thumb).map((r) => r.host))];
 }
+// and the site of every app that has one but no screenshot of its own (a launch without a preview, such as Sidenotes):
+// split.mjs gives that app the site's screenshot, as other apps get theirs from their launch
+if (!process.env.SHOT_HOSTS) {
+  const apps = JSON.parse(await readFile(resolve(root, 'site/apps.json'), 'utf8'));
+  const media = existsSync(resolve(root, 'site/media.json')) ? JSON.parse(await readFile(resolve(root, 'site/media.json'), 'utf8')) : {};
+  for (const [a, x] of Object.entries(apps)) {
+    if (x?.previewUrl || media[`preview:${a}`]?.src) continue;
+    try { const u = new URL(x.siteUrl); if (u.protocol === 'https:' && /\.imd\.site$/.test(u.host) && !want.includes(u.host)) want.push(u.host.toLowerCase()); } catch { /* no site */ }
+  }
+}
 want = want.filter((h) => !shots[h]);
 if (want.length && process.env.PLAYWRIGHT) {
   try {

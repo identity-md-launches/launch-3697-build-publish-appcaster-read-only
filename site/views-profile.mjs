@@ -1,8 +1,8 @@
 // appcaster: the profile page, its own chunk (loaded by views.mjs route() on the first visit to it).
 
-import { h, link, img, previewOf, buildFeed, appName, walletLabel, shortAddr, etherscanAddr, isMint, appIcon, cleanDesc } from './home.mjs';
+import { h, link, img, previewOf, buildFeed, appName, walletLabel, shortAddr, etherscanAddr, isMint, appIcon, cleanDesc, withNotes } from './home.mjs';
 
-import { groupFeed, fillList, isWallet, isKnownContract } from './feed.mjs';
+import { groupFeed, fillList, isWallet, isKnownContract, NOTES } from './feed.mjs';
 import { avatar } from './names.mjs';
 
 import { GROUP_PAGE, GROUP_ROWS, ctx, pageSide, itemsList, jobsOf, lc, openGroups, ordersOf, page, pageOf, pager, place, plural, profileData, setTitle, orderedView } from './views.mjs';
@@ -16,7 +16,18 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const c = ctx(state);
   const label = walletLabel(addr, c.names);
   setTitle(doc, label);
-  const { made, did, groups, isApp, total, mints: preMints } = profileData(state, addr);
+  const { made, did, groups: built, isApp, total: builtTotal, mints: preMints } = profileData(state, addr);
+  // the wallet's sidenotes: its notes and replies are rows (likes and hides count as its Sidenotes events, never rows)
+  const nb = NOTES.ready && NOTES.by ? NOTES.by(addr) : { rows: [], events: 0 };
+  let groups = built;
+  if (nb.events) {
+    const sn = NOTES.sidenotes;
+    const had = built.find((g) => g.app === sn);
+    const g = had ? { ...had, count: had.count + nb.events, feed: withNotes(had.feed, nb.rows), events: [...(had.events || []), ...Array.from({ length: nb.events })] }
+      : { app: sn, made: false, count: nb.events, feed: nb.rows, events: Array.from({ length: nb.events }), latest: nb.rows[0]?.block ?? -1 };
+    groups = [...built.filter((x) => x.app !== sn), g].sort((x, y) => (y.count - x.count) || ((y.latest ?? -1) - (x.latest ?? -1)) || (x.app < y.app ? -1 : 1));
+  }
+  const total = nb.events ? (builtTotal ?? did.length) + nb.events : builtTotal;
   // The zero address and known token/protocol contracts are not people.
   const zero = lc(addr) === '0x' + '0'.repeat(40);
   const contract = !isApp && !zero && isKnownContract(addr);
@@ -79,7 +90,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     return { groups: groups.length, events: did.length, made: made.length, view: 'built', orders: ordered ? ordered.length : null };
   }
   if (view !== 'apps') {
-    const feed = buildFeed(made.length ? Object.fromEntries(made.map((a) => [a, c.apps[a]])) : {}, did);
+    const feed = withNotes(buildFeed(made.length ? Object.fromEntries(made.map((a) => [a, c.apps[a]])) : {}, did), nb.rows);
     place(root, pageSide(doc, c, 'profile-view', label, side, head, toggle,
       itemsList(doc, feed, c, 'nothing made or done in this snapshot', `profile:${addr}:latest`, 1, null, false, { wallet: addr })));
     return { groups: groups.length, events: did.length, made: made.length, view: 'latest', rows: feed.length };

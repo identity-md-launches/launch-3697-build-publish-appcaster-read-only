@@ -517,24 +517,6 @@ export async function live(state = {}, opts = {}) {
   }
   let toBlock = latest.number;
 
-  // 4. events (throws: readEvents raises RangeMissingError instead of a partial result)
-  let events = [];
-  const read = (a, b) => readEventsChunked(readEv, {
-    apps: Object.keys(allApps), abis, abiAddresses, fromBlock: a, toBlock: b, rpcUrl, fetch: f,
-    blockTimes: state.blockTimes instanceof Map ? state.blockTimes : (state.blockTimes = new Map()),
-    onProgress: opts.onProgress || null,
-    chunk: opts.chunk || 10000,
-    retries: opts.retries ?? 2,
-  });
-  const headBlocks = opts.headBlocks ?? HEAD_BLOCKS;
-  const headFrom = snapTo != null ? Math.max(fromBlock, toBlock - headBlocks + 1) : fromBlock;
-  let failed = null;
-  if (fromBlock <= toBlock) {
-    events = await read(headFrom, toBlock);
-    // a window that could not be read ends this pass there: the next pass starts after the last good one
-    if (events.error) failed = { at: events.readTo, error: events.error };
-  }
-
   // 4a. who really acted, for a list of events: the transactions behind them (sender and recipient) and whether
   //     an address they name has code. A contract (a helper such as multicall3) never acts: the wallet that
   //     sent its transaction does. A transaction sent to the Intake contract is a swarm delivery, decided per
@@ -572,6 +554,27 @@ export async function live(state = {}, opts = {}) {
     return { swarm, senders };
   };
   const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+
+  // 4. events (throws: readEvents raises RangeMissingError instead of a partial result)
+  let events = [];
+  const read = (a, b) => readEventsChunked(readEv, {
+    apps: Object.keys(allApps), abis, abiAddresses, fromBlock: a, toBlock: b, rpcUrl, fetch: f,
+    blockTimes: state.blockTimes instanceof Map ? state.blockTimes : (state.blockTimes = new Map()),
+    onProgress: opts.onProgress || null,
+    // a range the node split in halves: each half's rows are drawn as that half answers (onRange), not after both
+    onPart: typeof opts.onRange === 'function' ? (p) => { within(whoActed(p.events), 1500).then(() => { try { opts.onRange({ events: p.events, swarm, senders }); } catch { /* drawn at the end */ } }); } : null,
+    chunk: opts.chunk || 10000,
+    retries: opts.retries ?? 2,
+  });
+  const headBlocks = opts.headBlocks ?? HEAD_BLOCKS;
+  const headFrom = snapTo != null ? Math.max(fromBlock, toBlock - headBlocks + 1) : fromBlock;
+  let failed = null;
+  if (fromBlock <= toBlock) {
+    events = await read(headFrom, toBlock);
+    // a window that could not be read ends this pass there: the next pass starts after the last good one
+    if (events.error) failed = { at: events.readTo, error: events.error };
+  }
+
   // the newest day goes to the page now, with its actors when they answer in time
   if (typeof opts.onHead === 'function') {
     await within(whoActed(events), opts.headWaitMs ?? 2500);

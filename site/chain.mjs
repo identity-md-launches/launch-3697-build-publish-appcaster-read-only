@@ -248,6 +248,7 @@ export async function readEvents({
   concurrency = 6,
   blockTimes = new Map(),
   onProgress = null,
+  onPart = null,
   abiAddresses = null,
 } = {}) {
   const from = toBlockNumber(fromBlock, 'fromBlock');
@@ -298,8 +299,56 @@ export async function readEvents({
     return out;
   };
 
-  // read [a, b]; on a range limit, split and read both halves
-  const readRange = async (a, b) => {
+  // logs -> events: the ABIs of the contracts that logged (fetched once), decoded, filtered, deduped by tx/logIndex, timed
+  const decode = async (list) => {
+    if (lazyAbis) {
+      const logged = [...new Set(list.filter((l) => l && !l.removed).map((l) => lower(l.address)))].filter((a) => addresses.includes(a) && !indexes.has(a));
+      if (logged.length) {
+        const got = (await abis(logged)) || {};
+        for (const [k, v] of Object.entries(got)) indexOf(lower(k), v);
+      }
+    }
+    const seen = new Map();
+    for (const log of list) {
+      const app = lower(log.address);
+      const idx = indexes.get(app);
+      if (!idx) continue;
+      const block = toBlockNumber(log.blockNumber, 'blockNumber');
+      if (block < from || block > to) continue;
+      const ev = normalizeLog(log, idx);
+      if (!ev) continue;
+      const key = `${ev.tx}:${ev.logIndex}`;
+      if (seen.has(key)) continue;
+      if (log.blockTimestamp != null && !blockTimes.has(block)) {
+        blockTimes.set(block, toBlockNumber(log.blockTimestamp, 'blockTimestamp'));
+      }
+      seen.set(key, ev);
+    }
+    const events = [...seen.values()];
+    // timestamps, one request per block
+    const missing = [...new Set(events.map((e) => e.block))].filter((b) => !blockTimes.has(b));
+    let next = 0;
+    const worker = async () => {
+      while (next < missing.length) {
+        const b = missing[next++];
+        let block;
+        try {
+          block = await withRetries(() => rpcCall(rpcUrl, 'eth_getBlockByNumber', [toHex(b), false], fetchImpl), opts);
+        } catch (e) {
+          throw new RangeMissingError(b, b, e);
+        }
+        if (!block || block.timestamp == null) throw new RangeMissingError(b, b, new Error('block not found'));
+        blockTimes.set(b, toBlockNumber(block.timestamp, 'timestamp'));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, missing.length)) }, worker));
+    for (const e of events) e.time = blockTimes.get(e.block);
+    return events.sort(newestFirst);
+  };
+
+  // read [a, b]; on a range limit, split and read both halves at once. Once a range has been split, each piece's
+  // rows go to onPart as that piece answers, so a slow half never holds back the rows of the half that answered.
+  const readRange = async (a, b, split = false) => {
     let result;
     try {
       // a single block cannot shrink further: an error there gets the bounded retries instead
@@ -307,8 +356,7 @@ export async function readEvents({
     } catch (e) {
       if (e && e.rangeLimit && b > a) {
         const mid = a + Math.floor((b - a) / 2);
-        await readRange(a, mid);
-        await readRange(mid + 1, b);
+        await Promise.all([readRange(a, mid, true), readRange(mid + 1, b, true)]);
         return;
       }
       throw new RangeMissingError(a, b, e);
@@ -317,59 +365,17 @@ export async function readEvents({
     for (const log of result) logs.push(log);
     done += b - a + 1;
     if (onProgress) onProgress({ from: a, to: b, done, total });
+    if (split && typeof onPart === 'function') {
+      const part = await decode(result).catch(() => null);
+      if (part && part.length) { try { onPart({ from: a, to: b, events: part }); } catch { /* the whole range is returned at the end */ } }
+    }
   };
 
   for (let a = from; a <= to; a += maxWindow) {
     await readRange(a, Math.min(to, a + maxWindow - 1));
   }
 
-  if (lazyAbis) {
-    const logged = [...new Set(logs.filter((l) => l && !l.removed).map((l) => lower(l.address)))].filter((a) => addresses.includes(a));
-    if (logged.length) {
-      const got = (await abis(logged)) || {};
-      for (const [k, v] of Object.entries(got)) indexOf(lower(k), v);
-    }
-  }
-
-  // decode, filter, dedupe by tx/logIndex
-  const seen = new Map();
-  for (const log of logs) {
-    const app = lower(log.address);
-    const idx = indexes.get(app);
-    if (!idx) continue;
-    const block = toBlockNumber(log.blockNumber, 'blockNumber');
-    if (block < from || block > to) continue;
-    const ev = normalizeLog(log, idx);
-    if (!ev) continue;
-    const key = `${ev.tx}:${ev.logIndex}`;
-    if (seen.has(key)) continue;
-    if (log.blockTimestamp != null && !blockTimes.has(block)) {
-      blockTimes.set(block, toBlockNumber(log.blockTimestamp, 'blockTimestamp'));
-    }
-    seen.set(key, ev);
-  }
-  const events = [...seen.values()];
-
-  // timestamps, one request per block
-  const missing = [...new Set(events.map((e) => e.block))].filter((b) => !blockTimes.has(b));
-  let next = 0;
-  const worker = async () => {
-    while (next < missing.length) {
-      const b = missing[next++];
-      let block;
-      try {
-        block = await withRetries(() => rpcCall(rpcUrl, 'eth_getBlockByNumber', [toHex(b), false], fetchImpl), opts);
-      } catch (e) {
-        throw new RangeMissingError(b, b, e);
-      }
-      if (!block || block.timestamp == null) throw new RangeMissingError(b, b, new Error('block not found'));
-      blockTimes.set(b, toBlockNumber(block.timestamp, 'timestamp'));
-    }
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, missing.length)) }, worker));
-  for (const e of events) e.time = blockTimes.get(e.block);
-
-  return events.sort(newestFirst);
+  return decode(logs);
 }
 
 /** Latest block of a tag ('latest', 'finalized', 'safe' or a number): {number, hash, time}. */

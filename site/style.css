@@ -830,8 +830,12 @@ dialog.picture img { min-width: min(80vw, 480px); }
 .note-status.err { color: #a3261b; }
 .note-empty { padding: 12px 0; }
 .notes-panel .chips { margin: 8px 0 4px; }
-.tabs { display: flex; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
-.tab { font: var(--fs-s)/1 var(--mono); min-height: 40px; padding: 0 14px; background: #fff; color: var(--ink); border: 1px solid var(--ink); cursor: pointer; }
-.tab.on, .tab[aria-pressed="true"] { background: var(--ink); color: #fff; }
+/* every tab (period, who, notes, top users) is the same box as the sort buttons (.chip): 36 px, label centred, on every page */
+.tabs { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; border-bottom: 0; }
+.tabs .tab, .tab { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: none; white-space: nowrap;
+  font: var(--fs-s)/1 var(--mono); font-weight: 400; min-height: 36px; height: 36px; padding: 0 12px; margin: 0;
+  background: #fff; color: #000; border: 1px solid #c8c8c8; text-decoration: none; cursor: pointer; }
+.tabs .tab:hover, .tab:hover { border-color: #000; color: #000; text-decoration: none; }
+.tabs .tab.on, .tab.on, .tab[aria-pressed="true"], .tab[aria-selected="true"] { background: #000; color: #fff; border-color: #000; }
 .tab:focus-visible, .q-btn:focus-visible, .notes-btn:focus-visible, .note-on:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 600px) { .thread-box { padding: 8px 10px; } .note-replies { padding-left: 10px; } }

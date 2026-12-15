@@ -631,6 +631,26 @@ export function splitWish(parts) {
 /** One feed item (a launch or a transaction group). ctx: {loader?, onMedia?, eager?}. */
 /** Sidenotes hooks, filled by notes.mjs install() (loaded later with import()): row draws a note row, bar adds
  * "3 notes" / "add a note" to a row's bottom line, groups gives the note rows, panel an app's or site's notes tab. */
+/**
+ * Keeps keyboard focus on a control that a redraw replaces (a notes tab, the "everything / just the app" switch, a
+ * note's "replies" link): for about a second after the press, the control with the same data-focus key is focused again
+ * whenever focus has fallen to the page body. Focus the visitor moved elsewhere is left alone.
+ */
+let focusWant = null; // the newest press wins: an older one stops looking
+export function keepFocus(doc, key, ms = 1200) {
+  const win = doc?.defaultView; if (!win || !key) return;
+  const until = Date.now() + ms; const mine = {}; focusWant = mine;
+  const tick = () => {
+    if (focusWant !== mine) return;
+    const a = doc.activeElement;
+    if (!a || a === doc.body || a === doc.documentElement || !a.isConnected) {
+      const el = Array.from(doc.querySelectorAll('[data-focus]')).find((x) => x.getAttribute('data-focus') === key);
+      el?.focus?.({ preventScroll: true });
+    }
+    if (Date.now() < until) win.requestAnimationFrame?.(tick);
+  };
+  win.requestAnimationFrame?.(tick);
+}
 export const NOTES = { ready: false, row: null, bar: null, groups: () => [], panel: null, count: () => 0, sig: () => '' };
 /** One feed item, with its notes control at the right of its bottom line. */
 export function groupItem(doc, it, apps, media, names, now, ctx = {}) {

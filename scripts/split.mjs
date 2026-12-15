@@ -338,7 +338,13 @@ export function swarmData(src, apps, media, extra = {}) {
     const th = (l.shot ? thumbs[l.shot] : null) || l.thumb || null;
     if (!media[`preview:${a}`] && th) media[`preview:${a}`] = { src: th };
   }
-  for (const x of Object.values(apps)) { try { appHosts.add(new URL(x.siteUrl).host.toLowerCase()); } catch { /* no site */ } }
+  for (const [a, x] of Object.entries(apps)) {
+    let host = null; try { host = new URL(x.siteUrl).host.toLowerCase(); } catch { /* no site */ }
+    if (!host) continue;
+    appHosts.add(host);
+    // an app with a site and no screenshot of its own (Sidenotes): the screenshot of its site taken at build time (scripts/site-icons.mjs)
+    if (!media[`preview:${a}`] && !x.previewUrl && shots[host]) media[`preview:${a}`] = { src: shots[host], text: x.name || null };
+  }
   const day = (t) => Math.floor((t || 0) / 86400);
   const sites = (src.sites || []).filter((s) => !appHosts.has(s.host)).map((s) => {
     const vs = [...(s.versions || [])].filter((v) => v.at != null).sort((a, b) => a.at - b.at);

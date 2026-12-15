@@ -760,7 +760,8 @@ export function renderHome(root, opts = {}) {
   const items = opts.feedItems || buildFeed(apps, events);
   const all = withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps));
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
-  const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0);
+  // "notes" always stays, with an empty message when there are none
+  const offered = availableFilters(HOME_FILTERS, all, (g, k) => k === 'notes' || filterFeed([g], k, apps, media).length > 0);
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
   const feed = filterFeed(all, filter, apps, media);
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
@@ -799,7 +800,7 @@ export function renderHome(root, opts = {}) {
       : opts.hasOlder ? olderButton(doc, typeof opts.onOlder === 'function' ? opts.onOlder : opts.onMore) : null) : null;
     if (more) sec.appendChild(more);
   } else {
-    sec.appendChild(h(doc, 'p', { class: 'empty' }, filter === 'all' ? 'nothing in the feed yet' : 'nothing like that in the feed yet'));
+    sec.appendChild(h(doc, 'p', { class: 'empty' }, filter === 'all' ? 'nothing in the feed yet' : filter === 'notes' ? (NOTES.ready ? 'no notes yet' : 'reading notes…') : 'nothing like that in the feed yet'));
   }
   ({ strip, sec } = keepPlace(root, strip, sec, bar));
   strip.syncNudges?.();
@@ -822,6 +823,8 @@ export function openWait(doc, it) {
   return h(doc, 'li', { class: 'item hold', 'data-key': it.key, 'aria-hidden': 'true' }, h(doc, 'span', { class: 'bar' }), h(doc, 'span', { class: 'bar short' }));
 }
 const HOLDS = 5;
+/** Seconds: a snapshot younger than this draws its rows at once, with no placeholder rows above them. */
+export const FRESH_SNAPSHOT = 3 * 3600;
 /** 'head': placeholder rows above the list until the newest day is read; 'gap': one line where older rows are still missing. */
 export function withHolds(list, wait, text, snapTime) {
   if (wait === 'head') return [...Array.from({ length: HOLDS }, (_, i) => ({ kind: 'hold', key: `hold:${i}` })), ...list];
@@ -1803,7 +1806,9 @@ export async function start(root, win = globalThis) {
   // a return visit continues from the last block read (IndexedDB), before the first draw; then the top of the
   // feed holds placeholder rows until the newest day is read, unless what is kept is minutes old
   if (state.loaded) await Promise.race([restoreLive().catch(() => false), new Promise((r) => setTimeout(r, 600))]);
-  if (state.loaded && typeof win.requestAnimationFrame === 'function' && clock() - newestAt() > 600) state.wait = 'head';
+  // a snapshot under FRESH_SNAPSHOT old shows its newest rows at once and live rows slot in above them; an older one
+  // keeps placeholder rows at the top until the newest blocks are read
+  if (state.loaded && typeof win.requestAnimationFrame === 'function' && clock() - newestAt() > FRESH_SNAPSHOT) state.wait = 'head';
   updateStatus();
   ready = true;
   if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = draw; o.renderHome = renderHome; o.namesSoon = ns.namesSoon; }

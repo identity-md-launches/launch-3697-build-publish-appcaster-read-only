@@ -13,7 +13,7 @@
 //   #/app/<a>?page=N   #/people?page=N   #/profile/<p>?page=N   #/profile/<p>?app=<a>&page=N
 
 import { h, link, img, previewOf, statusBar, buildFeed, visibleEvents, appName, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num, replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl, appIcon, cleanDesc, rankApps, filterChips, mintId, hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, isTradeEvent, countable, listedGroups, isListed, weekRows, weekCounts, weekPeople, previewSize } from './home.mjs';
-import { walletName, NOTES } from './feed.mjs';
+import { walletName, NOTES, keepFocus } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { placePictures, sizedFigure } from './feed.mjs';
 import { groupFeed, groupPlanned, fillList, moreButton, isWallet, legacyStart, adoptRows, groupsSig } from './feed.mjs';
@@ -383,8 +383,9 @@ export const appTab = new Map(); // app -> 'activity' | 'notes'
 /** Two or more tabs as pressed buttons ("activity", "notes · 12"); onPick(key) redraws. */
 export function noteTabs(doc, list, on, onPick) {
   return h(doc, 'div', { class: 'tabs', role: 'group', 'aria-label': 'what to show' }, ...list.map(([k, words]) => {
-    const b = h(doc, 'button', { type: 'button', class: `tab${k === on ? ' on' : ''}`, 'aria-pressed': String(k === on) }, words);
-    b.addEventListener?.('click', () => onPick(k));
+    const b = h(doc, 'button', { type: 'button', class: `tab${k === on ? ' on' : ''}`, 'aria-pressed': String(k === on), 'data-focus': `notes-tab:${k}` }, words);
+    // the redraw replaces the button: focus stays on the tab that was pressed
+    b.addEventListener?.('click', () => { onPick(k); keepFocus(doc, `notes-tab:${k}`); });
     return b;
   }));
 }
@@ -429,11 +430,13 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
     ? `https://github.com/identity-md-launches/launch-${num(app.launchNumber)}-${app.launchSlug}` : null);
   const line = cleanDesc(app.description, name, app.name, app.launchSlug);
   const week = d.week ?? d.feed.filter((e) => e.kind === 'event' && (num(e.time) ?? 0) >= c.now - WEEK_S && !isTradeEvent(e, c.apps)).length;
+  // the Sidenotes app: every Note log is an event, and the wallet that wrote a note, reply, like or hide is one of its wallets
+  const sideNotes = Boolean(NOTES.ready && NOTES.isSidenotes(addr) && NOTES.people);
   const facts = [
     plural(d.events + (NOTES.ready && NOTES.isSidenotes(addr) ? NOTES.events() : 0), 'event'),
     week ? `${week} this week` : null,
     d.mints ? plural(d.mints, 'mint') : null,
-    plural(d.people, 'wallet'),
+    plural(d.people + (sideNotes ? NOTES.people().length : 0), 'wallet'),
   ].filter(Boolean).join(' · ');
   const head = h(doc, 'div', { class: 'head app-head' },
     src ? sizedFigure(doc, 'shot-lg', img(doc, src, `screenshot of ${name}`), ...previewSize(shotOf, c.apps[shotOf], c.media))
@@ -474,7 +477,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
     h(doc, 'ul', { class: 'top-list' }, ...forms.map((f) => h(doc, 'li', { class: 'top-row' },
       h(doc, 'span', { class: 'form' }, f.text), h(doc, 'span', { class: 'count label' }, `${f.n} this week`))))));
   // top users get the full width (one line per person at 1280), under the feed and the side column
-  const top = d.people ? topUsersBox(doc, c, addr, d.feed) : null;
+  const top = d.people || (sideNotes && NOTES.people().length) ? topUsersBox(doc, c, addr, d.feed) : null;
   const pics = []; const seen = new Set();
   for (const e of d.feed) {
     if (pics.length >= 9) break;
@@ -674,7 +677,9 @@ function topUsersBox(doc, c, addr, feed) {
     const pt = c.pre?.app?.[addr]?.top?.[p.key];
     // a day and a week roll from now, live events included; longer periods are the build's
     const wk = p.secs != null && p.secs <= WEEK_S ? weekPeople(c.state, p.secs, addr) : null;
-    const ranked = wk ? Object.assign(wk.slice(0, TOP_USERS).map((r) => ({ ...r, apps: [...r.apps].sort((x, y) => ((y[0] === addr) - (x[0] === addr)) || (y[1] - x[1])) })), { checking: 0 }) : Array.isArray(pt) ? Object.assign(pt.slice(), { checking: 0 }) : topUsers(c, feed, p.key);
+    // Sidenotes: its users are the wallets that wrote notes, replies, likes and hides (read from the chain in the browser)
+    const fromNotes = NOTES.ready && NOTES.isSidenotes(addr) && NOTES.people ? Object.assign(NOTES.people(p.secs == null ? null : c.now - p.secs).slice(0, TOP_USERS), { checking: 0 }) : null;
+    const ranked = fromNotes ? fromNotes : wk ? Object.assign(wk.slice(0, TOP_USERS).map((r) => ({ ...r, apps: [...r.apps].sort((x, y) => ((y[0] === addr) - (x[0] === addr)) || (y[1] - x[1])) })), { checking: 0 }) : Array.isArray(pt) ? Object.assign(pt.slice(), { checking: 0 }) : topUsers(c, feed, p.key);
     const panel = h(doc, 'div', { class: 'top-panel', role: 'tabpanel', id: id(`p-${p.key}`), 'aria-labelledby': id(`t-${p.key}`), hidden: on ? null : '' },
       ranked.length ? h(doc, 'ol', { class: 'people people-sm' }, ...ranked.map((r, i) => personRow(doc, c, r, i, chipsOf(r, p), `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)))
         : h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no wallets in the ${p.label}`),

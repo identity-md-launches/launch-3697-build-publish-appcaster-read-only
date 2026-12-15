@@ -7,8 +7,8 @@
 // transaction to the Sidenotes contract calling post(text, target, parent, kind), with no ether.
 // No connect button: eth_accounts is read silently, only to show "hide" on the visitor's own notes.
 
-import { h, link, appName, leadOf, timeText, num, buildFeed, foldAppEvents, mintId, resultPic } from './home.mjs';
-import { NOTES, walletName, appNameMark, mintLabel, groupFeed, partsText, cutTitle } from './feed.mjs';
+import { h, link, appName, leadOf, timeText, num, buildFeed, foldAppEvents, mintId, resultPic, walletLabel } from './home.mjs';
+import { NOTES, walletName, appNameMark, mintLabel, groupFeed, partsText, cutTitle, keepFocus } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { srcOf } from './actors.mjs';
 import { INTAKE } from './intake-ids.mjs';
@@ -86,7 +86,8 @@ export function readNotes(ask = call) {
         steps++;
         const ns = (logs || []).map(decodeNote).filter(Boolean).sort((a, b) => a.logIndex - b.logIndex);
         g.from = ns.length && ns[0].prevGlobal < g.from ? ns[0].prevGlobal : 0; // the cursor moves only once the block is read
-        if (addNotes(ns)) { await readTimes(); changed(); }
+        // the notes go to the page now; their times are filled in when the blocks answer (a slow one holds nothing back)
+        if (addNotes(ns)) { changed(); readTimes(); }
       }
       if (!walk.gaps.length) { if (store.state !== 'live') { store.state = 'live'; changed(); } await readCost(ask); }
     } catch {
@@ -99,11 +100,21 @@ export function readNotes(ask = call) {
 }
 export const _walk = walk; // tests
 export const costLine = () => costText;
-async function readTimes() {
-  const need = [...new Set(store.notes.filter((n) => !store.times.has(n.block)).map((n) => n.block))].slice(0, 40);
-  await Promise.all(need.map((b) => call('eth_getBlockByNumber', [`0x${b.toString(16)}`, false]).then((blk) => { if (blk) store.times.set(b, parseInt(blk.timestamp, 16)); }, () => {})));
+const timesAsked = new Set(); // blocks whose time is being read: each is asked once at a time
+/** Reads the times of blocks with notes, each on its own: every block redraws when it answers, never waiting for a slower one. */
+export function readTimes(ask = call) {
+  const need = [...new Set(store.notes.filter((n) => !store.times.has(n.block) && !timesAsked.has(n.block)).map((n) => n.block))].slice(0, 40);
+  return Promise.all(need.map((b) => { timesAsked.add(b); return ask('eth_getBlockByNumber', [`0x${b.toString(16)}`, false]).then((blk) => { if (blk) { store.times.set(b, parseInt(blk.timestamp, 16)); changed(); } }, () => {}).finally(() => timesAsked.delete(b)); }));
 }
 export const noteTime = (n) => store.times.get(n.block) ?? n.time ?? null;
+/** For placing a note whose block time is still being read: the nearest known block's time, 12 s a block. */
+function placeTime(n) {
+  const t = noteTime(n); if (t != null) return t;
+  let best = null; for (const [b, x] of store.times) if (!best || Math.abs(b - n.block) < Math.abs(best[0] - n.block)) best = [b, x];
+  return best ? best[1] + (n.block - best[0]) * 12 : null;
+}
+/** A note's time in words; empty while its block is read. */
+const noteWhen = (n, now) => (noteTime(n) == null ? '' : timeText(noteTime(n), now));
 
 // ---------- what shows ----------
 /** Extra ids to leave out (a hide list later); empty in this pass. */
@@ -181,6 +192,8 @@ function txTokens(g) {
   for (const e of evs) {
     if (e.event === 'Transfer' || e.event === 'TransferSingle') add(e, mintId(e));
     else if (e.event === 'TransferBatch') for (const id of [].concat(e.args?.ids ?? [])) add(e, id);
+    // an issue's publication: issue id N is token N of the contract that publishes it (rowSubject draws the row on it)
+    else if (e.event === 'IssuePublished' && isAddr(srcOf(e))) add(e, e.args?.issueId);
   }
   return out;
 }
@@ -337,7 +350,7 @@ export async function sendPost(win, { text = '', target, parent = ZERO_ID, kind 
       const logs = (r.logs || []).filter((l) => lc(l.address) === SIDENOTES && l.topics?.[0] === TOPIC).map(decodeNote).filter(Boolean);
       for (const n of logs) store.times.set(n.block, Math.floor(Date.now() / 1000));
       addNotes(logs); changed();
-      return { hash, note: logs[0] || null };
+      return { hash, note: logs[0] || null, kind };
     }
     await new Promise((res) => setTimeout(res, 3000));
   }
@@ -372,7 +385,7 @@ function act(doc, key, done, fn) {
   const say = (f) => { FLASH.set(key, f); for (const p of Array.from(doc.querySelectorAll?.('[data-status]') || [])) if (p.getAttribute('data-status') === key) fillStatus(doc, p, key); };
   const end = (f) => { BUSY.delete(key); say(f); done(); changed(); };
   say({ text: 'asking your wallet…' }); done();
-  fn((text) => say({ text })).then((r) => end({ text: 'posted', hash: r.hash }),
+  fn((text) => say({ text })).then((r) => end({ text: 'posted', hash: r.hash, hide: r.kind === 2 }),
     (e) => end({ text: e?.code === 4001 ? 'you declined in your wallet; nothing was sent' : `not posted: ${e?.message || e}`, hash: e?.hash || null, error: true }));
 }
 /** A "like" or "hide" button: off while this note's last action is still open. */
@@ -440,12 +453,20 @@ function noteItem(doc, n, subject, kids, tkey, onLabel) {
     label.addEventListener?.('click', () => onLabel(n.target));
   }
   return h(doc, 'li', { class: 'note', 'data-note': n.id },
-    h(doc, 'p', { class: 'note-meta' }, walletName(doc, n.author, names), ' · ', h(doc, 'span', { 'data-time': noteTime(n) }, timeText(noteTime(n))), label ? ' · ' : null, label),
+    h(doc, 'p', { class: 'note-meta' }, walletName(doc, n.author, names), ' · ', h(doc, 'span', { 'data-time': noteTime(n) }, noteWhen(n)), label ? ' · ' : null, label),
     h(doc, 'p', { class: 'note-text' }, n.text),
     h(doc, 'p', { class: 'quiet note-acts' }, reply, like, hide),
     status(doc, k),
     to && REPLYING.get(tkey) === n.id ? postBox(doc, to, { parent: n, label: 'reply', key: `reply:${n.id}` }) : null,
     kids && kids.length ? h(doc, 'ol', { class: 'note-replies' }, ...kids) : null);
+}
+/** Notes of a thread the visitor hid in this visit: gone from the thread, but their "posted · view transaction" line stays in their place. */
+function goneNotes(subject, only) {
+  const keep = new Set(threadNotes(subject, only).map((n) => n.id));
+  return store.notes.filter((n) => n.kind === 0 && !keep.has(n.id) && FLASH.get(`act:${n.id}`)?.hide && (only ? n.target === subject : inScope(n.target, subject)));
+}
+function goneItem(doc, n) {
+  return h(doc, 'li', { class: 'note note-gone', 'data-note': n.id }, h(doc, 'p', { class: 'note-meta' }, 'you hid this note'), status(doc, `act:${n.id}`));
 }
 /** A thread: notes newest first, replies indented under their note (oldest first). */
 export function threadList(doc, subject, only, tkey, onLabel) {
@@ -453,10 +474,30 @@ export function threadList(doc, subject, only, tkey, onLabel) {
   const ids = new Set(shown.map((n) => n.id));
   const kidsOf = new Map();
   for (const n of shown) if (ids.has(n.parent)) (kidsOf.get(n.parent) || kidsOf.set(n.parent, []).get(n.parent)).push(n);
-  const item = (n) => noteItem(doc, n, subject, (kidsOf.get(n.id) || []).slice().reverse().map(item), tkey, onLabel);
-  const top = shown.filter((n) => !ids.has(n.parent));
+  const item = (n) => (n.gone ? goneItem(doc, n.note) : noteItem(doc, n, subject, (kidsOf.get(n.id) || []).slice().reverse().map(item), tkey, onLabel));
+  const top = [...shown.filter((n) => !ids.has(n.parent)), ...goneNotes(subject, only).map((n) => ({ gone: true, note: n, block: n.block, logIndex: n.logIndex }))]
+    .sort((a, b) => b.block - a.block || b.logIndex - a.logIndex);
   if (!top.length) return h(doc, 'p', { class: 'empty note-empty' }, store.state === 'reading' ? 'reading notes…' : store.state === 'error' ? 'notes could not be read just now' : 'no notes yet');
   return h(doc, 'ol', { class: 'thread' }, ...top.map(item));
+}
+/** The replies to one note (and replies to those), oldest first, without the note itself. */
+export function repliesOf(id) {
+  const out = []; const want = new Set([id]);
+  for (const n of [...store.notes].reverse()) if (want.has(n.parent) && n.kind === 0 && noteShows(n)) { want.add(n.id); out.push(n); }
+  return out;
+}
+/** Under a note row: only that note's replies (never the note again), then "reply to {author}", which posts a reply to it. */
+export function repliesInPlace(doc, n, key, onLabel) {
+  const list = repliesOf(n.id);
+  const ids = new Set(list.map((x) => x.id));
+  const kidsOf = new Map();
+  for (const x of list) if (x.parent !== n.id && ids.has(x.parent)) (kidsOf.get(x.parent) || kidsOf.set(x.parent, []).get(x.parent)).push(x);
+  const item = (x) => noteItem(doc, x, n.target, (kidsOf.get(x.id) || []).map(item), key, onLabel);
+  const to = writeTarget(n.target);
+  const who = walletLabel(n.author, S().names || null);
+  return h(doc, 'div', { class: 'thread-box replies-box' },
+    list.length ? h(doc, 'ol', { class: 'thread' }, ...list.filter((x) => x.parent === n.id).map(item)) : null,
+    to ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: `reply:${n.id}` }) : null);
 }
 const VIEW = new Map(); // host key -> subject being shown after a label was pressed
 /** A thread in place (under a feed row): the thread, then the post box at its end. */
@@ -514,7 +555,7 @@ export function noteGroups(filterApp = null) {
     if (!noteShows(n)) continue;
     const app = appOfTarget(n.target);
     if (filterApp && app !== filterApp && lc(filterApp) !== SIDENOTES) continue;
-    out.push({ kind: 'note', note: n, subject: n.target, app: app || SIDENOTES, time: noteTime(n), block: n.block, tx: n.tx, key: `note:${n.id}`, who: 'person' });
+    out.push({ kind: 'note', note: n, subject: n.target, app: app || SIDENOTES, time: placeTime(n), block: n.block, tx: n.tx, key: `note:${n.id}`, who: 'person', author: n.author });
   }
   return out;
 }
@@ -531,21 +572,29 @@ function noteRow(doc, it, apps, names, now) {
   if (thing) s.appendChild(doc.createTextNode(app && !named ? `${thing} of ` : thing));
   if (app && !named) s.appendChild(appNameMark(doc, apps, app, appName(apps, app)));
   const key = `row:note:${n.id}`;
-  const likes = likesOf(n.id); const count = threadCount(n.target);
-  const reply = writeTarget(n.target) ? h(doc, 'button', { type: 'button', class: 'q-btn' }, 'reply') : null;
-  reply?.addEventListener?.('click', () => { OPEN.set(key, n.target); REPLYING.set(key, n.id); changed(); });
+  const likes = likesOf(n.id);
+  // "replies · 2" (or "reply") opens this note's replies and the box that answers it; "all 3 notes on {thing}" opens the thing's thread
+  const replies = repliesOf(n.id).length;
+  const mine = new Set([n.id, ...repliesOf(n.id).map((x) => x.id)]);
+  const count = threadCount(n.target);
+  const others = threadNotes(n.target).some((x) => !mine.has(x.id));
+  const mode = OPEN.get(key) || null; // 'replies' | 'thing'
+  const toggle = (m) => { if (OPEN.get(key) === m) OPEN.delete(key); else { OPEN.set(key, m); VIEW.delete(key); } changed(); };
+  const rep = h(doc, 'button', { type: 'button', class: 'q-btn notes-btn', 'aria-expanded': String(mode === 'replies'), 'data-focus': `${key}:replies` }, replies ? `replies · ${replies}` : 'reply');
+  rep.addEventListener?.('click', () => { toggle('replies'); keepFocus(doc, `${key}:replies`); });
   const like = actButton(doc, n, 1, likes.size ? `like · ${likes.size}` : 'like');
   const hide = store.account === n.author ? actButton(doc, n, 2, 'hide') : null;
-  const open = OPEN.has(key);
-  const th = h(doc, 'button', { type: 'button', class: 'q-btn notes-btn', 'aria-expanded': String(open) }, `thread · ${count} ${count === 1 ? 'note' : 'notes'}`);
-  th.addEventListener?.('click', () => { if (OPEN.has(key)) OPEN.delete(key); else OPEN.set(key, n.target); changed(); });
+  const thingName = thingWords(n.target, true);
+  const th = others ? h(doc, 'button', { type: 'button', class: 'q-btn notes-btn', 'aria-expanded': String(mode === 'thing'), 'data-focus': `${key}:thing` }, `all ${count} notes on ${thingName}`) : null;
+  th?.addEventListener?.('click', () => { toggle('thing'); keepFocus(doc, `${key}:thing`); });
+  const onLabel = (t) => { OPEN.set(key, 'thing'); VIEW.set(key, t); changed(); };
   return h(doc, 'li', { class: 'item note-item who-person', 'data-key': it.key, 'data-tx': n.tx },
     h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, s,
-      h(doc, 'p', { class: 'sub' }, h(doc, 'span', { 'data-time': num(it.time) }, timeText(it.time, now))))),
+      h(doc, 'p', { class: 'sub' }, h(doc, 'span', { 'data-time': noteTime(n) }, noteWhen(n, now))))),
     h(doc, 'p', { class: 'note-text note-card' }, n.text),
-    h(doc, 'p', { class: 'quiet note-acts' }, reply, like, hide, th),
+    h(doc, 'p', { class: 'quiet note-acts' }, rep, like, hide, th),
     status(doc, `act:${n.id}`),
-    open ? threadInPlace(doc, n.target, key) : null);
+    mode === 'replies' ? repliesInPlace(doc, n, key, onLabel) : mode === 'thing' && others ? threadInPlace(doc, n.target, key) : null);
 }
 
 const PANEL = new Map(); // subject -> 'all' | 'own'
@@ -553,7 +602,7 @@ const PANEL = new Map(); // subject -> 'all' | 'own'
 export function notesPanel(doc, subject, ownWord = 'just the app') {
   const mode = PANEL.get(subject) || 'all';
   const all = threadCount(subject); const own = threadCount(subject, true);
-  const chip = (k, words) => { const b = h(doc, 'button', { type: 'button', class: `chip${mode === k ? ' on' : ''}`, 'aria-pressed': String(mode === k) }, words); b.addEventListener?.('click', () => { PANEL.set(subject, k); changed(); }); return b; };
+  const chip = (k, words) => { const f = `panel:${subject}:${k}`; const b = h(doc, 'button', { type: 'button', class: `chip${mode === k ? ' on' : ''}`, 'aria-pressed': String(mode === k), 'data-focus': f }, words); b.addEventListener?.('click', () => { PANEL.set(subject, k); changed(); keepFocus(doc, f); }); return b; };
   const key = `panel:${subject}`;
   const cur = VIEW.get(key);
   const to = cur ? writeTarget(cur) : subject;
@@ -565,13 +614,30 @@ export function notesPanel(doc, subject, ownWord = 'just the app') {
     threadList(doc, cur || subject, cur ? false : mode === 'own', key, (t) => { VIEW.set(key, t); changed(); }));
 }
 
+/** Every wallet that wrote a note, a reply, a like or a hide, with how many it wrote since `since` (null: all time). */
+export function notePeople(since = null) {
+  const m = new Map();
+  for (const n of store.notes) {
+    const t = placeTime(n);
+    if (since != null && t != null && t < since) continue;
+    const r = m.get(n.author) || { addr: n.author, count: 0, mints: 0, last: -1 };
+    r.count++; r.last = Math.max(r.last, n.block);
+    m.set(n.author, r);
+  }
+  return [...m.values()].sort((x, y) => (y.count - x.count) || (y.last - x.last) || (x.addr < y.addr ? -1 : 1)).map((r) => ({ ...r, apps: [[SIDENOTES, r.count]] }));
+}
+/** One wallet's notes and replies as feed rows, and how many Note logs (likes and hides too) it wrote. */
+export function notesBy(addr) {
+  const a = lc(addr);
+  return { rows: noteGroups().filter((g) => g.author === a), events: store.notes.filter((n) => n.author === a).length };
+}
 /** Fills the hooks and starts reading. Each change redraws the page (rows that did not change are kept). */
 export function install(win = globalThis) {
   WIN = win;
   Object.assign(NOTES, {
     ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, count: threadCount,
     sig: () => `${store.version}`, appSubject, siteSubject, sidenotes: SIDENOTES,
-    events: () => store.notes.length, isSidenotes: (a) => lc(a) === SIDENOTES,
+    events: () => store.notes.length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
   });
   let t = null;
   listeners.add(() => { clearTimeout(t); t = setTimeout(() => { try { win.appcaster?.redraw?.(); } catch { /* next change */ } }, 30); });

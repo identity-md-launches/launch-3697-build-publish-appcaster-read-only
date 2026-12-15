@@ -1,8 +1,8 @@
 {
  "fromBlock": 26130075,
- "toBlock": 26632592,
- "blockHash": "0x983376b660707945fd6d2b3e119b0196190c46de3d37123abfaaf4b15c09e1d6",
- "toTime": 1797300311,
+ "toBlock": 26633008,
+ "blockHash": "0xbfa3e84b31c243b75899edf93216bc69d9e9931272484802e735ca8ff7bd6e4b",
+ "toTime": 1797305303,
  "scanned": [
   "0x512c9c2f5705fa0f049df5f47192f38edc1afa54",
   "0x23356e4960e00314949049ecf4651bd284294639",
@@ -281,6 +281,37 @@
   "0x0629c60759a8b876de2b4596b58284b36510013c"
  ],
  "events": [
+  {
+   "app": "0x1dceb78b36b5f18ac4a130f1ffc76eba0e73d183",
+   "block": 26632946,
+   "logIndex": 1124,
+   "tx": "0x1c671973e68264cd8c89f3077e951bc9c2860c8b37fc8257f9ad8b87a8a261fb",
+   "time": 1797304559,
+   "event": "RewardsPaid",
+   "args": {
+    "account": "0xaa90befc76b37f487eec5c1a593ea5b9826440be",
+    "amount": "8358838729896980837"
+   },
+   "person": "0xaa90befc76b37f487eec5c1a593ea5b9826440be",
+   "tokenId": null
+  },
+  {
+   "app": "0x82f636a92364d13754d7b3e72d460f0be20a28cc",
+   "block": 26632912,
+   "logIndex": 374,
+   "tx": "0x425185ca37f212b9950d5b0f5c6e82775aac5faad94048cb9650b8a6eef2b73f",
+   "time": 1797304151,
+   "event": "FeesAccrued",
+   "args": {
+    "buy": true,
+    "grossImd": "331877748209215194",
+    "poolImd": "328227092978913827",
+    "permanentFee": "3650655230301367",
+    "antiSnipeTax": "0"
+   },
+   "person": "0x82f636a92364d13754d7b3e72d460f0be20a28cc",
+   "tokenId": null
+  },
   {
    "app": "0x23356e4960e00314949049ecf4651bd284294639",
    "block": 26632144,
