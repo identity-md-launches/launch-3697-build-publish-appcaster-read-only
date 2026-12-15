@@ -42,6 +42,9 @@ export async function fresh({ root = ROOT, run = runStep, now = Date.now() / 100
   }
   const snap = JSON.parse(await readFile(eventsFile, 'utf8'));
   if (!Number.isSafeInteger(snap.toBlock) || !Number.isSafeInteger(snap.toTime)) throw new Error('fresh: the snapshot has no block or date: nothing was built');
+  // the notes up to the same block, drawn with the first rows (site/notes.json)
+  const nc = run(`notes-snapshot ${snap.toBlock}`, root);
+  if (nc !== 0) throw new Error(`fresh: "notes-snapshot" could not read the chain (exit ${nc}): nothing was built. Set RPC_URL to a node this machine can reach and build again.`);
   const age = now - snap.toTime;
   if (age > MAX_AGE) throw new Error(`fresh: the snapshot still ends ${Math.round(age / 3600)} hours ago (block ${snap.toBlock}): nothing was built`);
   const readme = path.join(root, 'README.md');

@@ -62,9 +62,9 @@ test('footers always offer "open {app}"; labels wrap at spaces only', () => {
   assert.match(css, /min-width: auto; text-align: left; overflow-wrap: normal; word-break: normal;/);
 });
 
-test('top users: a full-width band out of the 320px side column; fallback icons never stretch', () => {
-  assert.match(views, /h\(doc, 'div', \{ class: 'cols' \}, main, side, top\)/);
-  assert.match(css, /\.cols > \.top-users \{ grid-column: 1 \/ -1;/);
+test('top users: in the right column under the facts; fallback icons never stretch', () => {
+  assert.match(views, /if \(top\) side\.appendChild\(top\);/);
+  assert.match(views, /h\(doc, 'div', \{ class: 'cols' \}, main, side\)/);
   assert.match(css, /a\.shot\.shot-icon > img, \.shot-lg\.shot-icon > img \{ width: 56px; height: 56px;/);
   assert.match(css, /\.shot-sm\.shot-icon > img \{ width: 32px; height: 32px;/);
 });

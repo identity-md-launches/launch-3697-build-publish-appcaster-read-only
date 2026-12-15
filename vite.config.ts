@@ -27,6 +27,8 @@ function copyData(): Plugin {
       // loaded at build time from its file (not bundled into the config)
       const { split } = await import(pathToFileURL(resolve(__dirname, 'scripts/split.mjs')).href);
       const r = await split({ out: resolve(dist, 'data'), site });
+      // the notes known at build time, beside the other per-page data
+      if (existsSync(resolve(site, 'notes.json'))) await copyFile(resolve(site, 'notes.json'), resolve(dist, 'data/notes.json'));
       console.log(`split: ${r.events} events · home ${r.home} B · ${r.pages} pages · ${r.appFiles} apps · ${r.wallets} wallets in ${r.walletFiles} group files (largest ${r.walletMax} B, ${r.trimmed.length} trimmed)`);
       // the host refuses an export of more than 5000 files: the build fails above 4000 (scripts/count-files.mjs)
       const { checkFileCount, FILE_LIMIT } = await import(pathToFileURL(resolve(__dirname, 'scripts/count-files.mjs')).href);

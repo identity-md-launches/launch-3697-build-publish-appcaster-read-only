@@ -902,3 +902,54 @@ dialog.picture img { min-width: min(80vw, 480px); }
 
 /* app page below 1000 px: top users after the activity */
 @media (max-width: 999px) { .cols { display: flex; flex-direction: column; } .cols > .top-users { order: 10; } }
+
+/* ---------- fix pass (15 dec): one bar drawn the same everywhere ---------- */
+:root { --ink-line: #0B0B0B; }
+/* every item 32 px tall on one line: bubble, heart, counts, thread link, tx ↗ / job ↗, the button; all Plex Mono 13 px */
+.item .bar, .note .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; margin: 12px 0 0; min-height: 32px; font: 13px/1 var(--mono); }
+.bar > * { height: 32px; min-height: 32px; display: inline-flex; align-items: center; margin: 0; font: 13px/1 var(--mono); box-sizing: border-box; }
+.bar .act { gap: 5px; min-width: 24px; height: 32px; min-height: 32px; padding: 0; margin: 0; color: var(--ink-line); font: 13px/1 var(--mono); }
+.bar .act:first-child { margin-left: 0; }
+.bar .act + .act { margin-left: 14px; }
+.bar .act .act-n { font-weight: 600; }
+.bar .act svg { display: block; width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter; }
+.bar .act[aria-pressed="true"] svg, .bar .act.on svg { fill: var(--ink-line); }
+.bar .act[aria-expanded="true"] svg { fill: none; }
+.bar .act[aria-expanded="true"] { text-decoration: underline; text-underline-offset: 4px; }
+.bar .act:not([aria-disabled="true"]):hover { background: none; color: var(--mute); }
+.bar .act:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.bar .all-notes { margin-left: 14px; padding: 0; text-align: left; }
+.bar .bar-hide { margin-left: 14px; }
+.bar .bar-gap { flex: 1 1 auto; height: 32px; }
+.bar .bar-gap ~ * + * { margin-left: 12px; }
+.bar .q, .item .bar .q, .note .bar .q { padding: 0 2px; font: 13px/1 var(--mono); }
+.bar .out-btn { height: 32px; padding: 0 10px; font: 13px/1 var(--mono); }
+@media (max-width: 600px) { .bar .all-notes { order: 10; flex-basis: 100%; margin-left: 0; padding: 0; } }
+
+/* the button that opens the original picture: 28 px white square, ink border, 10 px in from the top right */
+.pic-open { top: 10px; right: 10px; width: 28px; height: 28px; box-sizing: border-box; background: #fff; color: var(--ink-line); border: 1px solid var(--ink-line); }
+.pic-open:hover { background: var(--blue); color: var(--ink-line); }
+.pic-open svg { display: block; width: 16px; height: 16px; }
+
+/* cards: a 1 px ink line (feed, app page and profile rows); swarm and update rows keep their coloured left edge */
+.item { border-color: var(--ink-line); }
+.item.who-swarm, .item.site-row, .item.work-row { border-left: 3px solid #BFE3FF; }
+.item.hold { border-color: var(--line); }
+
+/* "3 new · show": one line above the first row; newer rows never go between rows on screen */
+.new-line { margin: 0 0 8px; }
+.new-btn { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 40px; font: 600 13px/1 var(--mono); color: var(--ink-line);
+  background: var(--blue); border: 1px solid var(--ink-line); cursor: pointer; }
+.new-btn:hover { background: #fff; }
+.new-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* apps, sites and "all" lists: a row with no screenshot gets a light grey box of the same size, its icon centred */
+.shot-sm.shot-none { display: flex; align-items: center; justify-content: center; background: #eeeeee; }
+.shot-sm.shot-none > img, .shot-sm.shot-none > svg, .shot-sm.shot-none > .mark, .shot-sm.shot-none > span { width: 24px; height: 24px; margin: 0; object-fit: contain; }
+
+/* app page at 1000 px and wider: 280 px screenshot, the words 24 px to its right; top users in the right column */
+@media (min-width: 1000px) {
+  .app-head:not(.site-head) { grid-template-columns: 280px minmax(0, 1fr); gap: 24px; }
+  .app-head:not(.site-head) > .shot-lg { width: 280px; max-width: 280px; }
+}
+.col-side > .top-users { margin: 0; }

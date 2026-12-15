@@ -615,14 +615,14 @@ function twoWay(doc, long, short) {
 const SVG = 'http://www.w3.org/2000/svg';
 const ICON_PATHS = {
   // a speech bubble and a heart, drawn here (no icon library); stroke only, filled when pressed
-  talk: 'M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 3 13.5v-8z',
-  like: 'M12 20s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7.2a4.4 4.4 0 0 1 7.5 2.7C19.5 15.4 12 20 12 20z',
+  talk: 'M4 5h16v11H11l-4 4v-4H4z',
+  like: 'M12 20l-7.5-7.3a4.6 4.6 0 0 1 6.5-6.5l1 1 1-1a4.6 4.6 0 0 1 6.5 6.5z',
 };
-/** An inline 20px icon from this file's paths. */
+/** An inline 18 px icon from this file's paths: no fill, stroke 1.8, square caps, mitred joins (filled with ink when liked). */
 export function actIcon(doc, kind) {
   if (typeof doc.createElementNS !== 'function') return h(doc, 'span', { class: `ico ico-${kind}`, 'aria-hidden': 'true' });
   const svg = doc.createElementNS(SVG, 'svg');
-  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: '20', height: '20', 'aria-hidden': 'true', focusable: 'false', class: `ico ico-${kind}` })) svg.setAttribute(k, v);
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: '18', height: '18', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'square', 'stroke-linejoin': 'miter', 'aria-hidden': 'true', focusable: 'false', class: `ico ico-${kind}` })) svg.setAttribute(k, v);
   const path = doc.createElementNS(SVG, 'path');
   path.setAttribute('d', ICON_PATHS[kind]);
   svg.appendChild(path);
@@ -697,7 +697,7 @@ export function withNotePeople(rows, since = null) {
 export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   if (it?.kind === 'note') return NOTES.row ? NOTES.row(doc, it, apps, names, now, ctx) : h(doc, 'li', { class: 'item', 'data-key': it.key });
   const li = groupItem0(doc, it, apps, media, names, now, ctx);
-  if (NOTES.bar && li && it && it.kind !== 'hold' && !(it.kind === 'tx' && !it.said)) { try { NOTES.bar(doc, li, it, apps); } catch { /* the row stands without notes */ } }
+  if (NOTES.bar && li && it && it.kind !== 'hold') { try { NOTES.bar(doc, li, it, apps); } catch { /* the row stands without notes */ } }
   return li;
 }
 function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
@@ -727,9 +727,11 @@ function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
       quietLinks(doc, site, title, it.tx));
   }
   if (!it.said) {
-    return h(doc, 'li', { class: 'item raw', 'data-key': groupKey(it), 'data-app': it.app },
-      h(doc, 'p', { class: 'rawline' }, ...Array.from(sentence(doc, it.parts, names, 'sentence', view, apps).childNodes),
-        num(it.time) != null ? ' · ' : null, num(it.time) != null ? h(doc, 'span', { 'data-time': num(it.time) }, timeText(it.time, now)) : null));
+    // an app's activity with no sentence template ("Flash Loan Arbitrage changed a setting"): the same sentence,
+    // time line and bar as every row
+    return h(doc, 'li', { class: `item plain who-${it.who || 'app'}`, 'data-key': groupKey(it), 'data-app': it.app, 'data-tx': lc(it.tx) },
+      h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, sentence(doc, it.parts, names, 'sentence', view, apps), subLine(doc, it, name, now, null, view, apps))),
+      quietLinks(doc, site, name, it.tx));
   }
   if (it.merged) return mergedItem(doc, it, apps, media, names, now, ctx, name, site);
   // a later row about a picture shown large elsewhere: a 64px thumbnail right of the sentence

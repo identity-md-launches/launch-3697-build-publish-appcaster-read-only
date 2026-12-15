@@ -511,7 +511,9 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
       launched != null || ln != null ? h(doc, 'dt', null, 'launched') : null,
       launched != null || ln != null ? h(doc, 'dd', null, [launched != null ? new Date(launched * 1000).toISOString().slice(0, 10) : null, ln != null ? `launch #${ln}` : null].filter(Boolean).join(' · ')) : null,
       null)));
-  place(root, page(doc, c, 'app-view', name, head, h(doc, 'div', { class: 'cols' }, main, side, top)));
+  // top users sit in the right column under the facts; the activity starts right under the head
+  if (top) side.appendChild(top);
+  place(root, page(doc, c, 'app-view', name, head, h(doc, 'div', { class: 'cols' }, main, side)));
   return { found: true, items: d.feed.length, events: d.events, launches: d.launches };
 }
 
@@ -551,8 +553,9 @@ export function appRow(doc, c, r, mixed = false) {
   const src = [r.addr, ...(r.contracts || [])].map((x) => previewOf(x, c.apps[x], c.media)).find(Boolean) || null;
   const line = cleanDesc(r.app?.description, r.name, r.app?.name, r.app?.launchSlug);
   return h(doc, 'li', { class: 'app-row' },
+    // no screenshot: a light grey box of the same size with the app's icon in its middle, so every row lines up
     src ? h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, img(doc, src, ''))
-      : null,
+      : h(doc, 'a', { href: `#/app/${r.addr}`, class: 'shot-sm shot-none', tabindex: '-1', 'aria-hidden': 'true' }, appIcon(doc, c.apps, r.addr)),
     h(doc, 'div', { class: 'app-row-body' },
       h(doc, 'a', { href: `#/app/${r.addr}`, class: 'name nm' }, appIcon(doc, c.apps, r.addr), h(doc, 'span', null, r.name), mixed ? h(doc, 'span', { class: 'kind-tag' }, 'app') : null),
       line ? h(doc, 'p', { class: 'line' }, line) : null,
@@ -591,7 +594,7 @@ export function siteRow(doc, c, r, mixed = false) {
   if (pic && full) whenSeen(pic, () => pic.setAttribute('src', full));
   return h(doc, 'li', { class: 'app-row site-list-row' },
     pic ? h(doc, 'a', { href: `#/site/${r.host}`, class: 'shot-sm', tabindex: '-1', 'aria-hidden': 'true' }, pic)
-      : null,
+      : h(doc, 'a', { href: `#/site/${r.host}`, class: 'shot-sm shot-none', tabindex: '-1', 'aria-hidden': 'true' }, siteIcon(doc, r)),
     h(doc, 'div', { class: 'app-row-body' },
       h(doc, 'a', { href: `#/site/${r.host}`, class: 'name nm' }, siteIcon(doc, r), h(doc, 'span', null, r.name), mixed ? h(doc, 'span', { class: 'kind-tag' }, 'site') : null),
       h(doc, 'p', { class: 'line' }, r.host)),

@@ -763,8 +763,16 @@ export function appStrip(doc, ranked, media, total = 0) {
 
 // renderHome(root, {apps, events, media, names?, now?, status?, onRetry?, mintLoader?, onMedia?, shown?, onMore?})
 // status: {state: 'snapshot'|'live'|'loading'|'error', text}
-/** How long the feed's first rows wait for the first notes read before they are shown anyway. */
-export const NOTES_HOLD_MS = 8000;
+/** At most this long the first draw waits for the notes chunk and the build's notes (local files, not the chain). */
+export const NOTES_HOLD_MS = 1500;
+/** Whether a feed item, note or site row arrived after the cut the visitor is shown (it waits behind "N new · show"). */
+export function isNewer(x, cut) {
+  if (!cut) return false;
+  const b = num(x?.block); const t = num(x?.time ?? x?.t);
+  if (b != null && num(cut.block) != null) return b > num(cut.block);
+  const ct = Math.max(num(cut.time) ?? 0, num(cut.swarmTime) ?? 0);
+  return t != null && ct > 0 && t > ct;
+}
 export function renderHome(root, opts = {}) {
   const doc = root.ownerDocument;
   const apps = opts.apps && typeof opts.apps === 'object' ? opts.apps : {};
@@ -783,19 +791,28 @@ export function renderHome(root, opts = {}) {
   const ranked = [...active, ...newest.slice(0, Math.max(0, STRIP_MIN - active.length)).map((r) => ({ ...r, isNew: true }))];
   const total = listedGroups(apps).length;
   let strip = appStrip(doc, ranked, media, total);
-  const items = opts.feedItems || buildFeed(apps, events);
-  const all = withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps));
+  // what arrived after the cut (newer activity, notes, site rows) never goes between rows already shown:
+  // it waits behind one line above the first row, "3 new · show"
+  const cut = opts.cut && num(opts.cut.block) != null ? opts.cut : null;
+  const allItems = opts.feedItems || buildFeed(apps, events);
+  const items = cut ? allItems.filter((i) => !isNewer(i, cut)) : allItems;
+  const swarmRows = cut && Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => !isNewer({ t: r.t }, cut)) : opts.swarmRows;
+  const noteRows = NOTES.groups();
+  const notesNow = cut ? noteRows.filter((g) => !isNewer(g, cut)) : noteRows;
+  const all = withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), swarmRows, apps), notesNow);
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
   // "notes" always stays, in an empty feed too, with a message when there are none
   const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0, ['all', 'notes']);
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
   const feed = filterFeed(all, filter, apps, media);
+  const freshN = cut ? filterFeed(withNotes(withSwarmRows(groupPlanned(groupFeed(allItems.filter((i) => isNewer(i, cut)), apps), apps),
+    Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => isNewer({ t: r.t }, cut)) : [], apps), noteRows.filter((g) => isNewer(g, cut))), filter, apps, media).length : 0;
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
   // A legacy "#/?page=N" link starts at the group that held that old page's first row.
   const start = legacyStart(items, feed, opts.startPage);
   // the page as shown (a legacy "#/?page=N" slice too) keeps upkeep below its first three rows
   const placed = placePictures(feed.slice(start, start + shown), feed, media);
-  const list = withHolds(filter === 'all' ? upkeepBelowHead(placed) : placed, start ? null : opts.wait, opts.waitText, num(opts.snapTime));
+  const list = withHolds(filter === 'all' ? upkeepBelowHead(placed) : placed, start || cut ? null : opts.wait, opts.waitText, num(opts.snapTime));
   let sec = h(doc, 'section', { class: 'feed', 'aria-labelledby': 'feed-title' });
   const bar = statusBar(doc, opts.status, opts.onRetry);
   if (bar) sec.appendChild(bar);
@@ -806,7 +823,7 @@ export function renderHome(root, opts = {}) {
   strip.homeSig = JSON.stringify(ranked.map((r) => [r.addr, r.recent, appName({ [r.addr]: r.app }, r.addr),
     r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
   if (start > 0) sec.appendChild(h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${num(opts.startPage)} of the old list · `, link(doc, '#/', 'back to newest', 'q')));
-  sec.homeSig = JSON.stringify([NOTES.sig(), Boolean(opts.notesHeld), filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
+  sec.homeSig = JSON.stringify([NOTES.sig(), Boolean(opts.notesHeld), freshN, filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
     // a site or swarm row's words (an update's count and job titles read later), its name and pictures
     g.kind === 'swarmrow' ? [swarmRowText(g, now), g.name ?? null, g.icon ?? null, g.thumb ?? null, g.w ?? null, g.h ?? null] : null,
     (g.mints || []).map((e) => media[`mint:${srcOf(e)}:${mintId(e)}`] ? 1 : 0),
@@ -817,11 +834,16 @@ export function renderHome(root, opts = {}) {
     // the first rows wait for the first notes read (or its NOTES_HOLD_MS limit), so a note never lands between rows already shown
     sec.appendChild(h(doc, 'ol', { class: 'items skel-items', 'aria-label': 'loading the feed' }, h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' })));
   } else if (feed.length) {
+    if (freshN > 0 && !start && typeof opts.onShowNew === 'function') {
+      const b = h(doc, 'button', { type: 'button', class: 'new-btn', 'data-focus': 'feed:new' }, `${freshN} new · show`);
+      b.addEventListener?.('click', () => opts.onShowNew());
+      sec.appendChild(h(doc, 'div', { class: 'new-line', role: 'status' }, b));
+    }
     const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), list, apps, media, names, now,
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
     // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
     ol.groupSig = groupsSig(feed);
-    ol.regroup = (m) => groupsSig(filterFeed(withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps)), filter, apps, m));
+    ol.regroup = (m) => groupsSig(filterFeed(withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), swarmRows, apps), notesNow), filter, apps, m));
     sec.appendChild(ol);
     const left = feed.length - start - placed.length;
     // "show 50 more" counts the rows still hidden as drawn (grouped); "show older" always reads the next page
@@ -1260,6 +1282,15 @@ function keepPlace(root, strip, sec, bar) {
   const active = root.ownerDocument?.activeElement;
   const chipKey = active && oldChips && oldChips.contains?.(active) ? active.getAttribute?.('data-filter') : null;
   if (oldStrip && oldStrip.homeSig === strip.homeSig) strip = oldStrip;
+  // A changed feed is put in place under a held page height, and the first row on screen keeps its place: moving the
+  // drawn rows into the new list would otherwise shorten the page for a moment and the browser would scroll up
+  const view = root.ownerDocument?.defaultView;
+  const changing = Boolean(oldSec && oldSec.homeSig !== sec.homeSig && (view?.scrollY || 0) > 0);
+  const anchor = changing ? Array.from(oldSec.querySelectorAll?.('li[data-key]') || []).find((li) => li.getBoundingClientRect?.().bottom > 0) || null : null;
+  const anchorKey = anchor?.getAttribute?.('data-key') ?? null;
+  const anchorTop = anchor?.getBoundingClientRect?.().top ?? null;
+  const held = anchor && root.style ? Math.ceil(root.getBoundingClientRect?.().height || 0) : 0;
+  if (held) root.style.minHeight = `${held}px`;
   if (oldSec && oldSec.homeSig === sec.homeSig) {
     // Swap only the status line; the rows are never detached (detaching drops focus).
     replaceStatus(oldSec, bar);
@@ -1275,6 +1306,12 @@ function keepPlace(root, strip, sec, bar) {
   else {
     const side = Array.from(root.childNodes || []).find((k) => k && k.sideSig !== undefined);
     root.replaceChildren(strip, sec, ...(side ? [side] : []));
+  }
+  if (held) root.style.minHeight = '';
+  if (anchor && anchorTop != null) {
+    const now = anchor.isConnected ? anchor : Array.from(sec.querySelectorAll?.('li[data-key]') || []).find((li) => li.getAttribute('data-key') === anchorKey);
+    const d = now ? now.getBoundingClientRect().top - anchorTop : 0;
+    if (Math.abs(d) >= 1) view?.scrollBy?.(0, d);
   }
   const cards = strip.querySelector?.('.cards');
   if (cards && cards !== oldCards && scrollLeft) cards.scrollLeft = scrollLeft;
@@ -1366,6 +1403,15 @@ export function mergeEvents(a, b) {
  * A small "↗" in each picture's top right corner opens the original file at full quality in a new tab (the
  * token's own image when the shown one is a cached copy). Added to every picture drawn, and to those filled later.
  */
+/** The 16 px "open the original" icon (inline, stroke only, square caps and mitred joins). */
+export function expandIcon(doc) {
+  if (typeof doc.createElementNS !== 'function') return '↗';
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = doc.createElementNS(NS, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: '16', height: '16', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'square', 'stroke-linejoin': 'miter', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(k, v);
+  for (const d of ['M14 4h6v6', 'M20 4l-7 7', 'M10 20H4v-6', 'M4 20l7-7']) { const p = doc.createElementNS(NS, 'path'); p.setAttribute('d', d); svg.appendChild(p); }
+  return svg;
+}
 export function picOpeners(root, win = globalThis) {
   const doc = root.ownerDocument;
   const orig = (im) => safeUrl(im?.getAttribute('data-full') || '') || im?.currentSrc || im?.src || null;
@@ -1375,7 +1421,7 @@ export function picOpeners(root, win = globalThis) {
       const have = fig.querySelector(':scope > .pic-open');
       if (!im) { have?.remove(); continue; }
       if (have) continue;
-      const a = h(doc, 'a', { class: 'pic-open', href: orig(im) || '#', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'open the original picture in a new tab' }, '↗');
+      const a = h(doc, 'a', { class: 'pic-open', href: orig(im) || '#', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'open the original picture in a new tab' }, expandIcon(doc));
       fig.appendChild(a);
     }
   };
@@ -1401,7 +1447,12 @@ export async function start(root, win = globalThis) {
   // the site and swarm work rows are read with home.json too, so the first draw already holds them
   // (a later insert would push every row below it down the page)
   const swarmFlight = (typeof win.fetch === 'function' ? Promise.resolve().then(() => win.fetch('./data/swarm-feed.json')) : Promise.reject(new Error('no fetch')))
-    .then((r) => (r && r.ok ? r.json() : null)).then((d) => { if (d && Array.isArray(d.rows)) { state.swarmRows = d.rows; state.swarmMeta = d; } }).catch(() => {});
+    .then((r) => (r && r.ok ? r.json() : null)).then((d) => { if (d && Array.isArray(d.rows)) {
+      state.swarmRows = d.rows; state.swarmMeta = d;
+      // the build's own site and swarm rows are never "new"
+      state.swarmTop = d.rows.reduce((m, r) => Math.max(m, num(r?.t) ?? 0), 0);
+      if (state.cut) state.cut = { ...state.cut, swarmTime: Math.max(num(state.cut.swarmTime) ?? 0, state.swarmTop) };
+    } }).catch(() => {});
   const clock = () => Math.floor((typeof win.Date?.now === 'function' ? win.Date.now() : Date.now()) / 1000);
 
   const homePage = () => {
@@ -1451,9 +1502,25 @@ export async function start(root, win = globalThis) {
   };
   let homeShown = STEP;
   // the feed's rows are held (the loading rows stay) until the first notes read ends, at most NOTES_HOLD_MS
+  // the notes chunk and the build's notes (data/notes.json) are local files: the first draw waits for them (at most
+  // NOTES_HOLD_MS), so the notes known at build time are in their place with the first rows; the chain is read after
   let notesHeld = true;
   const releaseNotes = () => { if (!notesHeld) return; notesHeld = false; draw(); };
   win.setTimeout?.(releaseNotes, NOTES_HOLD_MS);
+  const notesBoot = import('./notes.mjs').then((m) => { m.install(win); return NOTES.boot; }).catch(() => {
+    // the feed stands without notes, and the notes filter says they could not be read
+    if (!NOTES.ready) { NOTES.empty = () => 'notes could not be read just now'; NOTES.sig = () => 'failed'; }
+  });
+  notesBoot.finally(releaseNotes);
+  // "N new · show": everything up to the newest block or time read so far joins the list
+  const showNew = () => {
+    let b = num(state.snapTo) ?? 0;
+    for (const e of state.events) { const x = num(e?.block); if (x != null && x > b) b = x; }
+    for (const g of NOTES.groups()) if (g.block > b) b = g.block;
+    state.cut = { block: b, time: clock(), swarmTime: clock() };
+    draw();
+    try { root.querySelector?.('ol.items > li[data-key] a, ol.items > li[data-key] button')?.focus?.({ preventScroll: true }); } catch { /* focus stays */ }
+  };
   let viewsFlight = null;
   let walletOpts = null;
   const loadViews = () => (viewsFlight ||= import('./views.mjs').then((m) => {
@@ -1502,7 +1569,7 @@ export async function start(root, win = globalThis) {
       partial = { activity: weekCounts(state) || previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now, state.apps), feedItems: items,
         hasOlder: nextHomePage() != null };
     }
-    renderHome(root, { ...state, ...partial, state, notesHeld, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },
+    renderHome(root, { ...state, ...partial, state, notesHeld, onShowNew: showNew, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },
       shown: homeShown, startPage: homePage(), onRetry: refresh,
       onMore: () => { homeShown += STEP; if (homeCount - homeShown < 2 * STEP) loadNextPage(); draw(); },
       onOlder: () => { const f = win.fetch?.bind(win) || globalThis.fetch; Promise.all([loadNextPage(), loadOlderSwarm(state, f)]).then(() => { homeShown += STEP; draw(); }); } });
@@ -1656,6 +1723,8 @@ export async function start(root, win = globalThis) {
     if (d && !state.loaded) {
       // the first file read gives the snapshot's cutoff (every file of one build carries the same)
       snapshot = d; asOf = num(d.asOf) ?? snapshotTime(d, catalogue); state.snapTo = num(d.toBlock);
+      // the visitor is shown the build's rows; newer ones wait behind "N new · show"
+      if (!state.cut && state.snapTo != null) state.cut = { block: state.snapTo, time: asOf, swarmTime: state.swarmTop ?? null };
       state.loaded = true; state.historyReady = true; state.historyError = false;
     }
     if (d && d.plan && Array.isArray(d.events)) registerPlan(d.events, d.plan);
@@ -1883,7 +1952,7 @@ export async function start(root, win = globalThis) {
   if (state.loaded) await Promise.race([restoreLive().catch(() => false), new Promise((r) => setTimeout(r, 600))]);
   // a snapshot under FRESH_SNAPSHOT old shows its newest rows at once and live rows slot in above them; an older one
   // keeps placeholder rows at the top until the newest blocks are read
-  if (state.loaded && typeof win.requestAnimationFrame === 'function' && clock() - newestAt() > FRESH_SNAPSHOT) state.wait = 'head';
+  // no placeholder rows: the build's rows are drawn at once and newer ones wait behind "N new · show"
   updateStatus();
   ready = true;
   if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = draw; o.renderHome = renderHome; o.namesSoon = ns.namesSoon; }
@@ -1996,10 +2065,7 @@ export async function start(root, win = globalThis) {
   loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch);
   picOpeners(root, win);
   // sidenotes: their own chunk, read from the chain after the first items are drawn
-  import('./notes.mjs').then((m) => m.install(win)).catch(() => {
-    // the feed stands without notes, and the notes filter says they could not be read
-    if (!NOTES.ready) { NOTES.empty = () => 'notes could not be read just now'; NOTES.sig = () => 'failed'; draw(); }
-  }).then(() => NOTES.first).catch(() => {}).finally(releaseNotes);
+  notesBoot.then(() => NOTES.first).catch(() => {}).finally(releaseNotes);
   // the live reader is its own chunk too, read after the first items are drawn
   if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` }; updateStatus(); } }
   if (state.loaded && typeof cur().live === 'function') await refresh();

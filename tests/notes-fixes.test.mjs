@@ -78,9 +78,11 @@ test('a split block range gives each half its rows as that half answers', async 
   assert.equal(parts.length, 2);
 });
 
-test('a snapshot under three hours old draws its rows at once', () => {
+test('the build\'s rows are drawn at once: no placeholder rows, newer rows wait behind "N new · show"', () => {
   assert.equal(FRESH_SNAPSHOT, 3 * 3600);
-  assert.match(readFileSync(new URL('../site/home.mjs', import.meta.url), 'utf8'), /clock\(\) - newestAt\(\) > FRESH_SNAPSHOT\) state\.wait = 'head'/);
+  const src = readFileSync(new URL('../site/home.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /state\.wait = 'head'/);
+  assert.match(src, /\$\{freshN\} new · show/);
 });
 
 test('the notes filter stays when there are no notes, and in a feed with no rows at all', () => {
