@@ -17,7 +17,7 @@ import { h, link, img, previewOf, statusBar, buildFeed, visibleEvents, appName, 
 import { walletName, NOTES, withNotePeople } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { placePictures, sizedFigure } from './feed.mjs';
-import { groupFeed, groupPlanned, fillList, moreButton, isWallet, legacyStart, adoptRows, groupsSig } from './feed.mjs';
+import { groupFeed, groupPlanned, fillList, moreButton, isWallet, legacyStart, adoptRows, sigTag, groupsSig } from './feed.mjs';
 
 import { loadSites, sitesList, sitesState, retrySites, onSites } from './sites-store.mjs';
 import { CONTRACT_BLOCK } from './contracts.mjs';
@@ -193,6 +193,13 @@ export function byFilter(groups, filter, media) {
   if (filter === 'pictures') return groups.filter((g) => hasPicture(g, media));
   return groups;
 }
+/** How many of `rows` a first draw holds: `k`, and the rest of a folded run it ends in (its button counts them); all without `k`. */
+export function firstCut(rows, k) {
+  if (!(k > 0) || k >= rows.length) return rows.length;
+  const grey = (r) => r.kind === 'tx' && !r.said;
+  while (k < rows.length && grey(rows[k]) && grey(rows[k - 1]) && rows[k].app === rows[k - 1].app) k++;
+  return k;
+}
 export function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null, merge = false, view = null, filter = null) {
   // merge: several people doing the same thing show once (home and app pages; never a profile)
   let groups = merge ? groupPlanned(groupFeed(items, c.apps), c.apps) : groupFeed(items, c.apps);
@@ -206,7 +213,7 @@ export function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null
   const start = legacyStart(items, groups, pageNo);
   const slice = groups.slice(start, start + n);
   if (merge) placePictures(slice, groups, c.media);
-  const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), slice, c.apps, c.media, c.names, c.now, { view });
+  const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), slice.slice(0, firstCut(slice, c.state?.firstRows)), c.apps, c.media, c.names, c.now, { view });
   if (merge) {
     // A lazy picture can make two neighbours equal: home.mjs asks regroup() after each one
     // resolves and redraws when the grouping changed (place() keeps the unaffected rows).
@@ -214,6 +221,8 @@ export function itemsList(doc, items, c, emptyText, key, pageNo = 1, base = null
     ol.regroup = (media) => groupsSig(byFilter(merge ? groupPlanned(groupFeed(items, c.apps), c.apps) : groupFeed(items, c.apps), filter, media));
   }
   const back = start > 0 && base ? h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${pageNo} of the old list · `, link(doc, base, 'back to newest', 'q')) : null;
+  // a page's very first draw (home.mjs start): the first screen's rows; the whole list is drawn in the next frame
+  if (firstCut(slice, c.state?.firstRows) < slice.length) return [back, ol];
   const left = groups.length - start - n;
   // the loaded rows ran out: the next older page this app or wallet needs, fetched on this click
   const older = left <= 0 && hasOlder ? olderButton() : null;
@@ -255,12 +264,13 @@ export function viewSig(node) {
 }
 // one traversal into one array, joined once by viewSig (a join per level made the signature quadratic)
 function sigParts(node, out) {
-  for (const k of Array.from(node.childNodes || [])) {
+  for (const k of node.childNodes || []) {
     if (k == null) continue;
     if (k.tagName === undefined) { out.push(`"${k.data ?? k.textContent ?? ''}`); continue; }
-    const attrs = k.attributes ? Array.from(k.attributes).map((a) => [a.name, a.value]) : Object.entries(k.attrs || {});
-    out.push(`<${k.tagName}.${k.className || ''}${attrs.filter(([n]) => n !== 'class').map(([n, v]) => ` ${n}=${v}`).join('')}>`);
-    if (k.getAttribute?.('data-time') == null) sigParts(k, out);
+    out.push(sigTag(k));
+    // a feed row was read once already, when fillList built it
+    if (k.rowSig !== undefined) out.push(k.rowSig);
+    else if (k.getAttribute?.('data-time') == null) sigParts(k, out);
     out.push('>');
   }
 }
@@ -483,7 +493,8 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
     h(doc, 'ul', { class: 'top-list' }, ...forms.map((f) => h(doc, 'li', { class: 'top-row' },
       h(doc, 'span', { class: 'form' }, f.text), h(doc, 'span', { class: 'count label' }, `${f.n} this week`))))));
   // top users get the full width (one line per person at 1280), under the feed and the side column
-  const top = d.people || (sideNotes && NOTES.people().length) ? topUsersBox(doc, c, addr, d.feed) : null;
+  // (below the first screen: the page's very first draw leaves them to the next frame, with the rest of the rows)
+  const top = c.state.firstRows ? null : d.people || (sideNotes && NOTES.people().length) ? topUsersBox(doc, c, addr, d.feed) : null;
   const pics = []; const seen = new Set();
   for (const e of d.feed) {
     if (pics.length >= 9) break;

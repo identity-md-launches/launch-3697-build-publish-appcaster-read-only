@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26637798, 2026-12-15 19:28 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26638277, 2026-12-15 21:04 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -127,6 +127,18 @@ Six findings from the independent review, each reproduced in code first, then fi
 - `npm test`: the 208 earlier tests passed before the new file was added. `tests/review-three.test.mjs` (4 tests) passed: site-row acceptance, linear signature, the in-flight box, and the original's address.
 - **Not run: browser checks and the design probe.** Playwright's Chromium could not start on this machine (`libglib-2.0.so.0` is missing, and system libraries cannot be installed here). So nothing was rendered or measured this round at 1280 or 390, with or without a wallet: first-row times on cold app links, the focus ring on screen, the 7 s delayed picture, the popup address of the corner button, and `taste.mjs`. These findings are covered by code reading and the unit tests above.
 - Better Interface review this round covered only the changed areas: accessibility (focus visibility on chips), UI (loading states, picture boxes) and layout (row body order). No new findings beyond the reviewer's.
+
+## Review round 4 (15 dec, revision)
+
+Two high findings and one advisory. All three were reproduced in Chromium on the previous export, fixed, and checked again on this one. Numbers are in [docs/validation.md](docs/validation.md).
+
+- **Slow pictures** (`fillMint`, `site/mint-picture.mjs`): the 8 s wait now only moves on to the next source. The last source (a cached picture has only one) keeps its request and its frame until it answers, and the picture fades in there. When every source failed, the mint's text stands in the same frame at the same size (`.pic.failed`). A picture that was replaced can no longer restyle the figure with a late load, error or timer (`fig.mintImg`).
+- **First rows on an app link** (`start`, `site/home.mjs`; `rowSig`, `site/feed.mjs`; `viewSig`, `site/views.mjs`): a row's signature is collected once and joined once, and the page's signature reuses it. The catalogue, the app's file, the page code and the kept live read are asked for together. The first draw holds the first 8 rows (`FIRST_ROWS`); the rest of the list and "top users" follow in the next frame.
+- **Opened wallet lists** ("3 more wallets") sit above the bar, as "show each" already did (`groupItem0`, `site/feed.mjs`).
+
+Checks run: `npm run build` (2,744 files), `npm run typecheck`, `npm test` (218 pass), browser checks at 1280 and 390 px with and without a stub wallet, and the design probe (15 of 16; `casing` fails on the upper-case side box titles, as before). Round 3 could not start a browser; this round could.
+
+Limit: an app link that uses a helper contract's address opens the right app, but the browser console shows one 404 for that address's file. Links inside appcaster use the app's own address.
 
 ## Known limits
 

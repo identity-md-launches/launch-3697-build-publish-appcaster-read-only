@@ -1024,6 +1024,9 @@ dialog.picture img { min-width: min(80vw, 480px); }
 .item .pic.loading, .pic.loading { min-height: 0; }
 .item .pic.unsized, .item .pic.mint-pic.unsized { aspect-ratio: 1 / 1; }
 .item .pic.unsized img, .item .pic.mint-pic.unsized img { width: 100%; height: 100%; max-height: none; object-fit: contain; }
+/* a picture no source could give: its text in the middle of the frame it had, so the row keeps its height */
+.item .pic.mint-pic.failed { display: grid; align-content: center; justify-items: center; box-sizing: border-box; padding: 16px; overflow: visible; background: var(--wish); }
+.pic.failed p { margin: 0; font: var(--fs-l)/1.4 var(--sans); text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; }
 img.fade { opacity: 0; }
 img.fade.in { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) { img.fade { transition: opacity 150ms ease-out; } }

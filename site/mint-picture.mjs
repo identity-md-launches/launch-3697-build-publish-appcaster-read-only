@@ -120,9 +120,16 @@ function setChildren(node, kids) {
 /** Turn `fig` into the text card in place (keeps its place in the feed). */
 export function toTextCard(fig, text, label) {
   const doc = fig.ownerDocument;
+  fig.mintImg = null; // an earlier picture's late answer no longer belongs to this figure
   fig.className = 'pic textcard'; fig.removeAttribute?.('aria-hidden'); if (fig.style) fig.style.aspectRatio = ''; shown(fig);
   setChildren(fig, [clampText(doc, 'p', null, cleanCardText(text) || cleanCardText(label) || 'no picture')]);
   return fig;
+}
+/** Every source of `fig`'s picture answered with an error: its text, inside the frame the picture had (same size). */
+function toFailedFrame(fig, z, text, label) {
+  fig.mintImg = null;
+  fig.className = `pic mint-pic failed${tallOf(z) ? ' tall' : ''}${z ? '' : ' unsized'}`; shown(fig);
+  setChildren(fig, [clampText(fig.ownerDocument, 'p', null, cleanCardText(text) || cleanCardText(label) || 'no picture')]);
 }
 
 export const GATEWAY_WAIT_MS = 8000;
@@ -131,8 +138,8 @@ export const PICTURE_WAIT_MS = 5000;
 /**
  * Hide `fig` when it is still an empty, unsized box PICTURE_WAIT_MS after it came into view. A figure whose picture
  * request is in flight (it holds an <img>), or whose box already has its stored size, keeps its reserved space for as
- * long as the request runs: only an answer ends it (the picture fades in; a failed one becomes the text card, or the
- * figure is removed by its error handler).
+ * long as the request runs: only an answer ends it (the picture fades in; a failed one leaves its text in the same
+ * frame, or the figure is removed by its error handler).
  */
 export function hideIfSlow(fig, waitMs = PICTURE_WAIT_MS) {
   if (fig.slowTimer || typeof globalThis.setTimeout !== 'function') return;
@@ -150,8 +157,9 @@ function shown(fig) { if (fig.slow) { fig.slow = false; fig.removeAttribute?.('h
 /**
  * Fill `fig` with a mint's picture: the whole image in its own shape (never cropped), on a grey
  * placeholder while it loads. IPFS pictures are tried through imd-ipfs.xyz first, then other
- * gateways (each gets GATEWAY_WAIT_MS once it is on screen). Only when every source failed, or
- * there is no valid image at all, does the figure become the text card.
+ * gateways (each but the last gets GATEWAY_WAIT_MS once it is on screen). The last one keeps its request and its
+ * frame for as long as it runs: no timer ends it. When every source answered with an error the frame stays, at the
+ * same size, with the mint's text in it; only a mint with no valid image address at all is the small text card.
  * m: {src, text} from media.json or live.mjs mintMedia. Returns true when an <img> was placed.
  */
 export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_WAIT_MS, app = null } = {}) {
@@ -170,10 +178,12 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   img.setAttribute('decoding', 'async');
   img.setAttribute('referrerpolicy', 'no-referrer');
   let at = 0; let timer = null; let seen = false; let done = false;
+  fig.mintImg = img; // the picture this figure shows; a replaced one's late load, error or timer changes nothing
+  const mine = () => fig.mintImg === img;
   const T = globalThis.setTimeout; const C = globalThis.clearTimeout;
   const arm = () => {
-    // every candidate gets the wait, the last one too: its timeout ends the list (text card)
-    if (typeof T !== 'function' || at >= list.length || done) return;
+    // a candidate with another one after it gets the wait; the last one's request runs until it answers
+    if (typeof T !== 'function' || at >= list.length - 1 || done) return;
     if (timer) C(timer);
     const was = at;
     timer = T(() => { if (!done && at === was && !(img.complete && img.naturalWidth)) next(); }, waitMs);
@@ -181,14 +191,15 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   const next = () => {
     if (done) return;
     if (timer) { C(timer); timer = null; }
+    if (!mine()) { done = true; return; }
     at++;
-    if (at >= list.length) { done = true; toTextCard(fig, text, label); return; }
+    if (at >= list.length) { done = true; toFailedFrame(fig, z, text, label); return; }
     img.setAttribute('src', list[at]);
     if (seen) arm();
   };
   if (typeof img.addEventListener === 'function') {
     img.addEventListener('error', () => next());
-    img.addEventListener('load', () => { done = true; if (timer) C(timer); fig.className = `pic mint-pic${tallOf(z) ? ' tall' : ''}${z ? '' : ' unsized'}`; img.classList?.add('in'); shown(fig); });
+    img.addEventListener('load', () => { done = true; if (timer) C(timer); if (!mine()) return; fig.className = `pic mint-pic${tallOf(z) ? ' tall' : ''}${z ? '' : ' unsized'}`; img.classList?.add('in'); shown(fig); });
   }
   img.setAttribute('src', list[0]);
   // no stored size: a square frame, before and after the picture loads, so the row never changes height
@@ -244,6 +255,7 @@ function playButton(fig, src, poster, label) {
     v.muted = true; v.setAttribute('muted', '');
     if (poster) v.setAttribute('poster', poster);
     v.setAttribute('src', src);
+    fig.mintImg = null;
     fig.className = 'pic mint-pic has-video';
     setChildren(fig, [v]);
     try { const p = v.play?.(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch { /* controls remain */ }

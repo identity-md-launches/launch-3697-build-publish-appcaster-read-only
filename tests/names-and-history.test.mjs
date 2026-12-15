@@ -97,7 +97,7 @@ test('ENSIP-15: café.eth normalizes and resolves; invalid and unresolved names 
   await assert.rejects(lookupName('café.eth', { rpcUrl: 'x', fetch: async () => ({ ok: false, status: 502, text: async () => 'down' }) }));
 });
 
-test('the last ipfs gateway also times out into the text card', async () => {
+test('the last ipfs gateway keeps its request and frame while it runs, and its error leaves the text in that frame', async () => {
   const mk = (tag) => {
     const el = { tagName: tag, attrs: {}, kids: [], className: '', listeners: {}, ownerDocument: null,
       setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; },
@@ -113,7 +113,13 @@ test('the last ipfs gateway also times out into the text card', async () => {
   img.listeners.error(); img.listeners.error(); img.listeners.error(); // three gateways fail, the fourth stalls
   assert.match(img.attrs.src, /^https:\/\/w3s\.link\//);
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal(fig.className, 'pic textcard');
+  assert.equal(fig.className, 'pic mint-pic loading unsized');
+  assert.equal(fig.kids[0], img);
+  img.listeners.error();
+  assert.equal(fig.className, 'pic mint-pic failed unsized');
+  assert.equal(fig.kids[0].tagName, 'p');
+  img.listeners.load(); // a late answer of the discarded picture changes nothing
+  assert.equal(fig.className, 'pic mint-pic failed unsized');
 });
 
 // ---- revision 3 findings

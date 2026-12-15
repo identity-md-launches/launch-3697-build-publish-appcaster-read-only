@@ -1,8 +1,8 @@
 {
  "fromBlock": 26130075,
- "toBlock": 26637798,
- "blockHash": "0xad8ae6a58e136ea027ff7886304ac88f8797545a647329544b6f85694619d8b8",
- "toTime": 1797362903,
+ "toBlock": 26638277,
+ "blockHash": "0x604107d8595a7766d79e63a38f20850e1eba144f75b285a713d51da35872c42a",
+ "toTime": 1797368663,
  "scanned": [
   "0x512c9c2f5705fa0f049df5f47192f38edc1afa54",
   "0x23356e4960e00314949049ecf4651bd284294639",
@@ -281,6 +281,70 @@
   "0x0629c60759a8b876de2b4596b58284b36510013c"
  ],
  "events": [
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26638209,
+   "logIndex": 468,
+   "tx": "0x9f0a459c1e3c86f53204e584d5839a3b0cb93b66e61ba2b010819f4b41337a09",
+   "time": 1797367835,
+   "event": "Elfed",
+   "args": {
+    "day": "15",
+    "slot": "1",
+    "wallet": "0x0c375773c952c53dac01ccfd60b263281d209e87",
+    "tokenId": "104",
+    "word": "dorianyates",
+    "paid": "100000000000000000"
+   },
+   "person": "0x0c375773c952c53dac01ccfd60b263281d209e87",
+   "tokenId": "104"
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26638209,
+   "logIndex": 467,
+   "tx": "0x9f0a459c1e3c86f53204e584d5839a3b0cb93b66e61ba2b010819f4b41337a09",
+   "time": 1797367835,
+   "event": "Transfer",
+   "args": {
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0x0c375773c952c53dac01ccfd60b263281d209e87",
+    "tokenId": "104"
+   },
+   "person": "0x0c375773c952c53dac01ccfd60b263281d209e87",
+   "tokenId": "104"
+  },
+  {
+   "app": "0xf0457dd0cf526686190e4f057ba19db14d34a0cc",
+   "block": 26637972,
+   "logIndex": 57,
+   "tx": "0xd99801b4a20a28b8ff3664f6dd89ced57d1662522be0e665ec80b9cee7e54b02",
+   "time": 1797364991,
+   "event": "SwapFee",
+   "args": {
+    "buy": false,
+    "trader": "0xd725858691faf4f083929945793a97b399b1bd81",
+    "poolImd": "315639064443975188",
+    "fee": "9469171933319255",
+    "stamp": "0"
+   },
+   "person": "0xd725858691faf4f083929945793a97b399b1bd81",
+   "tokenId": null
+  },
+  {
+   "app": "0xf0457dd0cf526686190e4f057ba19db14d34a0cc",
+   "block": 26637972,
+   "logIndex": 56,
+   "tx": "0xd99801b4a20a28b8ff3664f6dd89ced57d1662522be0e665ec80b9cee7e54b02",
+   "time": 1797364991,
+   "event": "Accrued",
+   "args": {
+    "day": "20802",
+    "amount": "9469171933319255"
+   },
+   "person": "0xf0457dd0cf526686190e4f057ba19db14d34a0cc",
+   "tokenId": null
+  },
   {
    "app": "0x22fded8abce0d93979ebb2a04cfc37c110abe0cc",
    "block": 26635645,

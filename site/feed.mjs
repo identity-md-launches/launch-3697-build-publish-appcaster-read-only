@@ -762,7 +762,9 @@ function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
     w ? clampText(doc, 'p', 'wish-card', w.text) : null,
     // a wish's receipt card repeats the wish: only a real picture of it is shown
     thumb ? null : (mintPics(doc, it, apps, media, w ? { ...ctx, picturesOnly: true } : ctx) || resultFigure(doc, it, name)),
-    quietLinks(doc, site, name, it.tx, it.who === 'swarm' ? it.request : null), list);
+    // the opened list of wallets is the row's body too: above the bar, as in mergedItem
+    list,
+    quietLinks(doc, site, name, it.tx, it.who === 'swarm' ? it.request : null));
 }
 
 /**
@@ -1086,17 +1088,28 @@ export function fillList(doc, ol, list, apps, media, names, now, opts = {}) {
  * is built: the inside of a picture (the lazy loader fills it), a wallet's label (ENS names
  * replace the short address in place) and "x ago" (it ages in place).
  */
-export function rowSig(node, out = []) {
-  for (const k of Array.from(node?.childNodes || [])) {
+export function rowSig(node) {
+  const out = [];
+  rowParts(node, out);
+  return out.join('');
+}
+/** One element's tag, class and other attributes as text (rowSig and views.mjs viewSig). */
+export function sigTag(k) {
+  let s = `<${k.tagName}.${k.className || ''}`;
+  if (k.attributes) { for (const a of k.attributes) if (a.name !== 'class') s += ` ${a.name}=${a.value}`; }
+  else for (const [n, v] of Object.entries(k.attrs || {})) if (n !== 'class') s += ` ${n}=${v}`;
+  return `${s}>`;
+}
+// one traversal into one array, joined once by rowSig (a join per level made the signature quadratic)
+function rowParts(node, out) {
+  for (const k of node?.childNodes || []) {
     if (k == null) continue;
     if (k.tagName === undefined) { out.push(`"${k.data ?? k.textContent ?? ''}`); continue; }
     if (/^figure$/i.test(k.tagName)) { out.push('<figure>'); continue; }
-    const attrs = k.attributes ? Array.from(k.attributes).map((a) => [a.name, a.value]) : Object.entries(k.attrs || {});
-    out.push(`<${k.tagName}.${k.className || ''}${attrs.filter(([n]) => n !== 'class').map(([n, v]) => ` ${n}=${v}`).join('')}>`);
-    if (k.getAttribute?.('data-time') == null && k.getAttribute?.('data-wallet') == null) rowSig(k, out);
+    out.push(sigTag(k));
+    if (k.getAttribute?.('data-time') == null && k.getAttribute?.('data-wallet') == null) rowParts(k, out);
     out.push('>');
   }
-  return out.join('');
 }
 
 function rowUnits(scope) {

@@ -1514,6 +1514,8 @@ export function picOpeners(root, win = globalThis) {
   if (typeof MO === 'function') new MO(() => { if (!t) t = win.setTimeout(() => { t = null; add(); }, 50); }).observe(root, { childList: true, subtree: true });
   add();
 }
+/** How many rows an app link draws first; the others are added in the next frame (start). */
+export const FIRST_ROWS = 8;
 export async function start(root, win = globalThis) {
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   const cur = () => ((win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : ns);
@@ -1607,9 +1609,10 @@ export async function start(root, win = globalThis) {
     try { root.querySelector?.('ol.items > li[data-key] a, ol.items > li[data-key] button')?.focus?.({ preventScroll: true }); } catch { /* focus stays */ }
   };
   let viewsFlight = null;
-  let walletOpts = null;
+  // the wallet checks belong to the people, app and profile pages: their module loads with those pages, not home
+  const walletOpts = win.fetch ? { fetch: win.fetch.bind(win) } : {};
   const loadViews = () => (viewsFlight ||= import('./views.mjs').then((m) => {
-    import('./wallets.mjs').then((w) => w.setWalletOptions(walletOpts || {})).catch(() => {});
+    import('./wallets.mjs').then((w) => w.setWalletOptions(walletOpts)).catch(() => {});
     return m;
   }, (e) => { viewsFlight = null; throw e; }));
   // ENS lookups (and the 43 KB ens chunk) wait until the visitor does something or opens another page:
@@ -1618,6 +1621,8 @@ export async function start(root, win = globalThis) {
   const engage = () => { if (engaged) return; engaged = true; try { namesOnPage(); } catch { /* names stay as built */ } };
   for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll', 'hashchange']) win.addEventListener?.(ev, engage, { once: true, passive: true });
   const draw = () => { drawPage(); markNav(); namesOnPage(); };
+  // the page code asks for a redraw when it registers: before the first draw that is the first draw's own work
+  const redraw = () => { if (ready || !state.loaded) draw(); };
   const markNav = () => {
     const hsh = String(win.location?.hash || '');
     const cur = /^#\/apps/.test(hsh) ? 'apps' : /^#\/(people|profile)/.test(hsh) ? 'people' : isHome() ? 'feed' : null;
@@ -1857,8 +1862,10 @@ export async function start(root, win = globalThis) {
       // transaction lookups (sender and recipient), so a return visit does not ask the node again
       txInfo: state.txInfo instanceof Map ? [...state.txInfo].slice(-4000) : [], at: clock() });
   }
+  // asked for at once, beside the page's files: opening the database is never in the way of the first rows
+  const keptFlight = idb(win, 'get');
   async function restoreLive() {
-    const kept = await idb(win, 'get');
+    const kept = await keptFlight;
     if (!kept || kept.key !== snapKey() || num(kept.liveTo) == null || !Array.isArray(kept.events)) return false;
     newerEvents = mergeEvents(newerEvents, kept.events.filter((e) => e && num(e.block) != null && num(e.block) > state.snapTo));
     if (kept.apps && typeof kept.apps === 'object') newerApps = { ...kept.apps, ...newerApps };
@@ -2008,7 +2015,7 @@ export async function start(root, win = globalThis) {
   };
   hook('route', draw);
   hook('live', () => { if (state.loaded && !liveTried) refresh(); });
-  ns.state = state; ns.refresh = refresh; ns.renderHome = renderHome; ns.redraw = draw; ns.namesSoon = () => namesOnPage();
+  ns.state = state; ns.refresh = refresh; ns.renderHome = renderHome; ns.redraw = redraw; ns.namesSoon = () => namesOnPage();
 
   // The home page reads data/catalogue.json and data/home.json only (scripts/split.mjs); other
   // pages read their own file when they open. Nothing reads events.json any more.
@@ -2016,14 +2023,23 @@ export async function start(root, win = globalThis) {
   // as soon as the catalogue says which app a contract belongs to
   // home.json carries the catalogue (written.json already laid over), so the home page reads that one file
   let cat = null;
-  if (isHome()) {
+  // every other page needs the catalogue, its own file and the page code: all are asked for now, side by side, so the
+  // page is drawn once, when they are there (a chunk that fails here is asked again by the first draw)
+  const direct = !isHome();
+  const catFlight = direct ? getJson(['./data/catalogue.json']) : null;
+  // an app link names its file (data/app/{address}.json); a helper contract's address has none, and its app's file is
+  // read below, once the catalogue says which app that is
+  const appLink = direct ? /^#\/app\/(0x[0-9a-f]{40})/.exec(String(win.location?.hash || '').toLowerCase())?.[1] : null;
+  const appFlight = appLink ? getData(`app/${appLink}.json`) : null;
+  const codeFlight = direct && typeof cur().route !== 'function' ? loadViews().catch(() => null) : null;
+  if (!direct) {
     // the first draw waits for home.json only: its own first-screen site and swarm rows (swarmFirst) stand in
     // until data/swarm-feed.json is read
     const d0 = (await Promise.all([getData('home.json'), knownFlight]))[0];
     cat = d0?.catalogue || null;
     if (!Array.isArray(state.swarmRows) && Array.isArray(d0?.swarmFirst)) state.swarmRows = d0.swarmFirst;
   }
-  else await knownFlight;
+  else cat = (await Promise.all([catFlight, knownFlight]))[0];
   if (!cat) cat = await getJson(['./data/catalogue.json']);
   catalogueLoaded = Boolean(cat?.apps && typeof cat.apps === 'object' && !Array.isArray(cat.apps));
   catalogue = catalogueLoaded ? cat.apps : {};
@@ -2032,11 +2048,13 @@ export async function start(root, win = globalThis) {
   state.abiList = Object.keys(catalogue).filter((k) => catalogue[k]?.abi);
   if (Array.isArray(cat?.jobWallets)) jobWallets = new Set(cat.jobWallets.map((w) => String(w).toLowerCase()));
   ordersCut = num(cat?.ordersTo);
-  rebuild();
-  await loadRoute(routeFile().rel);
+  // only an app's own address has a file: with it read, nothing has to be worked out first to find the app
+  const own = catalogueLoaded && await appFlight ? `app/${appLink}.json` : null;
+  if (!own) rebuild();
+  await Promise.all([loadRoute(own || routeFile().rel), codeFlight]);
   if (!state.loaded) await loadRoute('home.json');
-  if (!state.loaded) state.historyError = true;
-  rebuild();
+  // loadRoute already rebuilt the feed from the file it read
+  if (!state.loaded) { state.historyError = true; rebuild(); }
   state.history = Promise.resolve(state.loaded);
   // a return visit continues from the last block read (IndexedDB), before the first draw; then the top of the
   // feed holds placeholder rows until the newest day is read, unless what is kept is minutes old
@@ -2046,8 +2064,12 @@ export async function start(root, win = globalThis) {
   // no placeholder rows: the build's rows are drawn at once and newer ones wait behind "N new · show"
   updateStatus();
   ready = true;
-  if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = draw; o.renderHome = renderHome; o.namesSoon = ns.namesSoon; }
+  if (cur() !== ns) { const o = cur(); o.state = state; o.refresh = refresh; o.redraw = redraw; o.renderHome = renderHome; o.namesSoon = ns.namesSoon; }
+  // an app link's first draw holds the rows of the first screen; the rest of the list follows in the next frame
+  const short = Boolean(appLink) && !/[?&]tx=/.test(String(win.location?.hash || '')) && typeof win.requestAnimationFrame === 'function';
+  if (short) state.firstRows = FIRST_ROWS;
   draw();
+  if (short) win.requestAnimationFrame(() => win.setTimeout(() => { state.firstRows = null; draw(); }, 0));
   // Age the visible "x ago" labels in place (no redraw, focus untouched), every 15 s and
   // whenever the page becomes visible again.
   const tick = () => { state.now = clock(); updateTimes(root, state.now); updateStatus(); if (win.document) footStatus(win.document, state.status, refresh); };
@@ -2064,8 +2086,6 @@ export async function start(root, win = globalThis) {
   // 'reading' (catching up), 'paused' (window budget used), 'partial' (a read failed),
   // 'live' (read up to the chain head), 'error' (the snapshot itself failed).
   const fetchOpt = win.fetch ? { fetch: win.fetch.bind(win) } : {};
-  // the wallet checks belong to the people, app and profile pages: their module loads with those pages, not home
-  walletOpts = fetchOpt;
   let ordersMod = null; let ordersBusy = false;
   const ordersRedraw = () => { if (ready) draw(); };
   const catchUpOrders = async () => {

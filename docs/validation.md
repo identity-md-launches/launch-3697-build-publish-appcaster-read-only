@@ -207,3 +207,34 @@ Better Interface review of this pass:
 - Colors: the existing tokens. The header line is #2A2A2A, the strip's card line. The probe's contrast check passes.
 - UI: no new controls. "app ↗" is gone from app pages, where "open site" already does the job.
 - Not done: no screen reader was used. The two-panel draft case and live late batches were not opened in a browser.
+
+## Review round 4, revision (2026-12-15)
+
+Run on the final build (block 26638277).
+
+- `npm run build`: passes, 2,744 files in dist (limit 4,000). `npm run typecheck`: passes. `npm test`: 218 tests, all pass; six are new, in `tests/review-four.test.mjs`. The test that expected the last gateway to time out into the text card now expects it to keep its frame.
+- Browser: Playwright with Chromium headless shell 1243, `dist/` served on this machine, at 1280×900 and 390×844. The scripts were in `test/scratch/` and are not delivered. "Previous" is the export the review reported on.
+
+| finding | previous export | this export |
+| --- | --- | --- |
+| IMD Daily #54 picture held for 11 s, then sent (1280) | 799.6 px, at 8.3 s a 110 px text card without an image, 101.6 px after the answer | 799.6 px at 0.1, 5.3, 8.3 and 10.5 s; at 12.5 s the picture is in it, 799.6 px |
+| the same at 390 | 480.3 px, then 194, then 124.8 | 480.3 px throughout, then the picture |
+| the same file answering 404 | a 110 px / 194 px card | the mint's text in a 799.6 px / 480.3 px frame |
+| "3 more wallets" opened (1280 / 390) | list starts 8 px below the bar | list ends 12 px above the bar; the pressed words do not move |
+| first rows, cold `#/app/0xa6c8…8376`, no slowdown (1280 / 390) | 275 to 341 ms / 251 to 330 ms | 121 to 149 ms / 110 to 128 ms |
+| the same, CPU slowed 4× | 890 to 1,413 ms / 895 to 1,946 ms | 562 to 649 ms / 507 to 742 ms |
+
+The reviewer's machine measured 923 to 2,066 ms, which is about what the previous export gives here at 4×, so that row is the one to compare. Every run used a new browser context. Cold first rows on the feed itself are unchanged (783 to 1,042 ms at 4×, before 753 to 1,154).
+
+- Twelve addresses opened cold (feed, a filter, apps, people, builders, a profile, a site, two small apps, a helper contract, an unknown address, a transaction link) settled to the same text in the previous export and a build of the new code on the same data, at both widths. The app page keeps its first row's element through the second draw.
+- With the live chain, with and without a stub wallet: 50 feed rows, every bubble and right button within 0.6 px of the card's content edges; opening and closing the first thread moved its bubble 0 px; "3 new · show" is 32 px tall; no page errors, no sideways overflow. Only `eth_accounts` was asked of the wallet before an action.
+- Probe (`taste.mjs`): 15 of 16. `casing` fails at 1440 on the side box titles and the site name "IMD PICKS", as before. The 390 screenshot shows the header, the app strip with "open ↗", the filters and the first rows.
+
+Better Interface review of the changed parts:
+
+- layout: a picture's frame no longer changes height when its source is slow or fails (`site/mint-picture.mjs`, `site/style.css` `.pic.failed`). Opened lists are above the bar.
+- UI: one state for "still loading" (grey frame) and one for "failed" (text in the frame).
+- accessibility: the failed frame holds real text, and a long text keeps its "more" button. No focus changes.
+- writing, typography, colors: no new words, sizes or colours. The failed frame uses the text card's own.
+
+Not checked: the original reviewer's machine, WebKit, a real phone, a screen reader, a real post with a funded wallet, and the hosted page. The "Hosted" row and appcaster.imd.site come from the publisher.

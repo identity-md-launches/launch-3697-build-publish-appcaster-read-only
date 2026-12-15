@@ -70,7 +70,8 @@ Taken from `site/style.css` (section "fix pass (15 dec)") and `rowBarOf` / `actI
 
 ## Pictures while they load
 
-- A picture's figure has its final size before the image loads (its stored size, else a square). While the image request is in flight the box stays at that size however long it takes; only an answer changes it: the picture fades in over 150 ms, or a failed request becomes the text card (mint pictures) or removes the figure (result and screenshot figures). Only an empty, unsized placeholder with no request begun is hidden after 5 s (`hideIfSlow`, `site/mint-picture.mjs`).
+- A picture's figure has its final size before the image loads (its stored size, else a square). While the image request is in flight the box stays at that size however long it takes; only an answer changes it: the picture fades in over 150 ms, or a failed request leaves the mint's text centred in the same frame (`.pic.failed`: `--wish` background, 16 px padding, 20 px sans, the frame's size unchanged) or removes the figure (result and screenshot figures). The small text card (`.pic.textcard`) is only for a mint with no image address. Only an empty, unsized placeholder with no request begun is hidden after 5 s (`hideIfSlow`, `site/mint-picture.mjs`).
 - Update-row thumbnails (64 × 64, lazy, empty alt) go through the shared `img` helper, so they fade in like a grouped door row's thumbnail.
-- A grouped row's "show each" list is part of the row body: it sits under the time line and any picture, above the bar.
+- A row's opened list ("show each", "3 more wallets") is part of the row body: it sits under the time line and any picture, above the bar.
+- An app link opened cold draws its head, side boxes and first 8 rows, then the remaining rows and "top users" in the next frame, below the first screen. Rows already drawn are kept.
 
