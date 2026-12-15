@@ -22,7 +22,7 @@ What `site/style.css`, `site/index.html` and `site/*.mjs` implement. Square corn
 - **Placeholder row**: 94 px, two grey bars, hidden from screen readers. **Gap row**: one line, "reading the last 6 days…".
 - **Marks**: a 20 px icon, or a black tile whose letter is drawn by CSS (`data-l`), so it is never copied or read aloud.
 - **List row** (apps, sites): 96 x 60 screenshot when there is one, name, one line, a count only when there is one. Full width, no side column.
-- **Chips, tabs**: filters are buttons with `aria-pressed`, views are links with `aria-current`.
+- **Chips, tabs**: filters are buttons with `aria-pressed`, views are links with `aria-current`. The feed and app-page filter strips are one line that scrolls sideways; each scrollport keeps 4 px of padding on every side (12 px at the sides under 680 px), offset by negative margins, so a chip's 2 px focus outline at 2 px offset is drawn whole.
 - **Footer**: how fresh the page is, in words; "try again" beside it after a failed read.
 
 ## Responsive
@@ -64,6 +64,13 @@ Taken from `site/style.css` (section "fix pass (15 dec)") and `rowBarOf` / `actI
 - A spacer pushes "tx ↗" and the button to the right: 12 px between them, and the button's right edge is on the card's content edge. The button (`.out-btn`) is 32 px tall with a 1 px ink border and 10 px side padding.
 - On an app's own page rows have no "app ↗" (the page has "open site" at its top); "tx ↗" sits at the right edge (`.app-view .bar .out-btn[data-out="app"]`).
 - **New rows**: `.new-line` above the first row holds `.new-btn` ("3 new · show"): the cards' width, 32 px tall, mono 13 px weight 600, light blue with a 1 px ink border.
-- **Original picture button** (`.pic-open`): a 28 px white square with a 1 px ink border, 10 px in from the picture's top right, holding a 16 px icon. It opens `data-full` (the original file) when the row shows a cached copy; an on-chain `data:` original opens as a `blob:` address of the same bytes.
+- **Original picture button** (`.pic-open`): a 28 px white square with a 1 px ink border, 10 px in from the picture's top right, holding a 16 px icon. It opens `data-full` (the original file) when the row shows a cached copy; an on-chain `data:` original opens as a `blob:` address of the same bytes. The original's address is recorded at build beside each cached copy (`img` in `site/media.json`, `scripts/originals.mjs`); a copy without one marks its picture `data-full-pending` and the button opens nothing until the live token read answers.
 - **Cards**: `.item` rows have a 1 px ink border. Swarm, site and work rows keep a 3 px #BFE3FF left edge.
 - **Keeping a row in place** (`#keep-room`): when a closing thread, reply box or note box would make the page shorter than the reader's scroll position, an empty block is added at the end of the body, so the row keeps its place on screen. The block shrinks as the reader scrolls back up and is reset on a page change.
+
+## Pictures while they load
+
+- A picture's figure has its final size before the image loads (its stored size, else a square). While the image request is in flight the box stays at that size however long it takes; only an answer changes it: the picture fades in over 150 ms, or a failed request becomes the text card (mint pictures) or removes the figure (result and screenshot figures). Only an empty, unsized placeholder with no request begun is hidden after 5 s (`hideIfSlow`, `site/mint-picture.mjs`).
+- Update-row thumbnails (64 × 64, lazy, empty alt) go through the shared `img` helper, so they fade in like a grouped door row's thumbnail.
+- A grouped row's "show each" list is part of the row body: it sits under the time line and any picture, above the bar.
+

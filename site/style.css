@@ -1037,3 +1037,11 @@ a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, 
   outline: 2px solid #000; outline-offset: 2px; }
 .top a:focus-visible, .top button:focus-visible, .strip a:focus-visible, .strip button:focus-visible, .skip:focus-visible { outline-color: #fff; }
 .skip:focus-visible { outline-color: #000; }
+
+/* the filter strips keep 4 px of drawable space inside their scrollport on every side, so a chip's 2 px focus
+   outline at 2 px offset is never clipped; the negative margins keep the strip where it was */
+.feed > .chips { padding: 4px; margin: -4px -4px 12px; scroll-padding: 0 4px; }
+.view .col-main > .chips { padding: 4px; margin: 8px -4px 8px; scroll-padding: 0 4px; }
+@media (max-width: 680px) {
+  .feed > .chips { padding: 4px 12px; margin: -4px 0 8px; scroll-padding: 0 12px; }
+}

@@ -19,6 +19,7 @@ export const STEPS = [
   ['results'], // the picture each delivery made
   ['result-ids'],
   ['token-images'], // the current picture of tokens whose picture changes
+  ['originals', ...rpc], // each cached picture's original image address (the corner button opens that file)
   ['intake', ...rpc], // jobs ordered through the Intake contract
   ['contracts', ...rpc], // addresses that are contracts, never people
   ['senders'], // who really acted, and ENS names

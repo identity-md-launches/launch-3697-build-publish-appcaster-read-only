@@ -128,15 +128,19 @@ export function toTextCard(fig, text, label) {
 export const GATEWAY_WAIT_MS = 8000;
 /** A row waits this long for its picture; then the empty box goes away, and the picture shows when it does arrive. */
 export const PICTURE_WAIT_MS = 5000;
-/** Hide `fig` when it is still an empty box PICTURE_WAIT_MS after it came into view. */
+/**
+ * Hide `fig` when it is still an empty, unsized box PICTURE_WAIT_MS after it came into view. A figure whose picture
+ * request is in flight (it holds an <img>), or whose box already has its stored size, keeps its reserved space for as
+ * long as the request runs: only an answer ends it (the picture fades in; a failed one becomes the text card, or the
+ * figure is removed by its error handler).
+ */
 export function hideIfSlow(fig, waitMs = PICTURE_WAIT_MS) {
   if (fig.slowTimer || typeof globalThis.setTimeout !== 'function') return;
+  if (fig.querySelector?.('img') || /\bsized\b/.test(String(fig.className))) return;
   fig.slowTimer = globalThis.setTimeout(() => {
     fig.slowTimer = null;
     if (!/\b(?:placeholder|loading|waiting)\b/.test(String(fig.className))) return;
-    const im = fig.querySelector?.('img');
-    if (im?.complete && im.naturalWidth) return;
-    im?.setAttribute('loading', 'eager'); // a hidden lazy picture would never load
+    if (fig.querySelector?.('img') || /\bsized\b/.test(String(fig.className))) return; // a request began meanwhile
     fig.setAttribute('hidden', ''); fig.slow = true;
   }, waitMs);
   fig.slowTimer?.unref?.();
@@ -193,6 +197,8 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   img.setAttribute('tabindex', '0'); img.setAttribute('role', 'button');
   // the picture itself, for a click (home.mjs openPicture): its own address when the row shows a small copy
   const whole = mintImageSrc(pictureCandidates(m.img || '')[0] || '') || null; if (whole && whole !== list[0]) img.setAttribute('data-full', whole);
+  // a cached copy whose original address the build could not record: its corner button waits for the live read (recheckMint)
+  else if (!whole && /^media\//.test(String(m.src || ''))) img.setAttribute('data-full-pending', '1');
   if (z && fig.style) fig.style.aspectRatio = ratioOf(z);
   const vsrc = m && typeof m === 'object' ? videoSrc(m.video) : null;
   setChildren(fig, vsrc ? [img, playButton(fig, vsrc, list[0], label)] : [img]);

@@ -138,7 +138,7 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
       // the first publication (no screenshot in the feed: the full one loads only on the site's page)
       // its preview (the same artifact the site page shows) as the publication's large screenshot; none: a letter tile
       const pv = shot ? `https://api.imd.fun/artifacts/${shot}` : null;
-      out.push({ ...base, id: `new:${h}`, k: 'new', t: vs[0][1], maker: null, thumb: pv, job: vs[0][0], n: 1 });
+      out.push({ ...base, id: `new:${h}`, k: 'new', t: vs[0][1], maker: null, thumb: pv, job: vs[0][0], n: 1, live: 1 });
       ups = vs.slice(1);
     }
     const byDay = new Map();
@@ -153,7 +153,7 @@ export function addLiveSites(apiRows, meta = {}, builtRows = []) {
         const lj = [...(Array.isArray(r.lj) ? r.lj : []), ...ds.map((v) => v[0])];
         out[i] = { ...r, n: r.n > 0 ? r.n + ds.length : 0, t: Math.max(r.t ?? 0, last[1] ?? 0), job: last[0], icon: r.icon || base.icon, thumb: r.thumb || b0.thumb, bjt, lj, jt: dayTitles(bjt, lj) };
         if (!out[i].icon) delete out[i].icon;
-      } else { const lj = ds.map((v) => v[0]); out.push({ ...base, id, k: 'upd', t: last[1], n: ds.length, thumb: b0.thumb, job: last[0], bjt: [], lj, jt: dayTitles([], lj) }); }
+      } else { const lj = ds.map((v) => v[0]); out.push({ ...base, id, k: 'upd', t: last[1], n: ds.length, thumb: b0.thumb, job: last[0], bjt: [], lj, jt: dayTitles([], lj), live: 1 }); }
     }
   }
   // one visibility for the "new sites" box and Apps → Sites: the hide rule over the built and live sites

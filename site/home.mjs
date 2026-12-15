@@ -655,6 +655,8 @@ const LIVE_IMG = new Map();
  * goes to ctx.onMedia so the feed folds the tokens that now share it into one item.
  */
 export function recheckMint(fig, app, key, m, got, label, ctx = {}) {
+  // the live read answered: the corner button stops waiting (with no address, it opens the copy shown)
+  fig?.querySelector?.('img[data-full-pending]')?.removeAttribute('data-full-pending');
   if (!got || typeof got !== 'object' || !got.src) return false;
   const c = canonImg(got.src);
   const k = `${app}|${c}`;
@@ -814,6 +816,34 @@ export function isNewer(x, cut) {
   const k = cut.ids ? feedId(x) : null;
   return !(k && cut.ids.has(k));
 }
+/**
+ * The site and swarm rows the feed shows, against the versions the visitor accepted (shown: id -> row). The build's rows
+ * are shown as they are; a row only the live sites read made (live), and a day's row that a live job was folded into
+ * since it was accepted (its live jobs, lj, differ), wait behind "N new · show": the accepted version stays in its place
+ * until the press. Never by time: the site snapshot and the chain snapshot have different cutoffs. Without a shown map
+ * (tests, older callers) the rows are compared with the cut by time, as before.
+ */
+export function swarmView(rows, shown, cut) {
+  if (!Array.isArray(rows)) return { rows, fresh: [] };
+  if (!(shown instanceof Map)) {
+    if (!cut) return { rows, fresh: [] };
+    return { rows: rows.filter((r) => !isNewer({ t: r.t, id: `swarm:${r.id}` }, cut)), fresh: rows.filter((r) => isNewer({ t: r.t, id: `swarm:${r.id}` }, cut)) };
+  }
+  const lj = (r) => (Array.isArray(r?.lj) ? r.lj.join(',') : '');
+  const out = []; const fresh = [];
+  for (const r of rows) {
+    if (!r || r.id == null) continue;
+    const was = shown.get(r.id);
+    if (!cut) { shown.set(r.id, r); out.push(r); continue; }
+    if (!was) {
+      if (r.live || lj(r)) { fresh.push(r); continue; }
+      shown.set(r.id, r); out.push(r); continue;
+    }
+    if (lj(r) !== lj(was)) { fresh.push(r); out.push(was); continue; }
+    shown.set(r.id, r); out.push(r);
+  }
+  return { rows: out, fresh };
+}
 export function renderHome(root, opts = {}) {
   const doc = root.ownerDocument;
   const apps = opts.apps && typeof opts.apps === 'object' ? opts.apps : {};
@@ -837,7 +867,8 @@ export function renderHome(root, opts = {}) {
   const cut = opts.cut && num(opts.cut.block) != null ? opts.cut : null;
   const allItems = opts.feedItems || buildFeed(apps, events);
   const items = cut ? allItems.filter((i) => !isNewer(i, cut)) : allItems;
-  const swarmRows = cut && Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => !isNewer({ t: r.t, id: `swarm:${r.id}` }, cut)) : opts.swarmRows;
+  const sv = swarmView(opts.swarmRows, opts.swarmShown, cut);
+  const swarmRows = sv.rows;
   const noteRows = NOTES.groups(null, true); // every note read: the ones past the cut are counted for "N new · show" 
   // a note is in the rows once accepted (the build's, the ones "N new · show" took in, the visitor's own), whatever its block
   const noteNew = (g) => (typeof NOTES.accepted === 'function' ? !NOTES.accepted(g.note) : isNewer(g, cut));
@@ -849,7 +880,7 @@ export function renderHome(root, opts = {}) {
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
   const feed = filterFeed(all, filter, apps, media);
   const freshN = cut ? filterFeed(withNotes(withSwarmRows(groupPlanned(groupFeed(allItems.filter((i) => isNewer(i, cut)), apps), apps),
-    Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => isNewer({ t: r.t, id: `swarm:${r.id}` }, cut)) : [], apps), noteRows.filter(noteNew)), filter, apps, media).length
+    sv.fresh, apps), noteRows.filter(noteNew)), filter, apps, media).length
     // a like or a hide read after the first draw changes a count on a row: it waits behind the same line, even alone
     + (Number(NOTES.pendingActs?.()) || 0) : 0;
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
@@ -1476,7 +1507,8 @@ export function picOpeners(root, win = globalThis) {
     }
   };
   // the address is read at the moment of the click: a cached copy may have been replaced meanwhile
-  root.addEventListener('click', (e) => { const a = e.target?.closest?.('.pic-open'); if (!a) return; e.stopPropagation(); const u = origOpen(a.parentElement?.querySelector('img')); if (u) a.href = u; else e.preventDefault(); }, true);
+  // while the original's address is still being read (no address recorded at build), the button opens nothing yet
+  root.addEventListener('click', (e) => { const a = e.target?.closest?.('.pic-open'); if (!a) return; e.stopPropagation(); const im = a.parentElement?.querySelector('img'); if (im?.hasAttribute('data-full-pending')) { e.preventDefault(); return; } const u = origOpen(im); if (u) a.href = u; else e.preventDefault(); }, true);
   let t = null;
   const MO = win.MutationObserver;
   if (typeof MO === 'function') new MO(() => { if (!t) t = win.setTimeout(() => { t = null; add(); }, 50); }).observe(root, { childList: true, subtree: true });
@@ -1486,7 +1518,7 @@ export async function start(root, win = globalThis) {
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   const cur = () => ((win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : ns);
   const state = { apps: {}, events: [], media: {}, names: { ...BUILD_NAMES }, historyReady: false,
-    loaded: false, limit: 50, status: { state: 'loading', text: 'reading…' } };
+    loaded: false, limit: 50, status: { state: 'loading', text: 'reading…' }, swarmShown: new Map() };
   let ready = false; let liveTried = false; let inflight = null;
   let catalogue = {}; let catalogueLoaded = false; let baseEvents = []; let newerEvents = []; let newerApps = {};
   let snapshot = null; let asOf = 0;
@@ -1566,7 +1598,8 @@ export async function start(root, win = globalThis) {
     const c = state.cut || { block: num(state.snapTo) ?? 0, time: asOf || clock(), swarmTime: state.swarmTop ?? null };
     const ids = new Set(c.ids || []);
     for (const i of buildFeed(state.apps, state.events)) if (isNewer(i, c)) ids.add(feedId(i));
-    for (const r of Array.isArray(state.swarmRows) ? state.swarmRows : []) if (isNewer({ t: r?.t, id: `swarm:${r?.id}` }, c)) ids.add(`swarm:${r.id}`);
+    // the site rows read so far are accepted as they are now (a later live job folded into one waits for the next press)
+    for (const r of Array.isArray(state.swarmRows) ? state.swarmRows : []) if (r && r.id != null) { state.swarmShown.set(r.id, r); ids.add(`swarm:${r.id}`); }
     ids.delete(null);
     try { NOTES.acceptNotes?.(); } catch { /* notes stay as they were */ }
     state.cut = { ...c, ids };

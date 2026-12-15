@@ -14,7 +14,6 @@ const root = resolve(import.meta.dirname, '..');
 const src = JSON.parse(await readFile(resolve(root, 'site/sites.json'), 'utf8'));
 const outFile = resolve(root, 'site/site-icons.json');
 const prev = existsSync(outFile) ? JSON.parse(await readFile(outFile, 'utf8')) : { icons: {}, shots: {} };
-const TYPES = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico', 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/gif': 'gif' };
 const hosts = new Map();
 for (const s of src.sites || []) if (s?.host && s.url) hosts.set(s.host, s);
 for (const l of src.linked || []) if (l?.host && !hosts.has(l.host)) hosts.set(l.host, l);
@@ -26,19 +25,26 @@ const shots = { ...(prev.shots || {}) };
 const titles = { ...(prev.titles || {}) }; const titleJob = { ...(prev.titleJob || {}) };
 const MAX = 64 * 1024;
 
+/**
+ * The site's icon, read again on every run from its page: each declared <link rel="icon"> in order (relative
+ * addresses resolved against the page), then apple-touch-icon, then /favicon.ico; the first that is an svg, png or
+ * ico is stored byte for byte. null: the page was read and none worked (the letter tile). Throws when the page
+ * itself could not be read (the entry kept from the last run stays, if it is one of the site's own files).
+ */
 async function iconOf(site) {
   const r = await fetch(site.url.replace(/\/+$/, '') + '/', { redirect: 'follow', signal: AbortSignal.timeout(12000) });
-  if (!r.ok) return null;
+  if (!r.ok) throw new Error(`page ${r.status}`);
   const html = (await r.text()).slice(0, 200000);
   const t = pageTitle(html); if (t) titles[site.host] = t;
   titleJob[site.host] = site.job || 1;
-  if (icons[site.host]) return icons[site.host];
   const links = [...html.matchAll(/<link\b[^>]*>/gi)].map((m) => m[0]);
-  const icon = links.find((l) => /\brel\s*=\s*["']?(?:shortcut\s+)?icon\b/i.test(l) && /\bhref\s*=/i.test(l))
-    || links.find((l) => /\brel\s*=\s*["']?apple-touch-icon/i.test(l) && /\bhref\s*=/i.test(l));
-  const first = icon ? (/\bhref\s*=\s*["']([^"']+)["']/i.exec(icon)?.[1] ?? /\bhref\s*=\s*([^\s>]+)/i.exec(icon)?.[1]) : null;
-  // the page's own icon link (resolved against the page), then /favicon.ico; only svg, png and ico, as served
-  for (const href of [first, '/favicon.ico'].filter(Boolean)) {
+  const hrefOf = (l) => /\bhref\s*=\s*["']([^"']+)["']/i.exec(l)?.[1] ?? /\bhref\s*=\s*([^\s>]+)/i.exec(l)?.[1];
+  const declared = [
+    ...links.filter((l) => /\brel\s*=\s*["']?(?:shortcut\s+)?icon\b/i.test(l) && /\bhref\s*=/i.test(l)),
+    ...links.filter((l) => /\brel\s*=\s*["']?apple-touch-icon/i.test(l) && /\bhref\s*=/i.test(l)),
+  ].map(hrefOf).filter(Boolean);
+  // the page's own icon links first, /favicon.ico only after they all failed; only svg, png and ico, as served
+  for (const href of [...new Set(declared), '/favicon.ico']) {
     try { const p = await oneIcon(href, r.url); if (p) return p; } catch { /* the next one */ }
   }
   return null;
@@ -69,13 +75,14 @@ async function oneIcon(href, base) {
 
 // the newest first; a run stops asking after BUDGET seconds (default 60) and the next run goes on from there
 // SHOT_HOSTS (a screenshot run) reads no titles and no icons: the names already shown stay as they are
-const list = (process.env.SHOT_HOSTS ? [] : [...hosts.values()]).filter((s) => titleJob[s.host] !== (s.job || 1) || !icons[s.host]).sort((a, b) => (b.at ?? 9e9) - (a.at ?? 9e9));
-const over = Date.now() + (Number(process.env.BUDGET) || 60) * 1000;
+// every site is read again (an icon file can change without a new version); the ones not reached in time keep last run's
+const list = (process.env.SHOT_HOSTS ? [] : [...hosts.values()]).sort((a, b) => (b.at ?? 9e9) - (a.at ?? 9e9));
+const over = Date.now() + (Number(process.env.BUDGET) || 150) * 1000;
 let ok = 0; let fail = 0; let i = 0;
 async function worker() {
   while (i < list.length && Date.now() < over) {
     const s = list[i++];
-    try { const p = await iconOf(s); if (p) { icons[s.host] = p; ok++; } else fail++; } catch { fail++; }
+    try { const p = await iconOf(s); if (p) { icons[s.host] = p; ok++; } else { delete icons[s.host]; fail++; } } catch { fail++; }
   }
 }
 await Promise.all(Array.from({ length: 12 }, worker));
@@ -123,19 +130,13 @@ if (want.length && process.env.PLAYWRIGHT) {
     await browser.close();
   } catch (e) { console.log('no browser for screenshots:', String(e.message || e).slice(0, 200)); }
 }
-// a raster icon is shown at 20px: keep a 40px webp copy (2x), so 700 icons stay small
+// only the sites' own files: an entry from an older run that was converted (a 40 px webp, a jpg or gif) is dropped, so
+// that site shows its letter tile until its own svg, png or ico is read
 {
-  const sharp = (await import('sharp')).default;
   const { unlink } = await import('node:fs/promises');
   const used = new Set();
   for (const [host, p] of Object.entries(icons)) {
-    if (!/\.(jpg|gif|webp)$/.test(p) || /-40\.webp$/.test(p)) { used.add(p); continue; }
-    try {
-      const buf = await sharp(await readFile(resolve(root, 'site', p)), { animated: false }).resize(40, 40, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp({ quality: 80 }).toBuffer();
-      const name = `media/favicons/${createHash('sha256').update(buf).digest('hex').slice(0, 12)}-40.webp`;
-      if (!existsSync(resolve(root, 'site', name))) await writeFile(resolve(root, 'site', name), buf);
-      icons[host] = name; used.add(name);
-    } catch { delete icons[host]; }
+    if (/\.(svg|png|ico)$/.test(p) && existsSync(resolve(root, 'site', p))) used.add(p); else delete icons[host];
   }
   const { readdir } = await import('node:fs/promises');
   for (const f of await readdir(resolve(root, 'site/media/favicons'))) if (!used.has(`media/favicons/${f}`)) await unlink(resolve(root, 'site/media/favicons', f));

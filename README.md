@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26637638, 2026-12-15 18:56 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26637798, 2026-12-15 19:28 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -106,7 +106,27 @@ Only what the brief lists. No new features.
 - `site/home.mjs:811`: likes and hides read after the first draw count in "N new · show" (`pendingActs`), also when they are the only update.
 - `site/notes.mjs:487`: each reply box has its own key per panel (`replyKey(note, panel)`), so its draft and status are its own, and each drawn box has its own id, so its label focuses its own text area.
 
-Not done or not checked in a browser here: the two-boxes case (487) and the late batch (1515) were not set up in a browser, because they need two panels on one note and live arrivals. They are covered by code reading and `tests/polish-two.test.mjs`. The IMD Daily button (645) depends on the live tokenURI read and was not clicked in a browser. Raster site favicons converted to 40 px webp by earlier runs stay as they were; new png and ico icons are kept as served. The "Hosted" row and appcaster.imd.site are done by the publisher from the committed dist/; this job did not publish.
+Not done or not checked in a browser here: the two-boxes case (487) and the late batch (1515) were not set up in a browser, because they need two panels on one note and live arrivals. They are covered by code reading and `tests/polish-two.test.mjs`. The IMD Daily button (645) depends on the live tokenURI read and was not clicked in a browser. (Superseded in review round 3: the converted 40 px WebP icons are gone, and every icon is the site's own file.) The "Hosted" row and appcaster.imd.site are done by the publisher from the committed dist/; this job did not publish.
+
+## Review round 3 (15 dec, revision)
+
+Six findings from the independent review, each reproduced in code first, then fixed. Answers are in `.imd-responses.json`.
+
+- **Slow pictures** (`site/mint-picture.mjs` `hideIfSlow`): a figure holding an `<img>` (its request is in flight) or a sized placeholder is never hidden by the 5 s timer. Its reserved box stays until the request answers: the image fades in, or a failure gives the text card (`fillMint`) or removes the figure (`sizedFigure`'s error handler).
+- **Chip focus outline** (`site/style.css`, end of file): the feed and app filter strips have 4 px of padding inside their scrollport (12 px at the sides under 680 px), offset by negative margins so the strip does not move. The 2 px outline at 2 px offset fits inside.
+- **IMD Daily's original picture** (`scripts/originals.mjs`, a new `digest` step): every cached mint picture without a recorded original gets its token's metadata image address as `img` in `site/media.json`. This run recorded 202 (issue #54 → `…/files/f73f617ff08e…5321111.png`). 259 have no https or ipfs image (on-chain `data:` pictures and similar) and 1 could not be read. `fillMint` sets the button's `data-full` from it at first draw. A copy without one is `data-full-pending` and its button opens nothing until the live read answers (`recheckMint` clears it).
+- **Late site activity** (`site/home.mjs` `swarmView`): site rows are no longer compared by time with a cut that mixes the chain and site snapshots. The feed keeps the version of each row the visitor accepted (`state.swarmShown`). A row only the live sites read made (`live: 1`, `site/sites-store.mjs`), or a job folded into a day's row since it was accepted (its `lj` changed), waits behind "N new · show". Meanwhile the accepted version stays in its place. Each press accepts the rows read so far.
+- **Site icons** (`scripts/site-icons.mjs`, `scripts/favicons.mjs`, `vite.config.ts`): the build now runs icon discovery for apps and sites before bundling. Every site's page is read again. Its declared `rel="icon"` links are tried in order (then apple-touch-icon), and only then `/favicon.ico`. The bytes are stored unchanged if they are svg, png or ico; otherwise the letter tile is used. The 40 px WebP conversion is gone, and converted entries from older runs are dropped. A site that cannot be reached keeps its last own file. Wheelmates now uses its `img/wheel-0.png` (1,439 bytes, sha256 `e4190999121523f0906045ad58099351509b5998bb885246c6e893550303b12c`), and Sidenotes uses `favicon.svg`. This build: 700 read, 104 without one.
+- **Slow first rows on app pages** (`site/views.mjs` `viewSig`): the signature is collected in one traversal and joined once. A synthetic 300-row page took 280 ms before and 4.6 ms after, with identical text (`tests/review-three.test.mjs` checks 2,000 rows under 500 ms).
+- Advisory, also done: update-row thumbnails use the shared `img` helper (150 ms fade, lazy, empty alt, 64 × 64). A grouped row's "show each" list is drawn before the bar.
+
+### Checks run (this round)
+
+- `npx vite build` (with `RPC_URL` set to a mainnet node): passed. Snapshot to block 26637798; icon discovery ran; 2744 files in dist.
+- `npx tsc --noEmit`: passed, no errors.
+- `npm test`: the 208 earlier tests passed before the new file was added. `tests/review-three.test.mjs` (4 tests) passed: site-row acceptance, linear signature, the in-flight box, and the original's address.
+- **Not run: browser checks and the design probe.** Playwright's Chromium could not start on this machine (`libglib-2.0.so.0` is missing, and system libraries cannot be installed here). So nothing was rendered or measured this round at 1280 or 390, with or without a wallet: first-row times on cold app links, the focus ring on screen, the 7 s delayed picture, the popup address of the corner button, and `taste.mjs`. These findings are covered by code reading and the unit tests above.
+- Better Interface review this round covered only the changed areas: accessibility (focus visibility on chips), UI (loading states, picture boxes) and layout (row body order). No new findings beyond the reviewer's.
 
 ## Known limits
 

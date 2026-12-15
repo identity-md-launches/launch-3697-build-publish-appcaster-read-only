@@ -248,16 +248,21 @@ export function pageSide(doc, c, cls, label, side, ...parts) {
 // What a page shows, read from the freshly built elements: tags, attributes and text,
 // without the status line and without "x ago" text (that ages in place, updateTimes).
 // Taken before anything loads lazily, so two builds of the same content compare equal.
-export function viewSig(node, out = []) {
+export function viewSig(node) {
+  const out = [];
+  sigParts(node, out);
+  return out.join('');
+}
+// one traversal into one array, joined once by viewSig (a join per level made the signature quadratic)
+function sigParts(node, out) {
   for (const k of Array.from(node.childNodes || [])) {
     if (k == null) continue;
     if (k.tagName === undefined) { out.push(`"${k.data ?? k.textContent ?? ''}`); continue; }
     const attrs = k.attributes ? Array.from(k.attributes).map((a) => [a.name, a.value]) : Object.entries(k.attrs || {});
     out.push(`<${k.tagName}.${k.className || ''}${attrs.filter(([n]) => n !== 'class').map(([n, v]) => ` ${n}=${v}`).join('')}>`);
-    if (k.getAttribute?.('data-time') == null) viewSig(k, out);
+    if (k.getAttribute?.('data-time') == null) sigParts(k, out);
     out.push('>');
   }
-  return out.join('');
 }
 
 // Put a page into root. A background read that changes nothing the page shows keeps the

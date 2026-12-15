@@ -17,6 +17,13 @@ function copyData(): Plugin {
       const { fresh } = await import(pathToFileURL(resolve(__dirname, 'scripts/fresh.mjs')).href);
       const r = await fresh();
       console.log(`snapshot: ${r.events} events up to block ${r.toBlock} (${new Date(r.toTime * 1000).toISOString()})`);
+      // each app's and site's icon is read again from its own page (its <link rel="icon">, then /favicon.ico, else the
+      // letter tile); a site that cannot be reached keeps the file read from it last time
+      const { spawnSync } = await import('node:child_process');
+      for (const s of ['favicons', 'site-icons']) {
+        const c = spawnSync(process.execPath, [resolve(__dirname, `scripts/${s}.mjs`)], { cwd: __dirname, stdio: 'inherit', timeout: 300000 });
+        if (c.status !== 0) console.log(`${s}: icon discovery did not finish (exit ${c.status ?? c.signal}); the icons read last time stay`);
+      }
     },
     async closeBundle() {
       const site = resolve(__dirname, 'site');

@@ -57,6 +57,9 @@ export async function readIcon(site) {
 }
 const out = {};
 if (import.meta.url === `file://${process.argv[1]}`) {
+  // a site that could not be reached keeps the file the last run read from it (never a redrawn one)
+  const { existsSync } = await import('node:fs');
+  const prev = existsSync(resolve(root, 'site/icons.json')) ? JSON.parse(await readFile(resolve(root, 'site/icons.json'), 'utf8')) : {};
   await mkdir(resolve(root, 'site/icons'), { recursive: true });
   for (const site of [...sites].sort()) {
     try {
@@ -66,7 +69,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       await writeFile(resolve(root, 'site/icons', name), got.bytes);
       out[site] = name;
       console.log(site, '->', got.url, got.from, got.bytes.length);
-    } catch (e) { console.log(site, 'failed', e.message); }
+    } catch (e) { if (prev[site] && existsSync(resolve(root, 'site/icons', prev[site]))) out[site] = prev[site]; console.log(site, 'failed', e.message); }
   }
   // icon files no app uses any more go
   const { readdir, unlink } = await import('node:fs/promises');

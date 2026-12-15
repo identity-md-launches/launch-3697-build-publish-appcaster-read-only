@@ -858,8 +858,9 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
       h(doc, 'div', { class: 'body' }, sent, subLine(doc, { ...it, eachBtn: named ? null : btn }, name, now, null, view, apps)),
       thumb),
     thumb ? null : mintPics(doc, { ...it, mints: (it.mints || []).slice(0, 1) }, apps, media, ctx),
-    quietLinks(doc, site, name, null, null),
-    list);
+    // the disclosed transactions are the row's body: above the bar, under the time line and any picture
+    list,
+    quietLinks(doc, site, name, null, null));
 }
 
 /** A site or other swarm work row (data/swarm-feed.json): the swarm look, one sentence, one picture. */
@@ -951,8 +952,10 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
     if (!big) {
       // the same skeleton as every row: the sentence, the time on its own line under it, then the bar from the
       // card's left content edge; the screenshot is a 64 px square right of the sentence block (as a door row's picture)
-      const th = r.thumb ? h(doc, 'a', { href: to, class: 'pic-thumb site-thumb', tabindex: '-1', 'aria-hidden': 'true' },
-        h(doc, 'img', { src: r.thumb, alt: '', width: '64', height: '64', loading: 'lazy', decoding: 'async' })) : null;
+      // through the shared picture helper: lazy, empty alt, and the same 150 ms fade as a door row's thumbnail
+      const ti = r.thumb ? img(doc, r.thumb, '') : null;
+      if (ti) { ti.setAttribute('width', '64'); ti.setAttribute('height', '64'); }
+      const th = ti ? h(doc, 'a', { href: to, class: 'pic-thumb site-thumb', tabindex: '-1', 'aria-hidden': 'true' }, ti) : null;
       return h(doc, 'li', { class: `item site-row site-line${r.k === 'upd' ? ' upd' : ''}${th ? ' has-thumb' : ''}`, 'data-key': `swarmrow:${r.id}` },
         h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, num(r.t) != null ? h(doc, 'p', { class: 'sub' }, when) : null), th),
         rowBarOf(doc, { site: safeUrl(r.url), siteWord: 'site', extra: [r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'job ↗', 'q', true) : null] }));
