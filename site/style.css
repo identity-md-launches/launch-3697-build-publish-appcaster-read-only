@@ -924,7 +924,16 @@ dialog.picture img { min-width: min(80vw, 480px); }
 .bar .bar-gap ~ * + * { margin-left: 12px; }
 .bar .q, .item .bar .q, .note .bar .q { padding: 0 2px; font: 13px/1 var(--mono); }
 .bar .out-btn { height: 32px; padding: 0 10px; font: 13px/1 var(--mono); }
-@media (max-width: 600px) { .bar .all-notes { order: 10; flex-basis: 100%; margin-left: 0; padding: 0; } }
+/* "all 3 notes on {thing}" stays on the bar's one line, 14 px after the heart, at every width: a long label scrolls
+   inside the space between the heart and "tx ↗" (flex-basis 0, so it never pushes the bar onto a second line) */
+.bar .all-notes-wrap { flex: 1 1 0; min-width: 48px; max-width: max-content; margin-left: 14px; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; justify-content: flex-start; }
+.bar .all-notes-wrap::-webkit-scrollbar { display: none; }
+.bar .all-notes-wrap > .all-notes { flex: none; height: 32px; margin: 0; padding: 0; white-space: nowrap; }
+.bar .all-notes-wrap + .bar-hide { margin-left: 14px; }
+@media (max-width: 600px) { .bar .all-notes { order: 0; flex-basis: auto; } }
+/* an update row with a 64 px thumbnail: its bar starts under the sentence (64 px + the 12 px gap) */
+.site-line.has-line-thumb > .bar { padding-left: 76px; }
 
 /* the button that opens the original picture: 28 px white square, ink border, 10 px in from the top right */
 .pic-open { top: 10px; right: 10px; width: 28px; height: 28px; box-sizing: border-box; background: #fff; color: var(--ink-line); border: 1px solid var(--ink-line); }

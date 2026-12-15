@@ -714,6 +714,10 @@ function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
   if (it.kind === 'launch') {
     const title = launchTitle(apps, it.app, it.launchNumber);
     const src = previewOf(it.app, apps?.[it.app], media);
+    // the corner button opens the original screenshot (the catalogue's previewUrl), not the cached copy shown here
+    const shot = src ? img(doc, src, `screenshot of ${title}`) : null;
+    const whole = safeUrl(apps?.[it.app]?.previewUrl);
+    if (shot && whole && whole !== src) shot.setAttribute('data-full', whole);
     // events the deployment transaction logged, kept inside this one item
     const act = it.activity || null;
     return h(doc, 'li', { class: 'item launch', 'data-key': groupKey(it) },
@@ -722,7 +726,7 @@ function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
           h(doc, 'p', { class: 'sentence' }, 'new app: ', appNameMark(doc, apps, it.app, title, 'who')),
           subLine(doc, { ...it, parts: [{ app: it.app }], who: 'launch' }, name, now, Array.isArray(it.contracts) && it.contracts.length > 1 ? `${it.contracts.length} contracts` : null, view, apps),
           act ? sentence(doc, act.parts, names, 'rawline launch-activity', view, apps) : null)),
-      src ? sizedFigure(doc, 'pic shot-pic', img(doc, src, `screenshot of ${title}`), ...previewSize(it.app, apps?.[it.app], media)) : null,
+      shot ? sizedFigure(doc, 'pic shot-pic', shot, ...previewSize(it.app, apps?.[it.app], media)) : null,
       act ? mintPics(doc, act, apps, media, ctx) : null,
       quietLinks(doc, site, title, it.tx));
   }
@@ -946,7 +950,8 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
       if (num(r.t) != null) { p.appendChild(doc.createTextNode(' · ')); p.appendChild(when); }
       const th = r.thumb ? h(doc, 'a', { href: to, class: 'site-thumb', tabindex: '-1', 'aria-hidden': 'true' },
         h(doc, 'img', { src: r.thumb, alt: '', width: '64', height: '40', loading: 'lazy', decoding: 'async' })) : null;
-      return h(doc, 'li', { class: `item site-row site-line${r.k === 'upd' ? ' upd' : ''}`, 'data-key': `swarmrow:${r.id}` },
+      // with a thumbnail the bar starts where the sentence does (64 px thumbnail + 12 px gap)
+      return h(doc, 'li', { class: `item site-row site-line${r.k === 'upd' ? ' upd' : ''}${th ? ' has-line-thumb' : ''}`, 'data-key': `swarmrow:${r.id}` },
         h(doc, 'div', { class: 'line-row' }, th, p),
         rowBarOf(doc, { site: safeUrl(r.url), siteWord: 'site', extra: [r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'job ↗', 'q', true) : null] }));
     }

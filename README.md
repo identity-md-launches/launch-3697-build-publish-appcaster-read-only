@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26637063, 2026-12-15 17:01 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26637191, 2026-12-15 17:26 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -54,6 +54,20 @@ Public notes are events on the Sidenotes contract `0x6225e2eacdf209fa4c28c14e645
 
 Not done here: the "Hosted" row and the live address come from the publisher (see the limits).
 
+## Review round (15 dec, revision)
+
+Eight high and three advisory findings from the last review, each reproduced on the export before it was fixed:
+
+- **A reply inside a thread** changes only its own note: the bubble's state, then that note's replies and reply box below it (`retail` in `noteItem`, `site/notes.mjs`). The list, the notes above and the bubble itself stay where they are.
+- **The build's notes are in `data/home.json`**, the feed's first file. They are drawn with the first rows. The notes code is part of the first bundle, and the 1.5 s hold (`NOTES_HOLD_MS`) is gone.
+- **Live notes wait behind "N new · show"**, in open replies panels and counts too. The feed sets the accepted block with `setCut()`; "show" moves it. Notes the visitor posts show at once.
+- **"1 new · show" for a launch with no events** moves the cut past that launch's block (`showNew` in `site/home.mjs`).
+- **Nested replies** are drawn under their parent's replies panel key, so closing it drops their messages and closes their boxes. The Hide button in a replies panel has its own status line.
+- **The note bar stays on one 32 px line at 390 px.** "all 3 notes on {thing}" sits 14 px after the heart and scrolls inside the middle space when it is long (`.all-notes-wrap`).
+- **An update row with a thumbnail** starts its bar 76 px in, under the sentence (`.has-line-thumb`).
+- **A launch picture's corner button** opens the catalogue's original screenshot (`data-full`), not the cached copy.
+- **Escape on a note row's bubble** checks only the open panel's box for a draft.
+
 ## Known limits
 
 - The snapshot ends at the newest finalized block, about 15 minutes behind the head. The browser reads the rest.
@@ -61,7 +75,7 @@ Not done here: the "Hosted" row and the live address come from the publisher (se
 - api.imd.fun answers about 60 reads a minute. `npm run data` waits, and gives the site files and other swarm work 40 seconds each (`SCAN_SECS`, `WORK_SECS`) and the icons and titles 60 (`BUDGET`). What is left is read by the next run. In this run 180 of 804 sites have their page title; the others keep the explorer's name.
 - A contract launched after the build shows its launch, but its events wait for the next build, because its ABI is not here yet.
 - A delivery may add 8 MB to the repository, so this build keeps 2 MB of new cached pictures, the newest first. Other new pictures load from their own address, and a row loses its empty box after 5 seconds.
-- Notes are read in the browser only; the build does not snapshot them. A visit reads one block for each block that holds a note.
+- The build snapshots notes up to its own block (`scripts/notes-snapshot.mjs` → `site/notes.json`). `scripts/split.mjs` puts them into `data/home.json` too, so the feed draws them with its first rows, with no separate request and no hold. A visit that starts on an app page, profile or people page reads them from `data/notes.json` beside its own file, so there a built note can appear a moment after the rows. Newer notes come from the browser's walk of the contract's index, one block per read, once a minute. On the feed they wait behind "N new · show", and that includes replies and counts inside rows already on screen. On other pages they are added when read.
 - A swarm delivery newer than the build has no notes control until its job is read from its result (its receipt, then IPFS or api.imd.fun). `site/deliveries.json` holds the job of all 264 built deliveries; `scripts/swarm.mjs` reads the new ones with every build.
 - A site row writes notes to its site (its swarm job is in the site's thread); a swarm work row writes to its job.
 - Hosting (the explorer job's "Hosted" row, appcaster.imd.site) is done by the publisher from the committed dist/; this job did not publish.

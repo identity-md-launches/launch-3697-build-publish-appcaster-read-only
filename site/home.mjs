@@ -8,6 +8,8 @@ export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
 import { withNotePeople, groupFeed, mergePeople, groupPlanned, registerPlan, isWallet, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel, NOTES } from './feed.mjs';
 import { setupSearch } from './search.mjs';
+// sidenotes are part of the first bundle: the build's notes arrive inside data/home.json and are drawn with its rows
+import * as NOTES_MOD from './notes.mjs';
 import { addLiveSites, untitledLiveJobs, setJobTitle, applyJobTitles, applyLinks, linkLiveSite, relinkLive } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
 import { setContracts } from './contracts.mjs';
@@ -763,8 +765,6 @@ export function appStrip(doc, ranked, media, total = 0) {
 
 // renderHome(root, {apps, events, media, names?, now?, status?, onRetry?, mintLoader?, onMedia?, shown?, onMore?})
 // status: {state: 'snapshot'|'live'|'loading'|'error', text}
-/** At most this long the first draw waits for the notes chunk and the build's notes (local files, not the chain). */
-export const NOTES_HOLD_MS = 1500;
 /** Whether a feed item, note or site row arrived after the cut the visitor is shown (it waits behind "N new · show"). */
 export function isNewer(x, cut) {
   if (!cut) return false;
@@ -797,7 +797,7 @@ export function renderHome(root, opts = {}) {
   const allItems = opts.feedItems || buildFeed(apps, events);
   const items = cut ? allItems.filter((i) => !isNewer(i, cut)) : allItems;
   const swarmRows = cut && Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => !isNewer({ t: r.t }, cut)) : opts.swarmRows;
-  const noteRows = NOTES.groups();
+  const noteRows = NOTES.groups(null, true); // every note read: the ones past the cut are counted for "N new · show" 
   const notesNow = cut ? noteRows.filter((g) => !isNewer(g, cut)) : noteRows;
   const all = withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), swarmRows, apps), notesNow);
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
@@ -823,17 +823,14 @@ export function renderHome(root, opts = {}) {
   strip.homeSig = JSON.stringify(ranked.map((r) => [r.addr, r.recent, appName({ [r.addr]: r.app }, r.addr),
     r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
   if (start > 0) sec.appendChild(h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${num(opts.startPage)} of the old list · `, link(doc, '#/', 'back to newest', 'q')));
-  sec.homeSig = JSON.stringify([NOTES.sig(), Boolean(opts.notesHeld), freshN, filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
+  sec.homeSig = JSON.stringify([NOTES.sig(), freshN, filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
     // a site or swarm row's words (an update's count and job titles read later), its name and pictures
     g.kind === 'swarmrow' ? [swarmRowText(g, now), g.name ?? null, g.icon ?? null, g.thumb ?? null, g.w ?? null, g.h ?? null] : null,
     (g.mints || []).map((e) => media[`mint:${srcOf(e)}:${mintId(e)}`] ? 1 : 0),
     // a swarm result picture read later (a result.json that failed before and was read on return)
     // changes the row, so the kept, pictureless row is not reused
     [g.tx, ...(g.rows || []).map((r) => r?.tx)].map((t) => (t ? resultPic(t)?.src ?? null : null))]), offered.map((f) => f.key)]);
-  if (opts.notesHeld) {
-    // the first rows wait for the first notes read (or its NOTES_HOLD_MS limit), so a note never lands between rows already shown
-    sec.appendChild(h(doc, 'ol', { class: 'items skel-items', 'aria-label': 'loading the feed' }, h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' })));
-  } else if (feed.length) {
+  if (feed.length) {
     if (freshN > 0 && !start && typeof opts.onShowNew === 'function') {
       const b = h(doc, 'button', { type: 'button', class: 'new-btn', 'data-focus': 'feed:new' }, `${freshN} new · show`);
       b.addEventListener?.('click', () => opts.onShowNew());
@@ -1501,22 +1498,20 @@ export async function start(root, win = globalThis) {
       state.historyError ? link(doc, '#/', 'home', 'btn') : retry ? null : h(doc, 'ol', { class: 'items skel-items', 'aria-hidden': 'true' }, h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' }))));
   };
   let homeShown = STEP;
-  // the feed's rows are held (the loading rows stay) until the first notes read ends, at most NOTES_HOLD_MS
-  // the notes chunk and the build's notes (data/notes.json) are local files: the first draw waits for them (at most
-  // NOTES_HOLD_MS), so the notes known at build time are in their place with the first rows; the chain is read after
-  let notesHeld = true;
-  const releaseNotes = () => { if (!notesHeld) return; notesHeld = false; draw(); };
-  win.setTimeout?.(releaseNotes, NOTES_HOLD_MS);
-  const notesBoot = import('./notes.mjs').then((m) => { m.install(win); return NOTES.boot; }).catch(() => {
+  // No hold: the notes known at build time come inside the feed's first file (data/home.json "notes") and are drawn
+  // with its first rows; a visit that starts on another page reads them from data/notes.json. The chain is read after.
+  try { NOTES_MOD.install(win, { built: isHome() ? 'home' : 'file' }); } catch {
     // the feed stands without notes, and the notes filter says they could not be read
     if (!NOTES.ready) { NOTES.empty = () => 'notes could not be read just now'; NOTES.sig = () => 'failed'; }
-  });
-  notesBoot.finally(releaseNotes);
-  // "N new · show": everything up to the newest block or time read so far joins the list
+  }
+  const notesBoot = NOTES.boot || Promise.resolve();
+  // "N new · show": everything up to the newest block or time read so far joins the list: activity, launches
+  // (a new app with no event logs of its own too) and notes
   const showNew = () => {
     let b = num(state.snapTo) ?? 0;
     for (const e of state.events) { const x = num(e?.block); if (x != null && x > b) b = x; }
-    for (const g of NOTES.groups()) if (g.block > b) b = g.block;
+    for (const i of buildFeed(state.apps, state.events)) { const x = num(i?.block); if (i?.kind === 'launch' && x != null && x > b) b = x; }
+    for (const g of NOTES.groups(null, true)) if (g.block > b) b = g.block;
     state.cut = { block: b, time: clock(), swarmTime: clock() };
     draw();
     try { root.querySelector?.('ol.items > li[data-key] a, ol.items > li[data-key] button')?.focus?.({ preventScroll: true }); } catch { /* focus stays */ }
@@ -1542,6 +1537,8 @@ export async function start(root, win = globalThis) {
   };
   const drawPage = () => {
     state.now = clock();
+    // the feed's rows show notes up to the cut the visitor accepted ("N new · show" moves it); other pages show every note
+    try { NOTES.setCut?.(isHome() && num(state.cut?.block) != null ? Math.max(num(state.cut.block), num(NOTES.builtTo?.()) ?? 0) : null); } catch { /* notes show uncut */ }
     if (!state.loaded) { waiting(state.historyError ? 'the feed could not be read' : 'reading…'); return; }
     {
       const need = routeFile();
@@ -1569,7 +1566,7 @@ export async function start(root, win = globalThis) {
       partial = { activity: weekCounts(state) || previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now, state.apps), feedItems: items,
         hasOlder: nextHomePage() != null };
     }
-    renderHome(root, { ...state, ...partial, state, notesHeld, onShowNew: showNew, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },
+    renderHome(root, { ...state, ...partial, state, onShowNew: showNew, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },
       shown: homeShown, startPage: homePage(), onRetry: refresh,
       onMore: () => { homeShown += STEP; if (homeCount - homeShown < 2 * STEP) loadNextPage(); draw(); },
       onOlder: () => { const f = win.fetch?.bind(win) || globalThis.fetch; Promise.all([loadNextPage(), loadOlderSwarm(state, f)]).then(() => { homeShown += STEP; draw(); }); } });
@@ -1715,10 +1712,14 @@ export async function start(root, win = globalThis) {
       d = own;
     } else if ((m = /^jobs\/(0x[0-9a-f]{40})\.json$/.exec(rel))) {
       pre.jobs[m[1]] = d || { jobs: [] }; pre.failed.delete(rel); if (ready) draw(); return;
-    } else if (!d) { if (ready) draw(); return; }
+    } else if (!d) { if (rel === 'home.json') { try { NOTES.built?.(null); } catch { /* no notes */ } } if (ready) draw(); return; }
     else if ((m = /^app\/(0x[0-9a-f]{40})\.json$/.exec(rel))) pre.app[m[1]] = d;
     else if (rel === 'people.json') pre.people = d;
-    else if (rel === 'home.json') { pre.home = d; pre.pages.add(0); pre.pageMin[0] = minBlock(d.events); }
+    else if (rel === 'home.json') {
+      // the build's notes come in this same file, so they are in place before its first rows are drawn
+      try { NOTES.built?.(d.notes || null); } catch { /* notes are read from the chain */ }
+      pre.home = d; pre.pages.add(0); pre.pageMin[0] = minBlock(d.events);
+    }
     else if (rel === 'apps.json') pre.apps = d;
     if (d && !state.loaded) {
       // the first file read gives the snapshot's cutoff (every file of one build carries the same)
@@ -2065,7 +2066,7 @@ export async function start(root, win = globalThis) {
   loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch);
   picOpeners(root, win);
   // sidenotes: their own chunk, read from the chain after the first items are drawn
-  notesBoot.then(() => NOTES.first).catch(() => {}).finally(releaseNotes);
+  notesBoot.then(() => NOTES.first).catch(() => {});
   // the live reader is its own chunk too, read after the first items are drawn
   if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` }; updateStatus(); } }
   if (state.loaded && typeof cur().live === 'function') await refresh();

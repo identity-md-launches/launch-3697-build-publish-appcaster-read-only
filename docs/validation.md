@@ -121,3 +121,34 @@ Better Interface review of the changed parts:
 - typography, colors: no new size or color
 
 Not checked: a real post with a funded wallet, a screen reader, and the hosted page.
+
+## Review round, revision (2026-12-15)
+
+Run on the final build (block in the README). `npm run typecheck`: passes. `npm test`: 206 tests, all pass (new: `tests/review-round.test.mjs`). `npm run build`: passes, 2,747 files in dist (limit 4,000).
+
+Browser checks: Playwright 1.66 Chromium, installed outside the repository, on `dist/` served locally at 1280×860 and 390×860. The node's answers and the wallet were stubs, and no real note was posted. Each finding was reproduced on the previous export first, then checked on this one. 28 of 28 checks pass:
+
+| finding | now (both widths) |
+| --- | --- |
+| inner note's bubble in "all 3 notes" | thread `<ol>` and all its `<li>` are kept; the inner note's y is unchanged; scrollY unchanged (727 / 399); reply box opens and closes in place |
+| `data/notes.json` delayed 2.5 s | 4 note rows on the first draw (rows at 136–174 ms), still 4 after 3 s; `notes.json` is not requested on `#/` |
+| live reply plus 2 notes after the cut, replies panel open | "3 new · show"; bubble count, "all 3 notes on Sidenotes" and panel unchanged; "show" takes the list from 4 to 7 rows |
+| new launch with no logs, cut +1 | "1 new · show"; pressing it moves the cut to the launch block and the launch row shows |
+| child "not sent" plus its open reply box, parent panel closed and reopened | no status text, no child reply box |
+| note bar at 390, with and without a wallet | 32 px tall; every child has the same top |
+| update row with a thumbnail | bubble x = sentence x (263 / 103); the right button ends at the card's content edge |
+| Flash Loan Arbitrage launch picture | `data-full` is the catalogue's original (api.imd.fun artifact), not the cached webp |
+| Hide in the replies panel, wallet refuses after 650 ms | "confirm in your wallet", then "not posted: simulated wallet refusal"; gone after the panel closes and reopens |
+| Escape on the bubble, a draft only in the closed "all notes" box | the empty reply box closes (`aria-expanded=false`) |
+
+- Probe (`taste.mjs`): 15 of 16 checks pass. `casing` fails at 1440 as before, on the side box titles and the site name "IMD PICKS"; this pass does not change them. The 390 screenshot shows the header, the app strip with "open ↗", the filters and the first rows on the first screen.
+
+Better Interface review of the changed parts:
+
+- layout: the thread link on mobile wrapped to a second line. Fixed in `site/style.css` (`.all-notes-wrap`). The update row's bar started under the thumbnail. Fixed in `site/style.css` (`.has-line-thumb`).
+- accessibility: the inner reply toggle no longer replaces the focused bubble. Escape returns focus to the bubble (`noteItem`, `site/notes.mjs`). Escape checks only the open panel's box (`escClose`).
+- writing: the replies panel's Hide now shows its progress and errors (`repliesInPlace`).
+- UI: newer notes no longer change rows already on screen (`setCut`).
+- typography, colors: no new sizes or colors.
+
+Not checked: a real post with a funded wallet, WebKit, a screen reader, and the hosted page.

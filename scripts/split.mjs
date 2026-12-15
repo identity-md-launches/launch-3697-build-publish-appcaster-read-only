@@ -196,7 +196,10 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     // never waits for data/swarm-feed.json; the full list replaces them once read (the same rows, plus older ones)
     const firstT = Math.min(...home.slice(0, 40).map((e) => Number(e.time)).filter(Number.isFinite));
     const swarmFirst = sw && Number.isFinite(firstT) ? sw.feed.rows.filter((r) => (r.t ?? 0) >= firstT).slice(0, 30) : [];
+    // the notes known at build time (site/notes.json) ride in the feed's first file, so the first draw holds them in place
+    const builtNotes = await rd('notes.json').catch(() => null);
     await put('home.json', { ...meta, activity, catalogue: cat, plan: homePlan, swarmFirst, events: home, media: mediaFor(home),
+      ...(builtNotes && Array.isArray(builtNotes.logs) ? { notes: builtNotes } : {}),
       side: { users: people.users.week.slice(0, 5), builders: people.builders.week.slice(0, 5) } });
     for (let n = 1; n < pages; n++) {
       const evs = sorted.slice(n * PAGE_SIZE, (n + 1) * PAGE_SIZE);

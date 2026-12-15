@@ -130,19 +130,32 @@ function placeTime(n) {
 const noteWhen = (n, now) => (noteTime(n) == null ? '' : timeText(noteTime(n), now));
 
 // ---------- what shows ----------
+// The feed's accepted cut: notes newer than the block the visitor was shown wait behind "N new · show", in its
+// rows' replies, threads, likes and counts too. A note this visitor posted in this visit shows at once.
+const MINE = new Set();
+let CUT = null;
+/** Sets the block up to which notes show in rows on screen (null: every note read, on pages without "N new · show"). */
+export function setCut(b) {
+  const v = b == null || !Number.isFinite(Number(b)) ? null : Number(b);
+  if (v !== CUT) { CUT = v; store.version++; memo.clear(); }
+}
+export const cutOf = () => CUT;
+const seen = (n) => CUT == null || n.block <= CUT || MINE.has(n.id);
+/** The notes rows may show now: every note read, up to the accepted cut. */
+const notesNow = () => (CUT == null ? store.notes : store.notes.filter(seen));
 /** Extra ids to leave out (a hide list later); empty in this pass. */
 export const HIDE_LIST = new Set();
 function hiddenByAuthor(n) {
-  return store.notes.some((x) => x.kind === 2 && x.parent === n.id && x.author === n.author);
+  return notesNow().some((x) => x.kind === 2 && x.parent === n.id && x.author === n.author);
 }
 /** The one place that decides whether a note shows: a note (kind 0), not hidden by its own author, not on the hide list. */
 export function noteShows(n) { return Boolean(n) && n.kind === 0 && !hiddenByAuthor(n) && !HIDE_LIST.has(n.id); }
 /** Likes of a thing (a kind-1 note with the thing as target and no parent), once per author. */
-export function thingLikes(t) { return new Set(store.notes.filter((x) => x.kind === 1 && x.target === t && (!x.parent || x.parent === ZERO_ID)).map((x) => x.author)); }
+export function thingLikes(t) { return new Set(notesNow().filter((x) => x.kind === 1 && x.target === t && (!x.parent || x.parent === ZERO_ID)).map((x) => x.author)); }
 /** What this visitor liked in this visit (a note id or a thing), so the heart fills at once. */
 export const LIKED = new Set();
 /** Likes, once per author. */
-export function likesOf(id) { return new Set(store.notes.filter((x) => x.kind === 1 && x.parent === id).map((x) => x.author)); }
+export function likesOf(id) { return new Set(notesNow().filter((x) => x.kind === 1 && x.parent === id).map((x) => x.author)); }
 
 // ---------- subjects ----------
 export const appSubject = (a) => `eip155:1:${lc(a)}`;
@@ -299,7 +312,7 @@ export function threadNotes(subject, only = false) {
     if (!scope.has(n.id)) scope.set(n.id, inScope(n.target, subject) || has(store.byId.get(n.parent), i + 1));
     return scope.get(n.id);
   };
-  return store.notes.filter((n) => noteShows(n) && (only ? n.target === subject : has(n)));
+  return notesNow().filter((n) => noteShows(n) && (only ? n.target === subject : has(n)));
 }
 export const threadCount = (subject, only = false) => threadNotes(subject, only).length;
 
@@ -365,7 +378,7 @@ export async function sendPost(win, { text = '', target, parent = ZERO_ID, kind 
     if (r) {
       if (r.status !== '0x1') { const e = new Error('the transaction failed; nothing was posted'); e.hash = hash; throw e; }
       const logs = (r.logs || []).filter((l) => lc(l.address) === SIDENOTES && l.topics?.[0] === TOPIC).map(decodeNote).filter(Boolean);
-      for (const n of logs) store.times.set(n.block, Math.floor(Date.now() / 1000));
+      for (const n of logs) { store.times.set(n.block, Math.floor(Date.now() / 1000)); MINE.add(n.id); }
       addNotes(logs); changed();
       return { hash, note: logs[0] || null, kind };
     }
@@ -500,9 +513,11 @@ export function postBox(doc, target, { parent = null, label = null, key = null, 
  * when it is about something under the subject), time, text, then the bar. The bubble opens this note's replies
  * with a reply box (closed, they are not drawn); the heart likes it; "all 3 notes on {thing}" (onAll) after the heart.
  */
-function noteItem(doc, n, subject, kids, tkey, onLabel, self = null, onAll = null) {
+function noteItem(doc, n, subject, kidsOf, tkey, onLabel, self = null, onAll = null) {
   const names = S().names || null;
+  const rkey = `${tkey}|reply:${n.id}`; // the open replies are a panel of their own inside the thread: its children are drawn under it
   if (self && n.id === self) {
+    const kids = kidsOf(tkey);
     // the note the row already shows: marked, not repeated (its own hide stays here for its author)
     const hideSelf = store.account && store.account === n.author ? actButton(doc, n, 2, 'hide', tkey) : null;
     return h(doc, 'li', { class: 'note note-self', 'data-note': n.id },
@@ -514,15 +529,27 @@ function noteItem(doc, n, subject, kids, tkey, onLabel, self = null, onAll = nul
   const nReplies = repliesOf(n.id).length;
   const who = walletLabel(n.author, names);
   const open = isReplying(tkey, n.id);
-  const rkey = `${tkey}|reply:${n.id}`; // the open replies are a panel of their own inside the thread
-  let me = null; // this note's element: its toggles repaint the row or panel around it
-  const closeReply = () => { setReplying(tkey, n.id, false); dropFlash(rkey); FLASH.delete(`reply:${n.id}`); local(me); focusSoon(`note:${n.id}:reply`); };
+  let me = null; // this note's element: its bubble changes only its own replies and reply box (tail), nothing above it
+  let talk = null;
+  const tail = () => {
+    const kids = isReplying(tkey, n.id) ? kidsOf(rkey) : [];
+    return [kids.length ? h(doc, 'ol', { class: 'note-replies', 'data-tail': '' }, ...kids) : null,
+      to && isReplying(tkey, n.id) ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: `reply:${n.id}`, onEscape: closeReply, owner: rkey }) : null].filter(Boolean);
+  };
+  const retail = () => {
+    if (!me) return;
+    for (const c of Array.from(me.children || [])) if (c.hasAttribute?.('data-tail') || c.getAttribute?.('data-box') === `reply:${n.id}`) me.removeChild(c);
+    for (const c of tail()) me.appendChild(c);
+    talk?.setAttribute?.('aria-expanded', String(isReplying(tkey, n.id)));
+    syncSig(rowOf(me));
+  };
+  const closeReply = () => { setReplying(tkey, n.id, false); dropFlash(rkey); FLASH.delete(`reply:${n.id}`); const back = me?.contains?.(WIN.document?.activeElement) && WIN.document.activeElement !== talk; retail(); if (back) talk?.focus?.({ preventScroll: true }); };
   const apps = S().apps || {};
   const app = appOfTarget(n.target);
   const bar = rowBarOf(doc, { tx: n.tx, ...outOf(n.target, app, apps) });
   if (to) {
-    const talk = actButtonOf(doc, 'talk', nReplies, { 'aria-expanded': String(open), 'data-focus': `note:${n.id}:reply`, 'aria-label': nReplies ? `${nReplies} ${nReplies === 1 ? 'reply' : 'replies'} to ${who} · reply` : `reply to ${who}` });
-    talk.addEventListener?.('click', () => { if (isReplying(tkey, n.id)) closeReply(); else { setReplying(tkey, n.id, true); local(me); } });
+    talk = actButtonOf(doc, 'talk', nReplies, { 'aria-expanded': String(open), 'data-focus': `note:${n.id}:reply`, 'aria-label': nReplies ? `${nReplies} ${nReplies === 1 ? 'reply' : 'replies'} to ${who} · reply` : `reply to ${who}` });
+    talk.addEventListener?.('click', () => { if (isReplying(tkey, n.id)) closeReply(); else { setReplying(tkey, n.id, true); retail(); } });
     talk.addEventListener?.('keydown', (e) => { if (e.key === 'Escape' && isReplying(tkey, n.id) && draftsEmpty(`reply:${n.id}`)) { e.preventDefault(); closeReply(); } });
     bar.replaceChild(talk, bar.querySelector('[data-slot="talk"]'));
   } else bar.removeChild(bar.querySelector('[data-slot="talk"]'));
@@ -535,7 +562,8 @@ function noteItem(doc, n, subject, kids, tkey, onLabel, self = null, onAll = nul
   if (go) {
     const th = h(doc, 'button', { type: 'button', class: 'q-btn all-notes', 'data-focus': `note:${n.id}:thing` }, `all ${count} notes on ${thingWords(n.target, true)}`);
     th.addEventListener?.('click', go);
-    bar.insertBefore(th, after.nextSibling); after = th;
+    const wrap = allWrap(doc, th);
+    bar.insertBefore(wrap, after.nextSibling); after = wrap;
   }
   // "hide" stays a word, inside an open thread, on the visitor's own notes only
   const hide = store.account && store.account === n.author ? actButton(doc, n, 2, 'hide', tkey) : null;
@@ -556,14 +584,17 @@ function noteItem(doc, n, subject, kids, tkey, onLabel, self = null, onAll = nul
     h(doc, 'p', { class: 'note-text' }, n.text),
     bar,
     status(doc, k, tkey),
-    open && kids && kids.length ? h(doc, 'ol', { class: 'note-replies' }, ...kids) : null,
-    to && open ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: `reply:${n.id}`, onEscape: closeReply, owner: rkey }) : null);
+    ...(open ? tail() : []));
   return me;
 }
+/** "all 3 notes on {thing}" in a bar: its own box, so a long label scrolls inside the bar's one line. */
+function allWrap(doc, th) { return h(doc, 'span', { class: 'all-notes-wrap' }, th); }
+/** The feed, app or profile row an element sits in (its content signature is kept in step). */
+function rowOf(el) { let e = el; while (e && e.rowSig === undefined) e = e.parentNode; return e || null; }
 /** Notes of a thread the visitor hid in this visit: gone from the thread, but their "posted · view transaction" line stays in their place. */
 function goneNotes(subject, only, owner) {
   const keep = new Set(threadNotes(subject, only).map((n) => n.id));
-  return store.notes.filter((n) => n.kind === 0 && !keep.has(n.id) && flashOf(`act:${n.id}`, owner)?.hide && (only ? n.target === subject : inScope(n.target, subject)));
+  return notesNow().filter((n) => n.kind === 0 && !keep.has(n.id) && flashOf(`act:${n.id}`, owner)?.hide && (only ? n.target === subject : inScope(n.target, subject)));
 }
 function goneItem(doc, n, owner) {
   return h(doc, 'li', { class: 'note note-gone', 'data-note': n.id }, h(doc, 'p', { class: 'note-meta' }, 'you hid this note'), status(doc, `act:${n.id}`, owner));
@@ -580,16 +611,17 @@ export function threadList(doc, subject, only, tkey, onLabel, self = null, onAll
   const ids = new Set(shown.map((n) => n.id));
   const kidsOf = new Map();
   for (const n of shown) if (ids.has(n.parent)) (kidsOf.get(n.parent) || kidsOf.set(n.parent, []).get(n.parent)).push(n);
-  const item = (n) => (n.gone ? goneItem(doc, n.note, tkey) : noteItem(doc, n, subject, (kidsOf.get(n.id) || []).slice().reverse().map(item), tkey, onLabel, self, onAll));
+  // a note's replies are drawn under its own replies panel (owner), so closing it drops their messages too
+  const item = (n, owner = tkey) => (n.gone ? goneItem(doc, n.note, owner) : noteItem(doc, n, subject, (o) => (kidsOf.get(n.id) || []).slice().reverse().map((x) => item(x, o)), owner, onLabel, self, onAll));
   const top = [...shown.filter((n) => !ids.has(n.parent)), ...gone.map((n) => ({ gone: true, note: n, block: n.block, logIndex: n.logIndex }))]
     .sort((a, b) => b.block - a.block || b.logIndex - a.logIndex);
   if (!top.length) return h(doc, 'p', { class: 'empty note-empty' }, emptyWords());
-  return h(doc, 'ol', { class: 'thread' }, ...top.map(item));
+  return h(doc, 'ol', { class: 'thread' }, ...top.map((x) => item(x)));
 }
 /** The replies to one note (and replies to those), oldest first, without the note itself. */
 export function repliesOf(id) {
   const out = []; const want = new Set([id]);
-  for (const n of [...store.notes].reverse()) if (want.has(n.parent) && n.kind === 0 && noteShows(n)) { want.add(n.id); out.push(n); }
+  for (const n of [...notesNow()].reverse()) if (want.has(n.parent) && n.kind === 0 && noteShows(n)) { want.add(n.id); out.push(n); }
   return out;
 }
 /** Whether `x` answers the note `id`, or a reply to it. */
@@ -600,20 +632,22 @@ export function repliesInPlace(doc, n, rowKey, onLabel, onEscape = null) {
   const shown = repliesOf(n.id);
   const ids = new Set(shown.map((x) => x.id));
   // a reply the visitor hid in this visit leaves its "posted · view transaction" line in its place
-  const gone = new Set(store.notes.filter((x) => !ids.has(x.id) && x.kind === 0 && flashOf(`act:${x.id}`, key)?.hide && answers(x, n.id)));
+  const gone = new Set(notesNow().filter((x) => !ids.has(x.id) && x.kind === 0 && flashOf(`act:${x.id}`, key)?.hide && answers(x, n.id)));
   const list = [...shown, ...gone].sort((a, b) => a.block - b.block || a.logIndex - b.logIndex);
   shownIn(key, list.map((x) => x.id));
   const kidsOf = new Map();
   for (const x of list) if (ids.has(x.parent)) (kidsOf.get(x.parent) || kidsOf.set(x.parent, []).get(x.parent)).push(x);
   // a reply's "all 3 notes on {thing}" opens the thing's thread under the row
   const onAll = (t) => () => onLabel(t);
-  const item = (x) => (gone.has(x) ? goneItem(doc, x, key) : noteItem(doc, x, n.target, (kidsOf.get(x.id) || []).map(item), key, onLabel, null, onAll));
+  const item = (x, owner = key) => (gone.has(x) ? goneItem(doc, x, owner) : noteItem(doc, x, n.target, (o) => (kidsOf.get(x.id) || []).map((y) => item(y, o)), owner, onLabel, null, onAll));
   const to = writeTarget(n.target);
   const who = walletLabel(n.author, S().names || null);
   const hideOwn = store.account && store.account === n.author ? actButton(doc, n, 2, 'hide', key) : null;
   return h(doc, 'div', { class: 'thread-box replies-box' },
     hideOwn ? h(doc, 'p', { class: 'quiet note-acts' }, h(doc, 'span', { class: 'note-meta' }, 'your note'), hideOwn) : null,
-    list.length ? h(doc, 'ol', { class: 'thread' }, ...list.filter((x) => !ids.has(x.parent)).map(item)) : null,
+    // the hide's "asking your wallet…", "posted" or "not posted" belongs to this panel and goes when it closes
+    hideOwn ? status(doc, `act:${n.id}`, key) : null,
+    list.length ? h(doc, 'ol', { class: 'thread' }, ...list.filter((x) => !ids.has(x.parent)).map((x) => item(x))) : null,
     to ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: `reply:${n.id}`, onEscape, owner: key }) : null);
 }
 const VIEW = new Map(); // host key -> subject being shown after a label was pressed
@@ -658,7 +692,8 @@ function dropFlash(key, ids = []) {
   retire(key); // an answer still on its way for this panel is kept out of every status line
   const all = [...ids, ...(SHOWN.get(key) || [])];
   for (const s of [...SHOWN.keys()]) if (s.startsWith(`${key}|`)) { all.push(...SHOWN.get(s)); SHOWN.delete(s); }
-  SHOWN.delete(key); REPLYING.delete(key);
+  SHOWN.delete(key);
+  for (const r of [...REPLYING.keys()]) if (r === key || r.startsWith(`${key}|`)) REPLYING.delete(r);
   // every message this panel (or a panel inside it) owns goes, a pending one's too; others' by their ids
   const owned = (f) => f && typeof f.owner === 'string' && (f.owner === key || f.owner.startsWith(`${key}|`));
   for (const [k, f] of [...FLASH]) if (owned(f) || (!BUSY.has(k) && (k.includes(key) || all.some((id) => k === `act:${id}` || k === `reply:${id}`)))) FLASH.delete(k);
@@ -711,10 +746,10 @@ function rowBar(doc, li, it, apps) {
   return li;
 }
 
-/** Note rows for the feed: "{author} left a note on {thing} of {app}"; likes and hides are never rows. */
-export function noteGroups(filterApp = null) {
+/** Note rows for the feed: "{author} left a note on {thing} of {app}"; likes and hides are never rows. `all`: past the cut too (the feed counts those for "N new · show"). */
+export function noteGroups(filterApp = null, all = false) {
   const out = [];
-  for (const n of store.notes) {
+  for (const n of all ? store.notes : notesNow()) {
     if (!noteShows(n)) continue;
     const app = appOfTarget(n.target);
     if (filterApp && app !== filterApp && lc(filterApp) !== SIDENOTES) continue;
@@ -750,7 +785,8 @@ function noteRow(doc, it, apps, names, now, ctx = {}) {
     OPEN.set(key, m); VIEW.delete(key); local(li);
   };
   // Escape while focus is still on the bubble (or "all 3 notes") closes the open, empty box
-  const escClose = (m) => (e) => { if (e.key === 'Escape' && OPEN.get(key) === m && draftsEmpty(`reply:${n.id}`, `box:${key}:`)) { e.preventDefault(); close(m); } };
+  // only the box of the panel that is open counts: a draft kept in the other (closed) panel stays where it is
+  const escClose = (m) => (e) => { if (e.key === 'Escape' && OPEN.get(key) === m && draftsEmpty(m === 'replies' ? `reply:${n.id}` : `box:${key}:`)) { e.preventDefault(); close(m); } };
   const who = walletLabel(n.author, names);
   const rep = actButtonOf(doc, 'talk', replies, { 'aria-expanded': String(mode === 'replies'), 'data-focus': `${key}:replies`, 'aria-label': replies ? `${replies} ${replies === 1 ? 'reply' : 'replies'} to ${who}` : `reply to ${who}` });
   rep.addEventListener?.('click', () => toggle('replies'));
@@ -764,7 +800,7 @@ function noteRow(doc, it, apps, names, now, ctx = {}) {
   bar.replaceChild(rep, bar.querySelector('[data-slot="talk"]'));
   const like = heart(doc, { n }, `bar:${key}`);
   bar.replaceChild(like, bar.querySelector('[data-slot="like"]'));
-  if (th) bar.insertBefore(th, like.nextSibling);
+  if (th) bar.insertBefore(allWrap(doc, th), like.nextSibling);
   const when = noteTime(n) != null ? h(doc, 'p', { class: 'sub' }, h(doc, 'span', { 'data-time': noteTime(n) }, noteWhen(n, now))) : h(doc, 'p', { class: 'sub' });
   li = h(doc, 'li', { class: 'item note-item who-person', 'data-key': it.key, 'data-tx': n.tx },
     h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, s, when)),
@@ -837,10 +873,10 @@ export function notesBy(addr) {
   return { rows: noteGroups().filter((g) => g.author === a), events: store.notes.filter((n) => n.author === a).length };
 }
 /** Fills the hooks and starts reading. Each change redraws the page (rows that did not change are kept). */
-export function install(win = globalThis) {
+export function install(win = globalThis, { built = 'file' } = {}) {
   WIN = win;
   Object.assign(NOTES, {
-    ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount,
+    ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut,
     sig: () => `${store.version}`, empty: emptyWords, appSubject, siteSubject, sidenotes: SIDENOTES,
     builtTo, events: () => store.notes.length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
   });
@@ -859,9 +895,18 @@ export function install(win = globalThis) {
   };
   readJson('owners.json').then((d) => { setOwners(d); changed(); });
   walk.installed = true;
-  // the notes known at build time (data/notes.json) are in place before the first rows are drawn; the contract's
-  // index is then walked only down to the newest of them, so a visit reads only newer notes
-  NOTES.boot = readJson('notes.json').then((d) => { loadBuilt(d); });
+  // the notes known at build time come in the feed's own first file (data/home.json "notes"), so they are drawn with
+  // its first rows, never after them; a visit that starts on another page reads them from data/notes.json. The
+  // contract's index is then walked only down to the newest of them, so a visit reads only newer notes.
+  let booted = null;
+  NOTES.boot = new Promise((r) => { booted = r; });
+  let builtDone = false;
+  NOTES.built = (d) => {
+    if (builtDone) return; builtDone = true;
+    if (d && Array.isArray(d.logs)) { loadBuilt(d); booted(); return; }
+    readJson('notes.json').then((x) => { if (loadBuilt(x)) changed(); }).finally(() => booted());
+  };
+  if (built === 'file') NOTES.built(null);
   NOTES.first = NOTES.boot.then(() => readNotes());
   setInterval(() => readNotes(), POLL_MS);
 }

@@ -47,3 +47,16 @@ Taken from `site/style.css` (section "sidenotes") and `site/notes.mjs`.
 - **Post box** (`.note-box`): label mono 14px; textarea 16px sans, 1px ink border, min 88px, focus ring 2px `--focus`; "post note" uses the existing `.btn.primary`; byte counter mono 12px, #a3261b over 4,000; cost line and status mono 12px `--mute` (errors #a3261b).
 - **Tabs** (`.tab`, every page): the same box as the filter chips: mono 14px, 36px tall, 12px side padding, label centred, white with a 1px #c8c8c8 border (black on hover); the chosen tab is black with white text. The "everything · 12 / just the app · 4" switch reuses `.chip`.
 - No new colours or sizes: the type scale stays at 12/14/16/20/24 px (plus the existing 11px label).
+
+## Row bar (every feed, app page and profile row; notes in threads)
+
+Taken from `site/style.css` (section "fix pass (15 dec)") and `rowBarOf` / `actIcon` in `site/feed.mjs`.
+
+- One flex line, 32 px tall. Every child is 32 px tall and centred: bubble, heart, their counts, the thread link, "tx ↗" or "job ↗", and the outlined button. All of it is IBM Plex Mono 13 px; counts are weight 600.
+- Icons are inline SVG, 18 px, viewBox 0 0 24 24, no fill, stroke 1.8, square caps, mitred joins. A liked heart is filled with ink (#0B0B0B). The icon is 5 px from its count. The heart group is 14 px after the bubble group, and the thread link 14 px after the heart.
+- The thread link (`.all-notes-wrap`) grows up to its own width (flex-basis 0, min 48 px). A label too long for the space scrolls inside it, so the bar never wraps at 390 px.
+- A spacer pushes "tx ↗" and the button to the right: 12 px between them, and the button's right edge is on the card's content edge. The button (`.out-btn`) is 32 px tall with a 1 px ink border and 10 px side padding.
+- On an update row with a 64×40 thumbnail (`.site-line.has-line-thumb`), the bar is inset 76 px (64 px plus the 12 px gap), so the bubble lines up with the sentence.
+- **New rows**: `.new-line` above the first row holds `.new-btn` ("3 new · show"): full width, 40 px tall, mono 13 px weight 600, light blue with a 1 px ink border.
+- **Original picture button** (`.pic-open`): a 28 px white square with a 1 px ink border, 10 px in from the picture's top right, holding a 16 px icon. It opens `data-full` (the original) when the row shows a cached copy.
+- **Cards**: `.item` rows have a 1 px ink border. Swarm, site and work rows keep a 3 px #BFE3FF left edge.
