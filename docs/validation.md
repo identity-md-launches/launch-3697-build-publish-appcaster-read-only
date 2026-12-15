@@ -66,3 +66,29 @@ Better Interface review of the new parts (accessibility, layout, writing, typogr
 - UI: no connect button, the wallet is asked only on post/reply/like/hide; hide appears only on the visitor's own notes.
 - Finding fixed: the cost line was read before the notes had loaded and stayed on "posting costs gas" (`site/notes.mjs` readCost); it now waits for the first read.
 - Limits: screen-reader output was not listened to; contrast of the new grey on #fafafa was checked by the probe only.
+
+## Sidenotes revision (2026-12-15)
+
+Run on the final build. The browser checks used Playwright Chromium on `dist/` served locally at 390×844 and 1280×844. Node answers, the `Note` logs and `window.ethereum` were stubs; the events were the shipped ones. No real note was posted and no real wallet was used.
+
+- `npm run typecheck`: passes. `npm test`: 175 tests, all pass; seven are new, in `tests/notes-threads.test.mjs`. `npm run build`: passes, 2,746 files in dist.
+- Interaction script: 40 of 40 checks pass (20 at each width).
+  - A note on transaction `0x69ba…d1d7` is counted in the app and shown in token 103's thread. Its label is "on a transaction: hisdudeness.eth opened door 14 of Swarmvent Calendar and took its picture". A transaction that is only in the history pages (door 3) gets its sentence too.
+  - From that label, "post note" and "reply" sent one `post` call each, with the target `…/103`.
+  - "the swarm painted door 13 of Swarmvent Calendar" opens the thread of `imd:job:8342fefe-…` and posts to it.
+  - A note on `https://sidenotes.imd.site` shows in the Sidenotes app's notes as "on the site: sidenotes.imd.site".
+  - A note that arrived while typing left the text box focused, the caret at 2 and the box where it was.
+  - With the wallet request held open, editing the draft and submitting again sent no second request. After the receipt the note showed at once and the edited draft was still in the box.
+  - With no wallet, two tries in a row both ended with the no-wallet message.
+  - No page errors and no sideways scroll.
+- Probe (`taste.mjs`): 15 of 16 checks pass. `casing` fails on the same four boxes as before, at 1440: the uppercase titles "most active this week", "new apps" and "new sites", and the site name "IMD PICKS". The brief keeps the look, so they stay. 10 text boxes over pictures were not measured for contrast.
+- `site/deliveries.json`: all 264 swarm deliveries in the snapshot have their job.
+
+Better Interface review of the changed parts:
+
+- accessibility: focus was lost from the text box on a redraw, fixed in `site/home.mjs` `restoreFocus`; a retried error now reaches the `role="status"` line, fixed in `site/notes.mjs` `act`
+- writing: "Swarmvent Calendar #103 of Swarmvent Calendar" named the app twice, fixed in `thingWords` and `noteRow`; a box opened on a transaction now names what the note goes to
+- UI: an action still with the wallet could be sent twice, fixed with `BUSY` in `postBox` and `actButton`; buttons that are off look off (`.q-btn:disabled`)
+- layout, typography, colors: no new sizes, colors or spacing
+
+Not checked: a real post with a funded wallet, and a screen reader. The read of a job for a delivery newer than the build has a unit test with stubbed answers, and the same function read the 264 built ones; it was not seen in a browser, because no delivery was newer than the build.

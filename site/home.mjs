@@ -1154,7 +1154,10 @@ export function captureFocus(root, strip = null) {
   if (!within) return null;
   return { href: active.getAttribute?.('href') ?? null, cls: active.className, text: active.textContent,
     tag: active.tagName, inStrip: Boolean(strip?.contains?.(active)),
-    key: active.closest?.('[data-key]')?.getAttribute?.('data-key') ?? null };
+    key: active.closest?.('[data-key]')?.getAttribute?.('data-key') ?? null,
+    // a text box is found by its id; its caret, scroll and place on the screen go back with it
+    ...(active.tagName === 'TEXTAREA' ? { id: active.id, from: active.selectionStart, to: active.selectionEnd, dir: active.selectionDirection,
+      scroll: active.scrollTop, top: active.getBoundingClientRect?.().top } : {}) };
 }
 
 // Focus the control `was` described, if focus left root. Within a feed row it is looked
@@ -1162,6 +1165,16 @@ export function captureFocus(root, strip = null) {
 export function restoreFocus(root, was, scope) {
   const doc = root?.ownerDocument;
   if (!was || !scope || (typeof root.contains === 'function' && root.contains(doc?.activeElement) && doc.activeElement !== root)) return null;
+  if (was.tag === 'TEXTAREA') {
+    const ta = Array.from(scope.querySelectorAll?.('textarea') || []).find((t) => t.id === was.id) || null;
+    if (!ta) return null;
+    ta.focus?.({ preventScroll: true });
+    try { ta.setSelectionRange(was.from, was.to, was.dir || 'none'); } catch { /* the caret stays at the end */ }
+    ta.scrollTop = was.scroll || 0;
+    const moved = (ta.getBoundingClientRect?.().top ?? 0) - (was.top ?? 0);
+    if (Math.abs(moved) > 1) doc.defaultView?.scrollBy?.(0, moved);
+    return ta;
+  }
   const sel = was.tag === 'A' ? 'a[href]' : 'button';
   const same = (e) => (was.href != null ? e.getAttribute('href') === was.href : e.textContent === was.text) && e.className === was.cls;
   const sameHref = (e) => was.href != null && e.getAttribute('href') === was.href;

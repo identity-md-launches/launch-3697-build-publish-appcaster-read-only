@@ -11,6 +11,7 @@
 //   data/apps.json            weekly activity, and 24h / month / all-time counts, per contract
 //   data/catalogue.json       the app catalogue without fields the site never reads, plus app pictures
 //   data/abi/{addr}.json      the same, one file per app
+//   data/owners.json          what a sidenote's target sits under: site -> app, job -> site or app, delivery -> job
 // Older pages an app or wallet needs are listed in its file ("older"), so "show older" fetches only those.
 // node scripts/split.mjs [--out dist/data]
 import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
@@ -171,6 +172,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     }
     for (const w of jobWallets) await put(`jobs/${w}.json`, { ...meta, wallet: w, jobs: jobsBy[w] });
     await put('catalogue.json', cat);
+    await put('owners.json', ownersData({ src: sitesIn || {}, apps, siteApps: sw?.feed.siteApps || {}, jobsBy, titles, deliveries: await rd('deliveries.json').catch(() => ({})), events: folded, leadOf: H.leadOf, cut: F.cutTitle }));
     // the last week's counted events, compact: every "this week" number in the browser is counted from these and
     // the live ones (site/home.mjs weekRows). who is -1 when no known wallet acted
     const addrs = new Map(); const at = (a) => { if (!addrs.has(a)) addrs.set(a, addrs.size); return addrs.get(a); };
@@ -405,6 +407,41 @@ export function swarmData(src, apps, media, extra = {}) {
   };
 }
 const FEED_ROWS = 200;
+
+/**
+ * data/owners.json, read with the notes: the thing a site, a swarm job or a swarm delivery sits under, from every
+ * app, site version and job the build knows, so a thread never depends on which feed rows a visitor has loaded.
+ *   sites { host: app address, or the host that replaced it }
+ *   jobs  { job id: [site host or app address, title] }
+ *   tx    { delivery transaction: job id }
+ */
+export function ownersData({ src = {}, apps = {}, siteApps = {}, jobsBy = {}, titles = new Map(), deliveries = {}, events = [], leadOf = (_, a) => a, cut = (t) => t }) {
+  const sites = {}; const jobs = {};
+  const own = (id, to, title = null) => {
+    const k = lc(id); if (!/^[0-9a-f-]{36}$/.test(k) || !to || jobs[k]) return;
+    const t = cut(title || titles.get(id) || '', 60);
+    jobs[k] = t ? [to, t] : [to];
+  };
+  const byLaunch = new Map();
+  for (const [a, x] of Object.entries(apps)) {
+    const lead = lc(leadOf(apps, a)); const n = x?.launchNumber != null ? String(x.launchNumber) : null;
+    if (n && !byLaunch.has(n)) byLaunch.set(n, lead);
+    try { const h = new URL(x.siteUrl).host.toLowerCase(); if (!sites[h]) sites[h] = lead; } catch { /* no site */ }
+  }
+  for (const [n, l] of Object.entries(src.appSites || {})) if (l?.host && byLaunch.has(n) && !sites[l.host]) sites[l.host] = byLaunch.get(n);
+  for (const [h, a] of Object.entries(siteApps)) if (!sites[h]) sites[h] = lc(a);
+  for (const s of [...(src.linked || []), ...(src.sites || [])]) {
+    for (const old of s.was || []) if (old !== s.host && !sites[old]) sites[old] = s.host;
+    for (const id of [s.job, ...(s.versions || []).map((v) => v.job)]) own(id, s.host);
+  }
+  for (const l of Object.values(src.appSites || {})) if (l?.host) own(l.job, l.host);
+  // the jobs an app's contract ordered, then the jobs of the project that launched it
+  for (const w of src.work || []) if (apps[lc(w.orderer)]) own(w.job, lc(leadOf(apps, lc(w.orderer))), w.title);
+  for (const [w, list] of Object.entries(jobsBy)) if (apps[w]) for (const j of Array.isArray(list) ? list : []) own(j?.id, lc(leadOf(apps, w)), j?.title);
+  for (const e of events) if (deliveries[lc(e?.tx)]) own(deliveries[lc(e.tx)], lc(leadOf(apps, lc(e.app))));
+  for (const [n, p] of Object.entries(src.projects || {})) if (byLaunch.has(n)) for (const id of [p?.[0], ...(p?.[1] || []).map((v) => v?.[0])]) own(id, byLaunch.get(n));
+  return { sites, jobs, tx: deliveries };
+}
 
 /**
  * Sites hidden by default on the apps page and in the "new sites" box (behind "show all"):

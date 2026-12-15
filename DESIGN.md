@@ -35,6 +35,8 @@ What `site/style.css`, `site/index.html` and `site/*.mjs` implement. Square corn
 Taken from `site/style.css` (section "sidenotes") and `site/notes.mjs`.
 
 - **Notes control on a row**: `.notes-btn`, mono 12px (`--fs-xs`), at the right end of the row's bottom line (`.has-notes` is a wrapping flex row, the button has `margin-left: auto`), 32px tall. With notes it is ink and underlined ("3 notes"); without, `--mute` grey and plain ("add a note").
+- **Post button states**: off (half opacity) while the text is empty, over 4,000 bytes, or its last post is still with the wallet or unconfirmed; "like" and "hide" are off the same way. `.note-status` under the box says the current step, then "posted · view transaction" or what went wrong.
+- **What a thread is called**: a thing is named once ("door 14 of Swarmvent Calendar"); in a thread opened on a transaction the box names the token, job or app the new note goes to.
 - **Thread in place**: `.thread-box`, 2px ink rule on the left, #fafafa ground, 12px 16px padding (8px 10px under 600px). Notes are separated by a 1px `--rule` line; replies indent 16px (10px under 600px) behind a 1px rule.
 - **Note**: meta line mono 12px `--mute` (name · time · label), text 16px sans, line-height 1.5, `white-space: pre-wrap`, `overflow-wrap: anywhere` (plain text; links are not clickable). A note row in the feed shows its text on a `--grey` card (12px 16px).
 - **Label** (`.note-on`): mono 12px, ink, underlined button "on …".

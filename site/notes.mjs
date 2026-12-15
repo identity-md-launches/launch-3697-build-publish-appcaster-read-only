@@ -7,8 +7,12 @@
 // transaction to the Sidenotes contract calling post(text, target, parent, kind), with no ether.
 // No connect button: eth_accounts is read silently, only to show "hide" on the visitor's own notes.
 
-import { h, link, appName, leadOf, timeText, num } from './home.mjs';
+import { h, link, appName, leadOf, timeText, num, buildFeed, foldAppEvents, mintId, resultPic } from './home.mjs';
 import { NOTES, walletName, appNameMark, mintLabel, groupFeed, partsText, cutTitle } from './feed.mjs';
+import { launchTitle } from './names.mjs';
+import { srcOf } from './actors.mjs';
+import { INTAKE } from './intake-ids.mjs';
+import { completedUri, readJobOf } from './deliveries.mjs';
 import { rpcCall, DEFAULT_RPC, SECOND_RPC } from './chain.mjs';
 
 export const SIDENOTES = '0x6225e2eacdf209fa4c28c14e645135176b805898';
@@ -49,13 +53,13 @@ export function decodeNote(log) {
 }
 
 // ---------- the store ----------
-const store = { notes: [], byId: new Map(), readTo: DEPLOY_BLOCK - 1, version: 0, state: 'reading', times: new Map(), account: null };
+const store = { notes: [], byId: new Map(), byTx: new Set(), readTo: DEPLOY_BLOCK - 1, version: 0, state: 'reading', times: new Map(), account: null };
 const listeners = new Set();
 function changed() { store.version++; for (const f of listeners) { try { f(); } catch { /* next change redraws */ } } }
 const call = (m, p) => rpcCall(DEFAULT_RPC, m, p);
 export function addNotes(list) {
   let n = 0;
-  for (const x of list) if (x && !store.byId.has(x.id)) { store.byId.set(x.id, x); store.notes.push(x); n++; }
+  for (const x of list) if (x && !store.byId.has(x.id)) { store.byId.set(x.id, x); store.notes.push(x); const t = RE_TX.exec(x.target); if (t) store.byTx.add(t[1]); n++; }
   if (n) store.notes.sort((a, b) => b.block - a.block || b.logIndex - a.logIndex);
   return n;
 }
@@ -102,34 +106,118 @@ const RE_TX = /(?:^|[:/])(?:tx[:/])?(0x[0-9a-f]{64})$/;
 const S = () => globalThis.appcaster?.state || {};
 const appsNow = () => S().apps || {};
 function swarmRowOf(job) { return (S().swarmRows || []).find((r) => lc(r.job) === job) || null; }
-function siteOf(host) { return (S().swarmRows || []).find((r) => lc(r.host) === host) || null; }
-function txEvents(tx) { return [...(S().newerEvents || []), ...(S().events || [])].filter((e) => lc(e?.tx) === tx); }
-function txGroup(tx) { const evs = txEvents(tx); return evs.length ? groupFeed(evs, appsNow())[0] || null : null; }
+function siteRowOf(host) { return (S().swarmRows || []).find((r) => lc(r.host) === host) || null; }
 function appOfAddr(a) { const apps = appsNow(); const l = apps[a] ? leadOf(apps, a) : null; return l && apps[l] ? l : null; }
-/** The thing a target sits under: a token under its app, a site under its app, a job under its site or app, a transaction under its token or app. */
-export function parentOf(t) {
-  let m;
-  if ((m = RE_TOKEN.exec(t))) { const a = appOfAddr(m[1]); return a ? appSubject(a) : null; }
-  if ((m = RE_ADDR.exec(t))) { const a = appOfAddr(m[1]); return a && a !== m[1] ? appSubject(a) : null; }
-  if ((m = RE_SITE.exec(t))) { const r = siteOf(m[1]); return r?.app && appsNow()[lc(r.app)] ? appSubject(leadOf(appsNow(), lc(r.app))) : null; }
-  if ((m = RE_JOB.exec(t))) {
-    const r = swarmRowOf(m[1]); if (!r) return null;
-    if (r.host) return siteSubject(r.host);
-    const a = appOfAddr(lc(r.app || r.orderer)); return a ? appSubject(a) : null;
+
+// What sites, jobs and swarm deliveries sit under, from every one the build knows (data/owners.json, scripts/split.mjs
+// ownersData): never only from the feed rows a visitor has loaded. Newer ones come from the live rows and deliveries.
+const owners = { sites: {}, jobs: {}, tx: {}, read: false };
+export function setOwners(d) { for (const k of ['sites', 'jobs', 'tx']) if (d?.[k] && typeof d[k] === 'object') owners[k] = d[k]; owners.read = true; memo.clear(); }
+const readJson = async (rel) => { try { const r = await (WIN.fetch || fetch)(`./data/${rel}`); return r.ok ? await r.json() : null; } catch { return null; } };
+let siteMap = null; let siteMapOf = null;
+/** host -> app, from every app's own siteUrl (live launches too). */
+function appSites() {
+  const apps = appsNow();
+  if (siteMapOf !== apps) {
+    siteMap = new Map(); siteMapOf = apps;
+    for (const [a, x] of Object.entries(apps)) { try { const k = new URL(x.siteUrl).host.toLowerCase(); if (!siteMap.has(k)) siteMap.set(k, appOfAddr(a)); } catch { /* no site */ } }
   }
-  if ((m = RE_TX.exec(t))) {
-    const g = txGroup(m[1]); if (!g) return null;
-    const mint = (g.mints || [])[0];
-    const id = mint ? (mint.tokenId ?? mint.args?.tokenId ?? mint.args?.id) : null;
-    if (mint && id != null) return tokenSubject(lc(mint.contract || mint.app), String(id));
-    const a = appOfAddr(lc(g.app)); return a ? appSubject(a) : null;
+  return siteMap;
+}
+
+// ---------- transactions ----------
+const oldTx = new Map(); // transaction -> its events read from the history files (null while reading)
+/** The events of a transaction: the loaded ones, else its history page (data/tx/{xx}.json says which), read once. */
+function txEvents(tx) {
+  const now = (S().events || []).filter((e) => lc(e?.tx) === tx);
+  if (now.length) return now;
+  if (!oldTx.has(tx) && store.byTx.has(tx)) {
+    oldTx.set(tx, null);
+    readJson(`tx/${tx.slice(2, 4)}.json`).then(async (d) => {
+      const n = num(d?.tx?.[tx.slice(4, 16)]); if (n == null) return;
+      const evs = ((await readJson(n === 0 ? 'home.json' : `page/${n}.json`))?.events || []).filter((e) => lc(e?.tx) === tx);
+      if (evs.length) { oldTx.set(tx, evs); memo.clear(); changed(); }
+    });
+  }
+  const old = oldTx.get(tx);
+  return old ? foldAppEvents(appsNow(), old) : [];
+}
+const memo = new Map(); let memoOf = [];
+/** The feed item appcaster draws for a transaction (its sentence, app and mints), or null when it is not in the feed. */
+function txGroup(tx) {
+  const s = S();
+  if (memoOf[0] !== s.events || memoOf[1] !== s.apps) { memo.clear(); memoOf = [s.events, s.apps]; }
+  if (!memo.has(tx)) memo.set(tx, groupFeed(buildFeed(appsNow(), txEvents(tx)).filter((i) => lc(i.tx) === tx), appsNow())[0] || null);
+  return memo.get(tx);
+}
+/** Every token a transaction's events transferred or minted, the minted ones first. */
+function txTokens(g) {
+  const evs = g.events || []; const out = [];
+  const add = (e, id) => { const t = id != null && /^\d+$/.test(String(id)) ? tokenSubject(srcOf(e), String(id)) : null; if (t && !out.includes(t)) out.push(t); };
+  for (const e of g.mints || []) add(e, mintId(e));
+  for (const e of evs) {
+    if (e.event === 'Transfer' || e.event === 'TransferSingle') add(e, mintId(e));
+    else if (e.event === 'TransferBatch') for (const id of [].concat(e.args?.ids ?? [])) add(e, id);
+  }
+  return out;
+}
+const liveJobs = new Map(); // a delivery newer than the build -> { job, app }; job null while it is read
+const COMPLETED = '0xd4ad2d2ef4e8ea9995103f34e322dbefb2534f3a52984a308f7db8e257b76fa1'; // Completed(bytes32,uint8,bytes32,string,bool)
+/** The job a swarm delivery answers: the build's table, the result picture's job, else its result read live, once. */
+function jobOfDelivery(tx, app = null) {
+  const t = lc(tx); const known = owners.tx[t] || resultPic(t)?.job || liveJobs.get(t)?.job;
+  if (known) return lc(known);
+  if (owners.read && TX64.test(t) && !liveJobs.has(t)) {
+    liveJobs.set(t, { job: null, app });
+    call('eth_getTransactionReceipt', [t]).then((r) => {
+      const l = (r?.logs || []).find((x) => lc(x.address) === INTAKE && lc(x.topics?.[0]) === COMPLETED);
+      return l ? readJobOf(completedUri(l.data)) : null;
+    }).then((job) => { if (job) { liveJobs.set(t, { job, app }); changed(); } }, () => { /* the row keeps no notes control */ });
   }
   return null;
 }
+const TX64 = /^0x[0-9a-f]{64}$/;
+
+/** Everything a target sits directly under: a token under its app, a site under its app, a job under its site or app, a transaction under every token it carries, the job it delivered and its apps. */
+export function parentsOf(t) {
+  let m; const app = (a) => { const l = appOfAddr(lc(a)); return l ? [appSubject(l)] : []; };
+  if ((m = RE_TOKEN.exec(t))) return app(m[1]);
+  if ((m = RE_ADDR.exec(t))) return app(m[1]).filter((x) => x !== t);
+  if ((m = RE_SITE.exec(t))) {
+    const to = appSites().get(m[1]) || siteRowOf(m[1])?.app || owners.sites[m[1]];
+    if (!to) return [];
+    return /^0x/.test(to) ? app(to) : to === m[1] ? [] : [siteSubject(to)];
+  }
+  if ((m = RE_JOB.exec(t))) {
+    const r = swarmRowOf(m[1]); const to = owners.jobs[m[1]]?.[0] || r?.host || r?.app || r?.orderer || [...liveJobs.values()].find((x) => x.job === m[1])?.app;
+    return !to ? [] : /^0x/.test(to) ? app(to) : [siteSubject(to)];
+  }
+  if ((m = RE_TX.exec(t))) {
+    const g = txGroup(m[1]); if (!g) return [];
+    const job = g.who === 'swarm' ? jobOfDelivery(g.tx, g.app) : null;
+    return [...new Set([...(job ? [jobSubject(job)] : []), ...txTokens(g), ...app(g.app), ...(g.events || []).flatMap((e) => app(e.app))])];
+  }
+  return [];
+}
 /** A note on `t` belongs to the thread of `subject` when it is about the subject or anything under it. */
 export function inScope(t, subject) {
-  for (let x = t, i = 0; x && i < 5; x = parentOf(x), i++) if (x === subject) return true;
+  const seen = new Set([t]);
+  for (const x of seen) { if (x === subject) return true; if (seen.size < 200) for (const p of parentsOf(x)) seen.add(p); }
   return false;
+}
+/** What a new note on `t` is written to: an app, token, site or job. A transaction stands for the job it delivered, the token it carries or its app. null: nothing appcaster may write to. */
+export function writeTarget(t) {
+  const m = RE_TX.exec(t);
+  if (m) { const g = txGroup(m[1]); return !g || (g.who === 'swarm' && !jobOfDelivery(g.tx, g.app)) ? null : parentsOf(t)[0] || null; }
+  return RE_ADDR.test(t) || RE_TOKEN.test(t) || RE_SITE.test(t) || RE_JOB.test(t) ? t : null;
+}
+/** "door 14" when the token's own name says so ("Swarmvent Calendar door 14 #99"), else null. */
+function tokenWords(app, c, id) {
+  const name = String(S().media?.[`mint:${c}:${id}`]?.text || '').split('\n')[0]; const nm = `${appName(appsNow(), app)} `;
+  const own = name.startsWith(nm) && name.endsWith(` #${id}`) ? name.slice(nm.length, -(id.length + 2)) : '';
+  if (/^[a-z]+ \d+$/i.test(own)) return own.toLowerCase();
+  const took = (S().events || []).find((e) => e?.event === 'Taken' && e.args?.day != null && srcOf(e) === c && mintId(e) === id);
+  return took ? `door ${took.args.day}` : null;
 }
 /** What a target is, in words, for a label ("door 14", "a swarm job: painting door 13", "the site: x.imd.site"). */
 export function thingWords(t, withApp = true) {
@@ -138,20 +226,26 @@ export function thingWords(t, withApp = true) {
     const a = appOfAddr(m[1]) || m[1];
     const full = mintLabel(apps, { app: a, contract: m[1] }, m[2]);
     const nm = appName(apps, a);
-    const short = full.startsWith(`${nm} `) ? full.slice(nm.length + 1) : full;
-    return withApp ? `${short} of ${nm}` : full;
+    const short = tokenWords(a, m[1], m[2]) || (full.startsWith(`${nm} `) ? full.slice(nm.length + 1) : full);
+    return withApp ? `${short} of ${nm}` : short;
   }
   if ((m = RE_ADDR.exec(t))) return apps[m[1]] ? appName(apps, m[1]) : `${m[1].slice(0, 6)}…${m[1].slice(-4)}`;
   if ((m = RE_SITE.exec(t))) return `the site: ${m[1]}`;
-  if ((m = RE_JOB.exec(t))) { const r = swarmRowOf(m[1]); const ti = cutTitle(r?.title || (r?.jt || [])[0] || '', 60); return ti ? `a swarm job: ${ti}` : 'a swarm job'; }
-  if ((m = RE_TX.exec(t))) { const g = txGroup(m[1]); const s = g ? partsText(g.parts || [], S().names || null) : ''; return s ? `a transaction: ${s}` : 'a transaction'; }
+  if ((m = RE_JOB.exec(t))) { const r = swarmRowOf(m[1]); const ti = owners.jobs[m[1]]?.[1] || cutTitle(r?.title || (r?.jt || [])[0] || '', 60); return ti ? `a swarm job: ${ti}` : 'a swarm job'; }
+  if ((m = RE_TX.exec(t))) { const g = txGroup(m[1]); const s = !g ? '' : g.kind === 'launch' ? `new app: ${launchTitle(apps, g.app, g.launchNumber)}` : partsText(g.parts || [], S().names || null); return s ? `a transaction: ${s}` : 'a transaction'; }
   return t;
 }
-const appOfTarget = (t) => { for (let x = t, i = 0; x && i < 5; x = parentOf(x), i++) { const m = RE_ADDR.exec(x); if (m && appOfAddr(m[1]) === m[1]) return m[1]; } return null; };
+const appOfTarget = (t) => { const seen = new Set([t]); for (const x of seen) { const m = RE_ADDR.exec(x); if (m && appOfAddr(m[1]) === m[1]) return m[1]; if (seen.size < 200) for (const p of parentsOf(x)) seen.add(p); } return null; };
 
-/** The visible notes of a thread, newest first; `only` keeps the subject's own. */
+/** The visible notes of a thread, newest first; `only` keeps the subject's own. A reply follows the note it answers: one to a note about a transaction is written to the thing under it. */
 export function threadNotes(subject, only = false) {
-  return store.notes.filter((n) => noteShows(n) && (only ? n.target === subject : inScope(n.target, subject)));
+  const scope = new Map();
+  const has = (n, i = 0) => {
+    if (!n || i > 50) return false;
+    if (!scope.has(n.id)) scope.set(n.id, inScope(n.target, subject) || has(store.byId.get(n.parent), i + 1));
+    return scope.get(n.id);
+  };
+  return store.notes.filter((n) => noteShows(n) && (only ? n.target === subject : has(n)));
 }
 export const threadCount = (subject, only = false) => threadNotes(subject, only).length;
 
@@ -194,6 +288,8 @@ async function readCost() {
 export async function sendPost(win, { text = '', target, parent = ZERO_ID, kind = 0, author = null }, say) {
   const eth = win.ethereum;
   if (!eth?.request) throw new Error('posting needs a browser wallet in this browser; reading works without one');
+  // a new note or reply is about an app, a token, a site or a swarm job, never a transaction; a like or a hide names its note and keeps that note's target, so every reader finds it there
+  if (kind === 0 && writeTarget(target) !== target) throw new Error('appcaster writes notes about apps, tokens, sites and swarm jobs only');
   if (bytesOf(text) > MAX_BYTES) throw new Error(`a note holds up to ${MAX_BYTES.toLocaleString('en-US')} bytes`);
   const accs = await eth.request({ method: 'eth_requestAccounts' });
   const from = lc(accs?.[0]);
@@ -227,30 +323,47 @@ const FLASH = new Map(); // box key -> { text, hash, error }
 const REPLYING = new Map(); // thread key -> note id with an open reply box
 let WIN = globalThis;
 
-function status(doc, key) {
+function fillStatus(doc, p, key) {
   const f = FLASH.get(key);
-  const p = h(doc, 'p', { class: `note-status${f?.error ? ' err' : ''}`, role: 'status' });
-  if (f) { p.appendChild(doc.createTextNode(f.text)); const a = txLink(doc, f.hash); if (a) { p.appendChild(doc.createTextNode(' · ')); p.appendChild(a); } }
+  p.className = `note-status${f?.error ? ' err' : ''}`;
+  p.replaceChildren(...(f ? [doc.createTextNode(f.text)] : []));
+  const a = f ? txLink(doc, f.hash) : null;
+  if (a) { p.appendChild(doc.createTextNode(' · ')); p.appendChild(a); }
+}
+function status(doc, key) {
+  const p = h(doc, 'p', { class: 'note-status', role: 'status', 'data-status': key });
+  fillStatus(doc, p, key);
   return p;
 }
-function act(doc, key, btn, fn) {
-  btn.disabled = true; FLASH.set(key, { text: 'asking your wallet…' });
-  const st = btn.closest?.('.note-box, .note, .item')?.querySelector?.('.note-status');
-  const say = (t) => { FLASH.set(key, { text: t }); if (st) st.textContent = t; };
-  say('asking your wallet…');
-  fn(say).then((r) => { FLASH.set(key, { text: 'posted', hash: r.hash }); changed(); },
-    (e) => { FLASH.set(key, { text: e?.code === 4001 ? 'you declined in your wallet; nothing was sent' : `not posted: ${e?.message || e}`, hash: e?.hash || null, error: true }); btn.disabled = false; changed(); });
+const BUSY = new Set(); // keys with a wallet request or a receipt still open: one at a time for each box or note
+/** Runs one wallet action. Its words go to the status lines on the page as well as to FLASH, so a result that reads the same as the last one still replaces "asking your wallet…". */
+function act(doc, key, done, fn) {
+  if (BUSY.has(key)) return;
+  BUSY.add(key);
+  const say = (f) => { FLASH.set(key, f); for (const p of Array.from(doc.querySelectorAll?.('[data-status]') || [])) if (p.getAttribute('data-status') === key) fillStatus(doc, p, key); };
+  const end = (f) => { BUSY.delete(key); say(f); done(); changed(); };
+  say({ text: 'asking your wallet…' }); done();
+  fn((text) => say({ text })).then((r) => end({ text: 'posted', hash: r.hash }),
+    (e) => end({ text: e?.code === 4001 ? 'you declined in your wallet; nothing was sent' : `not posted: ${e?.message || e}`, hash: e?.hash || null, error: true }));
+}
+/** A "like" or "hide" button: off while this note's last action is still open. */
+function actButton(doc, n, kind, words, attrs = {}) {
+  const k = `act:${n.id}`;
+  const b = h(doc, 'button', { type: 'button', class: 'q-btn', ...attrs }, words);
+  b.disabled = BUSY.has(k);
+  b.addEventListener?.('click', () => act(doc, k, () => { b.disabled = BUSY.has(k); }, (say) => sendPost(WIN, { target: n.target, parent: n.id, kind, author: kind === 2 ? n.author : null }, say)));
+  return b;
 }
 
 /** The post box: a labelled text area counted in bytes as typed, "post note", and the cost line. */
-export function postBox(doc, target, { parent = null, label = null, key = null } = {}) {
+export function postBox(doc, target, { parent = null, label = null, key = null, posted = null } = {}) {
   const k = key || `box:${target}:${parent?.id || ''}`;
   const id = `nb-${Math.abs([...k].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7)).toString(36)}`;
   const ta = h(doc, 'textarea', { id, class: 'note-input', rows: '3', placeholder: parent ? 'write a reply' : 'write a note', spellcheck: 'true' });
   ta.value = DRAFTS.get(k) || '';
   const count = h(doc, 'span', { class: 'note-count', 'aria-live': 'polite' });
   const btn = h(doc, 'button', { type: 'submit', class: 'btn primary note-post' }, parent ? 'reply' : 'post note');
-  const upd = () => { const n = bytesOf(ta.value); count.textContent = `${n.toLocaleString('en-US')} / 4,000 bytes`; count.classList?.toggle('over', n > MAX_BYTES); btn.disabled = n > MAX_BYTES || !ta.value.trim(); DRAFTS.set(k, ta.value); };
+  const upd = () => { const n = bytesOf(ta.value); count.textContent = `${n.toLocaleString('en-US')} / 4,000 bytes`; count.classList?.toggle('over', n > MAX_BYTES); btn.disabled = BUSY.has(k) || n > MAX_BYTES || !ta.value.trim(); DRAFTS.set(k, ta.value); };
   ta.addEventListener?.('input', upd); upd();
   if (!costText) readCost();
   const form = h(doc, 'form', { class: 'note-box', 'data-box': k },
@@ -261,9 +374,14 @@ export function postBox(doc, target, { parent = null, label = null, key = null }
     status(doc, k));
   form.addEventListener?.('submit', (e) => {
     e.preventDefault();
-    if (!ta.value.trim() || bytesOf(ta.value) > MAX_BYTES) return;
+    if (BUSY.has(k) || !ta.value.trim() || bytesOf(ta.value) > MAX_BYTES) return;
     const text = ta.value;
-    act(doc, k, btn, (say) => sendPost(WIN, { text, target, parent: parent?.id || ZERO_ID, kind: 0 }, say).then((r) => { DRAFTS.delete(k); if (parent) REPLYING.clear(); return r; }));
+    act(doc, k, upd, (say) => sendPost(WIN, { text, target, parent: parent?.id || ZERO_ID, kind: 0 }, say).then((r) => {
+      // a draft changed while the first one was being sent stays in its box
+      if (DRAFTS.get(k) === text) { DRAFTS.delete(k); ta.value = ''; if (parent) for (const [t, id] of REPLYING) if (id === parent.id) REPLYING.delete(t); }
+      posted?.();
+      return r;
+    }));
   });
   return form;
 }
@@ -274,13 +392,11 @@ function noteItem(doc, n, subject, kids, tkey, onLabel) {
   const likes = likesOf(n.id);
   const liked = store.account && likes.has(store.account);
   const k = `act:${n.id}`;
-  const reply = h(doc, 'button', { type: 'button', class: 'q-btn', 'aria-expanded': String(REPLYING.get(tkey) === n.id) }, 'reply');
-  reply.addEventListener?.('click', () => { REPLYING.set(tkey, REPLYING.get(tkey) === n.id ? null : n.id); changed(); });
-  const like = h(doc, 'button', { type: 'button', class: 'q-btn', 'aria-pressed': String(Boolean(liked)) }, likes.size ? `like · ${likes.size}` : 'like');
-  like.addEventListener?.('click', () => act(doc, k, like, (say) => sendPost(WIN, { target: n.target, parent: n.id, kind: 1 }, say)));
-  const own = store.account && store.account === n.author;
-  const hide = own ? h(doc, 'button', { type: 'button', class: 'q-btn' }, 'hide') : null;
-  hide?.addEventListener?.('click', () => act(doc, k, hide, (say) => sendPost(WIN, { target: n.target, parent: n.id, kind: 2, author: n.author }, say)));
+  const to = writeTarget(n.target);
+  const reply = to ? h(doc, 'button', { type: 'button', class: 'q-btn', 'aria-expanded': String(REPLYING.get(tkey) === n.id) }, 'reply') : null;
+  reply?.addEventListener?.('click', () => { REPLYING.set(tkey, REPLYING.get(tkey) === n.id ? null : n.id); changed(); });
+  const like = actButton(doc, n, 1, likes.size ? `like · ${likes.size}` : 'like', { 'aria-pressed': String(Boolean(liked)) });
+  const hide = store.account && store.account === n.author ? actButton(doc, n, 2, 'hide') : null;
   let label = null;
   if (n.target !== subject) {
     label = h(doc, 'button', { type: 'button', class: 'note-on' }, `on ${thingWords(n.target, false)}`);
@@ -291,7 +407,7 @@ function noteItem(doc, n, subject, kids, tkey, onLabel) {
     h(doc, 'p', { class: 'note-text' }, n.text),
     h(doc, 'p', { class: 'quiet note-acts' }, reply, like, hide),
     status(doc, k),
-    REPLYING.get(tkey) === n.id ? postBox(doc, n.target, { parent: n, label: 'reply', key: `reply:${n.id}` }) : null,
+    to && REPLYING.get(tkey) === n.id ? postBox(doc, to, { parent: n, label: 'reply', key: `reply:${n.id}` }) : null,
     kids && kids.length ? h(doc, 'ol', { class: 'note-replies' }, ...kids) : null);
 }
 /** A thread: notes newest first, replies indented under their note (oldest first). */
@@ -309,15 +425,16 @@ const VIEW = new Map(); // host key -> subject being shown after a label was pre
 /** A thread in place (under a feed row): the thread, then the post box at its end. */
 export function threadInPlace(doc, subject, key) {
   const cur = VIEW.get(key) || subject;
+  const to = writeTarget(cur);
   const back = cur !== subject ? h(doc, 'button', { type: 'button', class: 'q-btn note-back' }, `← back to ${thingWords(subject, true)}`) : null;
   back?.addEventListener?.('click', () => { VIEW.delete(key); changed(); });
   return h(doc, 'div', { class: 'thread-box' },
     cur !== subject ? h(doc, 'p', { class: 'note-meta' }, `notes on ${thingWords(cur, true)}`) : null, back,
     threadList(doc, cur, false, key, (t) => { VIEW.set(key, t); changed(); }),
-    postBox(doc, cur, { label: `add a note on ${thingWords(cur, true)}`, key: `box:${key}:${cur}` }));
+    to ? postBox(doc, to, { label: `add a note on ${thingWords(to, true)}`, key: `box:${key}:${to}`, posted: () => { if (to !== cur) VIEW.set(key, to); } }) : null);
 }
 
-/** The thing a feed row is about: a minted token, a swarm row's job (a site row's site), else the app. */
+/** The thing a feed row is about: a minted token, a swarm row's or delivery's job (a site row's site), else the app. */
 export function rowSubject(it, apps) {
   if (it.kind === 'note') return it.subject;
   if (it.kind === 'swarmrow') {
@@ -327,6 +444,8 @@ export function rowSubject(it, apps) {
     const a = it.app && apps?.[lc(it.app)] ? leadOf(apps, lc(it.app)) : null;
     return a ? appSubject(a) : null;
   }
+  // a swarm delivery is its job's row; until the job is known it has no subject (a note would go to the wrong thing)
+  if (it.who === 'swarm' && it.kind === 'tx') { const job = jobOfDelivery(it.tx, lc(it.app)); return job ? jobSubject(job) : null; }
   const m = (it.mints || []).find((e) => (e.tokenId ?? e.args?.tokenId ?? e.args?.id) != null);
   if (m) return tokenSubject(lc(m.contract || m.app), String(m.tokenId ?? m.args?.tokenId ?? m.args?.id));
   const a = it.app && apps?.[lc(it.app)] ? leadOf(apps, lc(it.app)) : lc(it.app);
@@ -367,16 +486,16 @@ function noteRow(doc, it, apps, names, now) {
   const s = h(doc, 'p', { class: 'sentence' }, walletName(doc, n.author, names));
   if (parent && parent.kind === 0) { s.appendChild(doc.createTextNode(' replied to ')); s.appendChild(walletName(doc, parent.author, names)); s.appendChild(doc.createTextNode(' on ')); }
   else s.appendChild(doc.createTextNode(' left a note on '));
-  if (thing) s.appendChild(doc.createTextNode(app ? `${thing} of ` : thing));
-  if (app) s.appendChild(appNameMark(doc, apps, app, appName(apps, app)));
+  // the app is named once: a transaction's sentence or a job's title often says it already
+  const named = Boolean(thing && app && (RE_TX.test(n.target) || RE_JOB.test(n.target)) && thing.toLowerCase().includes(appName(apps, app).toLowerCase()));
+  if (thing) s.appendChild(doc.createTextNode(app && !named ? `${thing} of ` : thing));
+  if (app && !named) s.appendChild(appNameMark(doc, apps, app, appName(apps, app)));
   const key = `row:note:${n.id}`;
   const likes = likesOf(n.id); const count = threadCount(n.target);
-  const reply = h(doc, 'button', { type: 'button', class: 'q-btn' }, 'reply');
-  reply.addEventListener?.('click', () => { OPEN.set(key, n.target); REPLYING.set(key, n.id); changed(); });
-  const like = h(doc, 'button', { type: 'button', class: 'q-btn' }, likes.size ? `like · ${likes.size}` : 'like');
-  like.addEventListener?.('click', () => act(doc, `act:${n.id}`, like, (say) => sendPost(WIN, { target: n.target, parent: n.id, kind: 1 }, say)));
-  const hide = store.account === n.author ? h(doc, 'button', { type: 'button', class: 'q-btn' }, 'hide') : null;
-  hide?.addEventListener?.('click', () => act(doc, `act:${n.id}`, hide, (say) => sendPost(WIN, { target: n.target, parent: n.id, kind: 2, author: n.author }, say)));
+  const reply = writeTarget(n.target) ? h(doc, 'button', { type: 'button', class: 'q-btn' }, 'reply') : null;
+  reply?.addEventListener?.('click', () => { OPEN.set(key, n.target); REPLYING.set(key, n.id); changed(); });
+  const like = actButton(doc, n, 1, likes.size ? `like · ${likes.size}` : 'like');
+  const hide = store.account === n.author ? actButton(doc, n, 2, 'hide') : null;
   const open = OPEN.has(key);
   const th = h(doc, 'button', { type: 'button', class: 'q-btn notes-btn', 'aria-expanded': String(open) }, `thread · ${count} ${count === 1 ? 'note' : 'notes'}`);
   th.addEventListener?.('click', () => { if (OPEN.has(key)) OPEN.delete(key); else OPEN.set(key, n.target); changed(); });
@@ -397,10 +516,11 @@ export function notesPanel(doc, subject, ownWord = 'just the app') {
   const chip = (k, words) => { const b = h(doc, 'button', { type: 'button', class: `chip${mode === k ? ' on' : ''}`, 'aria-pressed': String(mode === k) }, words); b.addEventListener?.('click', () => { PANEL.set(subject, k); changed(); }); return b; };
   const key = `panel:${subject}`;
   const cur = VIEW.get(key);
+  const to = cur ? writeTarget(cur) : subject;
   const back = cur ? h(doc, 'button', { type: 'button', class: 'q-btn note-back' }, '← back to all notes') : null;
   back?.addEventListener?.('click', () => { VIEW.delete(key); changed(); });
   return h(doc, 'div', { class: 'notes-panel' },
-    postBox(doc, cur || subject, { label: `add a note on ${thingWords(cur || subject, true)}`, key: `box:${key}:${cur || ''}` }),
+    to ? postBox(doc, to, { label: `add a note on ${thingWords(to, true)}`, key: `box:${key}:${to}`, posted: () => { if (cur && to !== cur) VIEW.set(key, to); } }) : null,
     cur ? h(doc, 'p', { class: 'note-meta' }, `notes on ${thingWords(cur, true)} `, back) : h(doc, 'div', { class: 'chips', role: 'group', 'aria-label': 'which notes' }, chip('all', `everything · ${all}`), chip('own', `${ownWord} · ${own}`)),
     threadList(doc, cur || subject, cur ? false : mode === 'own', key, (t) => { VIEW.set(key, t); changed(); }));
 }
@@ -416,6 +536,7 @@ export function install(win = globalThis) {
   let t = null;
   listeners.add(() => { clearTimeout(t); t = setTimeout(() => { try { win.appcaster?.redraw?.(); } catch { /* next change */ } }, 30); });
   readAccount(win);
+  readJson('owners.json').then((d) => { setOwners(d); changed(); });
   readNotes();
   setInterval(readNotes, POLL_MS);
 }
