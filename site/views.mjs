@@ -12,8 +12,9 @@
 // and only one page of rows is ever drawn:
 //   #/app/<a>?page=N   #/people?page=N   #/profile/<p>?page=N   #/profile/<p>?app=<a>&page=N
 
+import { receivedSet } from './home.mjs';
 import { h, link, img, previewOf, statusBar, buildFeed, visibleEvents, appName, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num, replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl, appIcon, cleanDesc, rankApps, filterChips, mintId, hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, isTradeEvent, countable, listedGroups, isListed, weekRows, weekCounts, weekPeople, previewSize } from './home.mjs';
-import { walletName, NOTES } from './feed.mjs';
+import { walletName, NOTES, withNotePeople } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { placePictures, sizedFigure } from './feed.mjs';
 import { groupFeed, groupPlanned, fillList, moreButton, isWallet, legacyStart, adoptRows, groupsSig } from './feed.mjs';
@@ -314,7 +315,7 @@ export function appData(state, addr) {
 const appFilter = new Map(); // app -> chosen feed filter, kept across redraws
 export const APP_FILTERS = [
   { key: 'all', label: 'everything' }, { key: 'people', label: 'people' },
-  { key: 'swarm', label: 'swarm' }, { key: 'pictures', label: 'with pictures' },
+  { key: 'swarm', label: 'sites and swarm work' }, { key: 'pictures', label: 'with pictures' },
 ];
 export const WEEK_S = 7 * 24 * 3600;
 const HIDDEN_EV = ['Approval', 'ApprovalForAll', 'Transfer', 'BatchMetadataUpdate', 'MetadataUpdate'];
@@ -617,7 +618,7 @@ const checkingText = (n) => `checking ${n === 1 ? 'one more address' : `${n} mor
 export const TOP_USERS = 10;
 export const TOP_PERIODS = [
   { key: 'day', label: 'last 24 hours', tab: '24h', secs: 24 * 3600 },
-  { key: 'week', label: 'last week', tab: 'week', secs: 7 * 24 * 3600 },
+  { key: 'week', label: 'last 7 days', tab: 'week', secs: 7 * 24 * 3600 },
   { key: 'month', label: 'last month', tab: 'month', secs: 30 * 24 * 3600 },
   { key: 'all', label: 'all time', tab: 'all time', secs: null },
 ];
@@ -681,7 +682,7 @@ function topUsersBox(doc, c, addr, feed) {
     const fromNotes = NOTES.ready && NOTES.isSidenotes(addr) && NOTES.people ? Object.assign(NOTES.people(p.secs == null ? null : c.now - p.secs).slice(0, TOP_USERS), { checking: 0 }) : null;
     const ranked = fromNotes ? fromNotes : wk ? Object.assign(wk.slice(0, TOP_USERS).map((r) => ({ ...r, apps: [...r.apps].sort((x, y) => ((y[0] === addr) - (x[0] === addr)) || (y[1] - x[1])) })), { checking: 0 }) : Array.isArray(pt) ? Object.assign(pt.slice(), { checking: 0 }) : topUsers(c, feed, p.key);
     const panel = h(doc, 'div', { class: 'top-panel', role: 'tabpanel', id: id(`p-${p.key}`), 'aria-labelledby': id(`t-${p.key}`), hidden: on ? null : '' },
-      ranked.length ? h(doc, 'ol', { class: 'people people-sm' }, ...ranked.map((r, i) => personRow(doc, c, r, i, chipsOf(r, p), `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)))
+      ranked.length ? h(doc, 'ol', { class: 'people people-sm' }, ...ranked.map((r, i) => personRow(doc, c, r, i, chipsOf(r, p).filter((x) => lc(Array.isArray(x) ? x[0] : x?.app) !== lc(addr)), `${plural(r.count, 'event')}${r.mints ? ` · ${plural(r.mints, 'mint')}` : ''}`)))
         : h(doc, 'p', { class: 'empty' }, ranked.checking ? checkingText(ranked.checking) : `no wallets in the ${p.label}`),
       ranked.length && ranked.checking ? h(doc, 'p', { class: 'empty checking', role: 'status' }, checkingText(ranked.checking)) : null);
     box.appendChild(panel);
@@ -911,7 +912,7 @@ export function explorerJob(o, orders = null) {
 
 export const PERIODS = [
   { key: 'day', label: 'last 24 hours', tab: '24h', secs: 24 * 3600 },
-  { key: 'week', label: 'last week', tab: 'week', secs: 7 * 24 * 3600 },
+  { key: 'week', label: 'last 7 days', tab: 'week', secs: 7 * 24 * 3600 },
   { key: 'month', label: 'last month', tab: 'month', secs: 30 * 24 * 3600 },
   { key: 'all', label: 'all time', tab: 'all time', secs: null },
 ];
@@ -919,12 +920,15 @@ export const PERIODS = [
 // Wallets only (never the zero address, a listed app contract or a known token/protocol
 // contract), ranked by visible events in the period, counted back from now. Every event
 // counts; grouping by transaction is how the feed shows them, not how they are counted.
+/** "in the last 7 days", ", all time": the words after a count of wallets or apps. */
+export const periodWords = (p) => (p.secs == null ? ', all time' : ` in the ${p.label}`);
 export function rankPeople(state, period = 'all') {
   const c = ctx(state);
   const p = PERIODS.find((x) => x.key === period) || PERIODS[3];
   const rolled = p.secs != null && p.secs <= WEEK_S ? weekPeople(state, p.secs) : null; // a day, a week: from now, live events included
-  if (rolled) return Object.assign(rolled, { checking: 0 });
+  if (rolled) return Object.assign(withNotePeople(rolled, c.now - p.secs), { checking: 0 });
   const since = p.secs == null ? null : c.now - p.secs;
+  const got = receivedSet(c.events); // copies and deliveries a wallet received do not count
   const map = new Map();
   const ok = rankableWallets(c);
   const preRows0 = c.pre?.people?.users?.[p.key];
@@ -932,6 +936,7 @@ export function rankPeople(state, period = 'all') {
   if (Array.isArray(preRows)) for (const r of fromPre(preRows)) map.set(r.addr, r);
   for (const e of countable(c.apps, c.events)) {
     if (Array.isArray(preRows) && !newer(c, e)) continue;
+    if (got.has(e)) continue;
     const who = personOf(e);
     if (!ok(who)) continue;
     const t = num(e.time);
@@ -946,7 +951,8 @@ export function rankPeople(state, period = 'all') {
     map.set(who, r);
   }
   ok.flush();
-  return withChecking([...map.values()].sort((x, y) => (y.count - x.count) || ((y.last?.block ?? -1) - (x.last?.block ?? -1)) || (x.addr < y.addr ? -1 : 1)), ok);
+  const ranked = withChecking([...map.values()].sort((x, y) => (y.count - x.count) || ((y.last?.block ?? -1) - (x.last?.block ?? -1)) || (x.addr < y.addr ? -1 : 1)), ok);
+  return Object.assign(withNotePeople(ranked, since), { checking: ranked.checking || 0 });
 }
 
 // Builders: wallets ranked by the apps they made (the explorer's "ordered by" wallet of the job that
@@ -1056,7 +1062,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
     const head = h(doc, 'div', { class: 'head' },
       h(doc, 'div', { class: 'head-body' },
         h(doc, 'h1', { class: 'title' }, 'people'),
-        h(doc, 'p', { class: 'caption' }, `${plural(ranked.length, 'builder')}, ${p.label} · ranked by apps made (by launch date), then by sites published, then by jobs ordered from the swarm`)));
+        h(doc, 'p', { class: 'caption' }, `${plural(ranked.length, 'builder')}${periodWords(p)} · ranked by apps made (by launch date), then by sites published, then by jobs ordered from the swarm`)));
     const key = `builders:${p.key}`;
     const n = shownFor(key);
     let list;
@@ -1085,7 +1091,7 @@ export function renderPeople(root, state, period = 'week', who = 'users') {
   const head = h(doc, 'div', { class: 'head' },
     h(doc, 'div', { class: 'head-body' },
       h(doc, 'h1', { class: 'title' }, 'people'),
-      h(doc, 'p', { class: 'caption' }, `${plural(total, 'wallet')}, ${p.label} · ranked by events in that time`)));
+      h(doc, 'p', { class: 'caption' }, `${plural(total, 'wallet')}${periodWords(p)} · ranked by events in that time`)));
   const key = `people:${p.key}`;
   const n = shownFor(key);
   let list;

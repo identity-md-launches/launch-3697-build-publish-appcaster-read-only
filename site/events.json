@@ -1,8 +1,8 @@
 {
  "fromBlock": 26130075,
- "toBlock": 26633168,
- "blockHash": "0xd46d8e9c01450174a01e33ad1abbf6d57509cdae4f498abe94adba82fe41f3d8",
- "toTime": 1797307223,
+ "toBlock": 26636489,
+ "blockHash": "0x7fd2594b2e1e96a5cb5e7e7b469af09b89bb3414e95bdb18237411b2ba7bbe60",
+ "toTime": 1797347159,
  "scanned": [
   "0x512c9c2f5705fa0f049df5f47192f38edc1afa54",
   "0x23356e4960e00314949049ecf4651bd284294639",
@@ -281,6 +281,297 @@
   "0x0629c60759a8b876de2b4596b58284b36510013c"
  ],
  "events": [
+  {
+   "app": "0x22fded8abce0d93979ebb2a04cfc37c110abe0cc",
+   "block": 26635645,
+   "logIndex": 314,
+   "tx": "0x250a33b93cc7c9bce8b1b054c2ddc4ef4b72c906fc2d8a2e30136c20354e872a",
+   "time": 1797336995,
+   "event": "FeeSplit",
+   "args": {
+    "router": "0x4313c378cc91ea583c91387b9216e2c03096b27f",
+    "buy": false,
+    "grossETH": "1594333111173199",
+    "rewards": "39858327779330",
+    "team": "15943331111731",
+    "surplus": "0",
+    "asClaim": false
+   },
+   "person": "0x4313c378cc91ea583c91387b9216e2c03096b27f",
+   "tokenId": null
+  },
+  {
+   "app": "0x22fded8abce0d93979ebb2a04cfc37c110abe0cc",
+   "block": 26635645,
+   "logIndex": 313,
+   "tx": "0x250a33b93cc7c9bce8b1b054c2ddc4ef4b72c906fc2d8a2e30136c20354e872a",
+   "time": 1797336995,
+   "event": "TeamPaid",
+   "args": {
+    "amount": "15943331111731"
+   },
+   "person": "0x22fded8abce0d93979ebb2a04cfc37c110abe0cc",
+   "tokenId": null
+  },
+  {
+   "app": "0x42ebcf86e3ab0445ba0362f911a7e8fad6ace0cc",
+   "block": 26634500,
+   "logIndex": 650,
+   "tx": "0x0c92d997b9aa0fd3726b91c36e8df4f80f7c8234ec767dc4c89e5b1b2bcefa05",
+   "time": 1797323219,
+   "event": "FeeTaken",
+   "args": {
+    "seller": "0xf5fa0f11364cc7695c2e8c3f7c9a7de3ea2483f1",
+    "shiftFee": "14745779363174709104856",
+    "ethFee": "169900955532793"
+   },
+   "person": "0xf5fa0f11364cc7695c2e8c3f7c9a7de3ea2483f1",
+   "tokenId": null
+  },
+  {
+   "app": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "block": 26634105,
+   "logIndex": 181,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "Delivered",
+   "args": {
+    "issueId": "54",
+    "subscriber": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
+    "deliverer": "0xca11bde05977b3631167028862be2a173976ca11"
+   },
+   "person": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634105,
+   "logIndex": 180,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "TransferSingle",
+   "args": {
+    "operator": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
+    "id": "54",
+    "value": "1"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": "54"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634105,
+   "logIndex": 179,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "CopiesMinted",
+   "args": {
+    "issueId": "54",
+    "payer": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "recipient": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
+    "quantity": "1",
+    "amountPaid": "100000000000000000"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": null
+  },
+  {
+   "app": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "block": 26634105,
+   "logIndex": 176,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "Delivered",
+   "args": {
+    "issueId": "54",
+    "subscriber": "0xa4ad5765f70cb2349bf674271c0fbeb9f4375717",
+    "deliverer": "0xca11bde05977b3631167028862be2a173976ca11"
+   },
+   "person": "0xa4ad5765f70cb2349bf674271c0fbeb9f4375717",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634105,
+   "logIndex": 175,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "TransferSingle",
+   "args": {
+    "operator": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0xa4ad5765f70cb2349bf674271c0fbeb9f4375717",
+    "id": "54",
+    "value": "1"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": "54"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634105,
+   "logIndex": 174,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "CopiesMinted",
+   "args": {
+    "issueId": "54",
+    "payer": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "recipient": "0xa4ad5765f70cb2349bf674271c0fbeb9f4375717",
+    "quantity": "1",
+    "amountPaid": "100000000000000000"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": null
+  },
+  {
+   "app": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "block": 26634105,
+   "logIndex": 171,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "Delivered",
+   "args": {
+    "issueId": "54",
+    "subscriber": "0x047f606fd5b2baa5f5c6c4ab8958e45cb6b054b7",
+    "deliverer": "0xca11bde05977b3631167028862be2a173976ca11"
+   },
+   "person": "0x047f606fd5b2baa5f5c6c4ab8958e45cb6b054b7",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634105,
+   "logIndex": 170,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "TransferSingle",
+   "args": {
+    "operator": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0x047f606fd5b2baa5f5c6c4ab8958e45cb6b054b7",
+    "id": "54",
+    "value": "1"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": "54"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634105,
+   "logIndex": 169,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "CopiesMinted",
+   "args": {
+    "issueId": "54",
+    "payer": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "recipient": "0x047f606fd5b2baa5f5c6c4ab8958e45cb6b054b7",
+    "quantity": "1",
+    "amountPaid": "100000000000000000"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": null
+  },
+  {
+   "app": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "block": 26634105,
+   "logIndex": 166,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "Delivered",
+   "args": {
+    "issueId": "54",
+    "subscriber": "0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40",
+    "deliverer": "0xca11bde05977b3631167028862be2a173976ca11"
+   },
+   "person": "0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634105,
+   "logIndex": 165,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "TransferSingle",
+   "args": {
+    "operator": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40",
+    "id": "54",
+    "value": "1"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": "54"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634105,
+   "logIndex": 164,
+   "tx": "0x7f01f9ed860ee622dd70e0adde0afeabb2c6de9e2e9b1867d386161174de6137",
+   "time": 1797318479,
+   "event": "CopiesMinted",
+   "args": {
+    "issueId": "54",
+    "payer": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "recipient": "0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40",
+    "quantity": "1",
+    "amountPaid": "100000000000000000"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634063,
+   "logIndex": 240,
+   "tx": "0xf55d71352dd7ceb3a7d9cfceda5552a23e6dbfc4153d41f73008d0dbc4375600",
+   "time": 1797317975,
+   "event": "URI",
+   "args": {
+    "value": "https://the-imd-daily.duckdns.org/files/8cd64a84e381489f82061960364ca29ea391b1e4ad494514cd809111bd484056.json",
+    "id": "54"
+   },
+   "person": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "tokenId": "54"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26634063,
+   "logIndex": 239,
+   "tx": "0xf55d71352dd7ceb3a7d9cfceda5552a23e6dbfc4153d41f73008d0dbc4375600",
+   "time": 1797317975,
+   "event": "IssuePublished",
+   "args": {
+    "issueId": "54",
+    "editorialDate": "1797292800",
+    "publishedAt": "1797317975",
+    "closesAt": "1797404375",
+    "metadataURI": "https://the-imd-daily.duckdns.org/files/8cd64a84e381489f82061960364ca29ea391b1e4ad494514cd809111bd484056.json",
+    "pdfHash": "0x905a72a566a6731af9058a25c06f472dae0950236bfb31ecc1fc5cd755b731e6",
+    "coverHash": "0x1167df5eeb82d779500c8cb7bbb108ba7dbe1ac237541c71c314feb9e9697c4f",
+    "metadataHash": "0x8cd64a84e381489f82061960364ca29ea391b1e4ad494514cd809111bd484056"
+   },
+   "person": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "tokenId": null
+  },
+  {
+   "app": "0x1dceb78b36b5f18ac4a130f1ffc76eba0e73d183",
+   "block": 26633933,
+   "logIndex": 62,
+   "tx": "0xdd6d4bef07a749da87b475064e9821693c99f3a048cf4f8eb9c50a9dcbb8652c",
+   "time": 1797316415,
+   "event": "RewardsPaid",
+   "args": {
+    "account": "0xc6579c593b34916fcc7f3f2750e8b56749bf0808",
+    "amount": "15605412215304581614"
+   },
+   "person": "0xc6579c593b34916fcc7f3f2750e8b56749bf0808",
+   "tokenId": null
+  },
   {
    "app": "0x1dceb78b36b5f18ac4a130f1ffc76eba0e73d183",
    "block": 26632946,

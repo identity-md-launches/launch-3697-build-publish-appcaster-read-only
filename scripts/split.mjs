@@ -178,10 +178,11 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     const addrs = new Map(); const at = (a) => { if (!addrs.has(a)) addrs.set(a, addrs.size); return addrs.get(a); };
     const okWallet = V.rankableWallets(V.ctx(state));
     const week = [];
+    const got = H.receivedSet(folded); // copies and deliveries a wallet received: counted for the app, never for the wallet
     for (const e of H.countable(apps, folded)) {
       const t = H.num(e.time); if (t == null || t < asOf - WEEK) continue;
       const who = H.personOfEvent(e);
-      week.push([t, okWallet(who) ? at(who) : -1, at(lc(e.app)), at(lc(e.contract || e.app)), H.isMint(e) ? 1 : 0]);
+      week.push([t, okWallet(who) && !got.has(e) ? at(who) : -1, at(lc(e.app)), at(lc(e.contract || e.app)), H.isMint(e) ? 1 : 0]);
     }
     await put('known.json', { swarm: swarm0, contracts: contracts0.contracts, week: { a: [...addrs.keys()], r: week } });
 

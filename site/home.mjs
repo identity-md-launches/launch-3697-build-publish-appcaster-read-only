@@ -6,7 +6,7 @@ import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampT
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle, isPlumbing } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
-import { groupFeed, mergePeople, groupPlanned, registerPlan, isWallet, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel, NOTES } from './feed.mjs';
+import { withNotePeople, groupFeed, mergePeople, groupPlanned, registerPlan, isWallet, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel, NOTES } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 import { addLiveSites, untitledLiveJobs, setJobTitle, applyJobTitles, applyLinks, linkLiveSite, relinkLive } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
@@ -14,7 +14,7 @@ import { setContracts } from './contracts.mjs';
 import RESULTS from './results.json' with { type: 'json' };
 import MAKERS from './makers.json' with { type: 'json' };
 import NAMES from './names.json' with { type: 'json' };
-import { LIVE_SWARM, LIVE_RESULTS, addResults, addSenders, addSwarm, withSenders, foldMap, foldEvents, srcOf, CODE } from './actors.mjs';
+import { LIVE_SWARM, LIVE_RESULTS, addResults, addSenders, addSwarm, withSenders, foldMap, foldEvents, srcOf, CODE, SENDERS } from './actors.mjs';
 export { srcOf, MAKERS };
 /** ENS names found at build time (scripts/senders.mjs), shown at once and refreshed live. */
 export const BUILD_NAMES = NAMES && typeof NAMES.names === 'object' ? NAMES.names : {};
@@ -86,14 +86,38 @@ export function weekRows(state) {
   if (hit && hit.snap === WEEK_SNAP && Math.abs(hit.now - now) < 60) return hit.rows;
   const { a, r } = WEEK_SNAP; const rows = [];
   for (const [t, w, p, c, m] of r) if (t >= now - WEEK) rows.push({ t, who: w < 0 ? null : a[w], app: leadOf(state.apps, a[p]), contract: a[c], mint: Boolean(m) });
+  const got = receivedSet(state.events);
   for (const e of countable(state.apps, state.events)) {
     const t = num(e.time);
     if (t == null || t < now - WEEK || !((num(e.block) ?? -1) > (num(state.snapTo) ?? Infinity))) continue;
     const who = personOfEvent(e);
-    rows.push({ t, who: isWallet(state.apps, who) && !CODE.has(who) ? who : null, app: e.app, contract: srcOf(e), mint: isMint(e) });
+    rows.push({ t, who: isWallet(state.apps, who) && !CODE.has(who) && !got.has(e) ? who : null, app: e.app, contract: srcOf(e), mint: isMint(e) });
   }
   weekCache.set(state.events, { snap: WEEK_SNAP, now, rows });
   return rows;
+}
+const TOKEN_MOVE = /^(?:Transfer|TransferSingle|TransferBatch)$/;
+const gotCache = new WeakMap();
+/**
+ * Events a wallet received rather than did: a token moved to it ("got issue #55", a copy delivered to it) in a
+ * transaction someone else made (another wallet's event in it, or its known sender). They stay on its profile and
+ * never count toward "top users" or "most active".
+ */
+export function receivedSet(events) {
+  const list = Array.isArray(events) ? events : [];
+  const hit = gotCache.get(list); if (hit) return hit;
+  const byTx = new Map();
+  for (const e of list) { const t = String(e?.tx ?? '').toLowerCase(); if (t) (byTx.get(t) || byTx.set(t, []).get(t)).push(e); }
+  const out = new Set();
+  for (const [tx, evs] of byTx) {
+    const doers = new Set(evs.filter((e) => !TOKEN_MOVE.test(String(e?.event || ''))).map(personOfEvent).filter((a) => isAddress(a)));
+    const sender = String(SENDERS.get(tx) ?? '').toLowerCase();
+    if (isAddress(sender)) doers.add(sender);
+    if (!doers.size) continue;
+    for (const e of evs) if (TOKEN_MOVE.test(String(e?.event || '')) && !doers.has(personOfEvent(e))) out.add(e);
+  }
+  gotCache.set(list, out);
+  return out;
 }
 /** contract -> its events this week. */
 export function weekCounts(state) {
@@ -414,7 +438,7 @@ export function rankApps(apps, events, now = Math.floor(Date.now() / 1000), acti
 
 export function timeText(t, now = Math.floor(Date.now() / 1000)) {
   const s = num(t);
-  if (s == null) return 'time unknown';
+  if (s == null) return ''; // no time read: the row leaves the time out (and is placed by its block)
   const d = now - s;
   if (d < 0) return new Date(s * 1000).toISOString().slice(0, 10);
   if (d < 60) return 'just now';
@@ -1037,10 +1061,11 @@ export const HOME_FILTERS = [
 export function filterFeed(groups, filter, apps, media) {
   if (filter === 'all' || !filter) return everythingFeed(groups, apps);
   if (filter === 'notes') return groups.filter((g) => g.kind === 'note');
-  if (filter === 'onchain') return groups.filter((g) => g.kind !== 'swarmrow');
-  if (filter === 'sites') return groups.filter((g) => g.kind === 'swarmrow' || g.who === 'swarm' || g.lines?.some((l) => l.who === 'swarm'));
-  if (filter === 'pictures') return groups.filter((g) => (g.kind === 'swarmrow' && g.thumb) || hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media)));
-  return groups;
+  // every filter hides plain trades and folds an app's upkeep as "everything" does
+  if (filter === 'onchain') return everythingFeed(groups.filter((g) => g.kind !== 'swarmrow' && g.kind !== 'note'), apps);
+  if (filter === 'sites') return everythingFeed(groups.filter((g) => g.kind === 'swarmrow' || g.who === 'swarm' || g.lines?.some((l) => l.who === 'swarm')), apps);
+  if (filter === 'pictures') return everythingFeed(groups.filter((g) => (g.kind === 'swarmrow' && g.thumb) || hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media))), apps);
+  return everythingFeed(groups, apps);
 }
 /** The filters that would show something: those in `always` whatever the groups, the others only when they match a group. */
 export function availableFilters(list, groups, test, always = ['all']) {
@@ -1070,7 +1095,9 @@ export function homeSide(doc, state, apps, media, names, now) {
     const v = views || { rankBuilders: () => sideData.builders, rankPeople: () => sideData.users, builderCount: builderText };
     box.appendChild(sw);
     const side = state.pre?.home?.side;
-    const ranked = sideWho === 'users' && weekPeople(state) ? weekPeople(state) : sideWho === 'builders'
+    // notes, replies, likes and hides count as on the people page 
+    const wp = sideWho === 'users' ? weekPeople(state) : null;
+    const ranked = wp ? withNotePeople(wp, now - WEEK) : sideWho === 'builders'
       ? (state.pre?.people || Array.isArray(state.orders) || !side ? v.rankBuilders(state, 'week') : side.builders)
       : (state.pre?.people || !side ? v.rankPeople(state, 'week') : side.users);
     if (ranked && ranked.length) {
@@ -1319,6 +1346,30 @@ export function mergeEvents(a, b) {
 // Integration points: sibling modules register route/live in any load order.
 // Only a complete history is passed to the existing view renderers. The home
 // preview and full snapshot share appCard, buildFeed and rankApps.
+/**
+ * A small "↗" in each picture's top right corner opens the original file at full quality in a new tab (the
+ * token's own image when the shown one is a cached copy). Added to every picture drawn, and to those filled later.
+ */
+export function picOpeners(root, win = globalThis) {
+  const doc = root.ownerDocument;
+  const orig = (im) => safeUrl(im?.getAttribute('data-full') || '') || im?.currentSrc || im?.src || null;
+  const add = () => {
+    for (const fig of Array.from(root.querySelectorAll('.item figure.pic, .item figure.shot-pic'))) {
+      const im = fig.querySelector('img');
+      const have = fig.querySelector(':scope > .pic-open');
+      if (!im) { have?.remove(); continue; }
+      if (have) continue;
+      const a = h(doc, 'a', { class: 'pic-open', href: orig(im) || '#', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'open the original picture in a new tab' }, '↗');
+      fig.appendChild(a);
+    }
+  };
+  // the address is read at the moment of the click: a cached copy may have been replaced meanwhile
+  root.addEventListener('click', (e) => { const a = e.target?.closest?.('.pic-open'); if (!a) return; e.stopPropagation(); const u = orig(a.parentElement?.querySelector('img')); if (u) a.href = u; else e.preventDefault(); }, true);
+  let t = null;
+  const MO = win.MutationObserver;
+  if (typeof MO === 'function') new MO(() => { if (!t) t = win.setTimeout(() => { t = null; add(); }, 50); }).observe(root, { childList: true, subtree: true });
+  add();
+}
 export async function start(root, win = globalThis) {
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   const cur = () => ((win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : ns);
@@ -1341,7 +1392,10 @@ export async function start(root, win = globalThis) {
     const m = /^#\/?\?page=([1-9]\d{0,6})$/.exec(String(win.location?.hash || ''));
     return m ? Number(m[1]) : 1;
   };
-  const isHome = () => /^(?:#\/?)?(?:\?page=[1-9]\d{0,6})?$/.test(String(win.location?.hash || ''));
+  const isHome = () => /^(?:#\/?)?(?:\?(?:page=[1-9]\d{0,6}|filter=[a-z]{1,12}))?$/.test(String(win.location?.hash || ''));
+  // the feed's filter lives in the address ("#/?filter=onchain"), so reload, back and a shared link keep it
+  const hashFilter = () => { const m = /^#\/?\?filter=([a-z]{1,12})$/.exec(String(win.location?.hash || '')); return m && HOME_FILTERS.some((f) => f.key === m[1]) ? m[1] : 'all'; };
+  let filterNav = false; // a filter chip changed the address: the page keeps its place and focus
   const spanWords = (s) => { const [n, w] = s < 3600 ? [s / 60, 'minute'] : s < 2 * 86400 ? [s / 3600, 'hour'] : [s / 86400, 'day']; const k = Math.max(1, Math.round(n)); return `${k} ${w}${k === 1 ? '' : 's'}`; };
   const newestAt = () => state.newestAt || asOf || clock();
   /** How fresh the page is, in words. */
@@ -1379,7 +1433,7 @@ export async function start(root, win = globalThis) {
       statusBar(doc, state.status, refresh), h(doc, 'p', { class: 'empty' }, text), again,
       state.historyError ? link(doc, '#/', 'home', 'btn') : retry ? null : h(doc, 'ol', { class: 'items skel-items', 'aria-hidden': 'true' }, h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' }))));
   };
-  let homeShown = STEP; let homeFilter = 'all';
+  let homeShown = STEP;
   let viewsFlight = null;
   let walletOpts = null;
   const loadViews = () => (viewsFlight ||= import('./views.mjs').then((m) => {
@@ -1428,7 +1482,7 @@ export async function start(root, win = globalThis) {
       partial = { activity: weekCounts(state) || previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now, state.apps), feedItems: items,
         hasOlder: nextHomePage() != null };
     }
-    renderHome(root, { ...state, ...partial, state, filter: homeFilter, onFilter: (k) => { homeFilter = k; homeShown = STEP; draw(); },
+    renderHome(root, { ...state, ...partial, state, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },
       shown: homeShown, startPage: homePage(), onRetry: refresh,
       onMore: () => { homeShown += STEP; if (homeCount - homeShown < 2 * STEP) loadNextPage(); draw(); },
       onOlder: () => { const f = win.fetch?.bind(win) || globalThis.fetch; Promise.all([loadNextPage(), loadOlderSwarm(state, f)]).then(() => { homeShown += STEP; draw(); }); } });
@@ -1883,7 +1937,7 @@ export async function start(root, win = globalThis) {
     if (!entry) return;
     const row = keyed().find((li) => li.getBoundingClientRect?.().bottom > 0);
     places.set(entry, { y: win.scrollY || 0, key: row?.getAttribute('data-key') || null, off: row?.getBoundingClientRect?.().top ?? 0,
-      homeShown, homeFilter, shown: cur().views?.shown?.() || null });
+      homeShown, shown: cur().views?.shown?.() || null });
   };
   const goBackTo = (p) => {
     const row = p.key && p.y > 0 ? keyed().find((li) => li.getAttribute('data-key') === p.key) : null;
@@ -1892,9 +1946,11 @@ export async function start(root, win = globalThis) {
   try { if (win.history && 'scrollRestoration' in win.history) win.history.scrollRestoration = 'manual'; } catch { /* the browser keeps its own */ }
   nameEntry();
   win.addEventListener?.('hashchange', () => {
+    try { NOTES.leave?.(); } catch { /* panels stay */ }
     keepPlaceOf(); // the page being left is still drawn and scrolled
     const back = nameEntry() ? places.get(entry) : null;
-    homeShown = back ? back.homeShown : STEP; if (back) homeFilter = back.homeFilter;
+    if (filterNav) { filterNav = false; homeShown = STEP; draw(); return; }
+    homeShown = back ? back.homeShown : STEP;
     cur().views?.setShown?.(back?.shown || null);
     failedNames.clear(); visit++; // a new route visit asks again for names that failed
     draw();
@@ -1918,6 +1974,7 @@ export async function start(root, win = globalThis) {
   await new Promise((r) => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => (win.setTimeout || setTimeout)(r, 0)) : setTimeout(r, 0)));
   // sites and other swarm work: after the first items are on screen, before the chain catch-up
   loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch);
+  picOpeners(root, win);
   // sidenotes: their own chunk, read from the chain after the first items are drawn
   import('./notes.mjs').then((m) => m.install(win)).catch(() => {
     // the feed stands without notes, and the notes filter says they could not be read

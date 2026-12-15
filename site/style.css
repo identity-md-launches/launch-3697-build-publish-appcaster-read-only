@@ -839,3 +839,54 @@ dialog.picture img { min-width: min(80vw, 480px); }
 .tabs .tab.on, .tab.on, .tab[aria-pressed="true"], .tab[aria-selected="true"] { background: #000; color: #fff; border-color: #000; }
 .tab:focus-visible, .q-btn:focus-visible, .notes-btn:focus-visible, .note-on:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 600px) { .thread-box { padding: 8px 10px; } .note-replies { padding-left: 10px; } }
+
+/* ---------- fix and polish pass: one row type, one bar ---------- */
+@font-face { font-family: "Inter"; src: url("./fonts/inter-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+:root { --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; --quiet: #6b6b6b; }
+/* sentence: Inter 16 px, line height 1.9; names in it: IBM Plex Mono 600 15 px, a 20 px icon 6 px before, on the line's middle */
+.item .sentence, .item .rawline { font: 400 16px/1.9 var(--sans); }
+.item .sentence .nm, .item .rawline .nm { display: inline; white-space: nowrap; max-width: none; }
+.item .sentence .nm > a, .item .sentence .nm > span:last-child, .item .sentence .who, .item .sentence .app-link, .item .sentence .site-name,
+.item .rawline .nm > a, .item .rawline .who, .item .rawline .app-link { font: 600 15px/1.9 var(--mono); }
+.item .sentence .nm > .mark, .item .sentence .nm > img, .item .sentence .nm > svg, .item .sentence .site-ico,
+.item .rawline .nm > .mark, .item .rawline .nm > img { display: inline-block; width: 20px; height: 20px; margin: 0 6px 0 0; vertical-align: middle; }
+/* "and 3 more": the sentence's own size and weight, underlined */
+.item .sentence .and-more { font: inherit; font-weight: 400; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* the line under the sentence: time, then "show each" */
+.item .sub { font: 13px/1.5 var(--mono); color: var(--quiet); margin: 2px 0 0; }
+.item .sub .each-toggle { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; min-height: 24px; }
+.item .sub .each-toggle:hover { color: var(--ink); }
+
+/* pictures: as wide as the card; whole, cut only past twice the width; a button opens the original */
+.item .pics { margin: 12px 0 0; justify-items: stretch; }
+.item .pic, .item .pic.mint-pic, .item .shot-pic { position: relative; width: 100%; max-width: 100%; margin: 0; container-type: inline-size; }
+.item .pic img, .item .shot-pic img { display: block; width: 100%; height: auto; max-height: 200cqw; object-fit: cover; object-position: top; }
+.item .pic.tall img { height: 100%; }
+.pic-open { position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+  background: rgba(0, 0, 0, 0.72); color: #fff; font: 600 15px/1 var(--mono); text-decoration: none; }
+.pic-open:hover { background: #000; }
+.pic-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* the bar: bubble, heart, "all 4 notes on …" | tx ↗, app ↗ */
+.item .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 12px 0 0; min-height: 36px; font: 13px/1.3 var(--mono); }
+.bar .act { display: inline-flex; align-items: center; gap: 6px; min-width: 36px; min-height: 36px; padding: 0 6px; margin: 0; background: none; border: 0;
+  color: var(--ink); font: 13px/1 var(--mono); cursor: pointer; }
+.bar .act:first-child { margin-left: -6px; }
+.bar .act svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.bar .act[aria-pressed="true"] svg, .bar .act.on svg { fill: currentColor; }
+.bar .act[aria-expanded="true"] svg { fill: var(--blue); }
+.bar .act[aria-disabled="true"] { color: #8a8a8a; cursor: default; }
+.bar .act:not([aria-disabled="true"]):hover { background: var(--grey); }
+.bar .act:disabled { opacity: 0.5; cursor: progress; }
+.bar .all-notes { font: 13px/1.3 var(--mono); color: var(--ink); background: none; border: 0; padding: 8px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
+.bar .bar-gap { flex: 1 1 auto; }
+.bar .q { color: var(--quiet); text-decoration: none; padding: 8px 2px; }
+.bar .q:hover { color: var(--ink); text-decoration: underline; }
+.bar .out-btn { display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--ink); color: var(--ink); text-decoration: none; white-space: nowrap; }
+.bar .out-btn:hover { background: var(--ink); color: var(--paper); }
+.item .note-status:empty { display: none; }
+@media (max-width: 600px) { .bar .all-notes { order: 10; flex-basis: 100%; padding: 4px 0 8px; } }
+.note-self > .note-meta { font-style: italic; }
+
+/* app page below 1000 px: top users after the activity */
+@media (max-width: 999px) { .cols { display: flex; flex-direction: column; } .cols > .top-users { order: 10; } }

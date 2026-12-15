@@ -9575,7 +9575,7 @@
     "launchSlug": "workflow-contract-stage-context",
     "kind": "evm_contracts",
     "launchBlock": 26631398,
-    "launchTime": null,
+    "launchTime": 1797285959,
     "launchTx": "0x051d9eb84f963f1815158238a202d38e7eeb2c20c9fbc9b1d62ea174f7ef07f9",
     "siteUrl": "https://sidenotes.imd.site",
     "sourceRepoUrl": "https://github.com/identity-md-launches/launch-3737-workflow-contract-stage-context",

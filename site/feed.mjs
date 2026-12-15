@@ -560,10 +560,12 @@ function subLine(doc, it, name, now, extra, view = null, apps = null) {
   // a swarm row's line is only the time
   const swarm = it.who === 'swarm';
   const showApp = !swarm && !(view && lc(view.app) === lc(it.app)) && !mentionsApp(it.parts, it.app);
+  // no time read: the time is left out (never "time unknown")
   const bits = [
     showApp ? appNameMark(doc, apps, it.app, name) : null,
-    h(doc, 'span', { 'data-time': num(it.time), title: it.block != null ? `block ${it.block}` : 'block unknown' }, timeText(it.time, now)),
+    num(it.time) != null ? h(doc, 'span', { 'data-time': num(it.time), title: it.block != null ? `block ${it.block}` : 'block unknown' }, timeText(it.time, now)) : null,
     swarm ? null : extra || null,
+    it.eachBtn || null,
   ].filter(Boolean);
   const p = h(doc, 'p', { class: 'sub' });
   bits.forEach((b, i) => { if (i) p.appendChild(doc.createTextNode(' · ')); p.appendChild(typeof b === 'string' ? doc.createTextNode(b) : b); });
@@ -597,22 +599,57 @@ function walletLines(doc, it, wallets, apps, names, now) {
 function twoWay(doc, long, short) {
   return [h(doc, 'span', { class: 'lab-long' }, long), h(doc, 'span', { class: 'lab-short', 'aria-hidden': 'true' }, short)];
 }
-/** The item's footer row: open {app} · transaction · request transaction (swarm) · extra controls. */
-function quietLinks(doc, site, name, tx, request = null, ...extra) {
-  if (extra[0] === HIDE_SITE) { site = null; extra.shift(); }
+// ---------- the bar under every row ----------
+const SVG = 'http://www.w3.org/2000/svg';
+const ICON_PATHS = {
+  // a speech bubble and a heart, drawn here (no icon library); stroke only, filled when pressed
+  talk: 'M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 3 13.5v-8z',
+  like: 'M12 20s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7.2a4.4 4.4 0 0 1 7.5 2.7C19.5 15.4 12 20 12 20z',
+};
+/** An inline 20px icon from this file's paths. */
+export function actIcon(doc, kind) {
+  if (typeof doc.createElementNS !== 'function') return h(doc, 'span', { class: `ico ico-${kind}`, 'aria-hidden': 'true' });
+  const svg = doc.createElementNS(SVG, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: '20', height: '20', 'aria-hidden': 'true', focusable: 'false', class: `ico ico-${kind}` })) svg.setAttribute(k, v);
+  const path = doc.createElementNS(SVG, 'path');
+  path.setAttribute('d', ICON_PATHS[kind]);
+  svg.appendChild(path);
+  return svg;
+}
+/** A bubble or heart button: the icon, then its count when above zero. */
+export function actButtonOf(doc, kind, n, attrs = {}) {
+  const words = kind === 'talk' ? (n ? `${n} ${n === 1 ? 'note' : 'notes'}` : 'notes') : (n ? `${n} ${n === 1 ? 'like' : 'likes'}` : 'like');
+  const b = h(doc, 'button', { type: 'button', class: `act act-${kind}`, 'aria-label': attrs['aria-label'] || words, ...attrs }, actIcon(doc, kind),
+    n > 0 ? h(doc, 'span', { class: 'act-n' }, String(n)) : null);
+  return b;
+}
+/**
+ * The bar under a row, the same on every row: bubble, heart (and "all 4 notes on {thing}") on the left; a quiet
+ * "tx ↗", then an outlined "app ↗" (or "site ↗") on the right. Until the notes are read the bubble and heart are
+ * drawn without counts, so the row keeps its height.
+ */
+export function rowBarOf(doc, { tx = null, site = null, siteWord = 'app', extra = [] } = {}) {
   const t = txUrl(tx);
+  const talk = actButtonOf(doc, 'talk', 0, { 'aria-disabled': 'true', 'data-slot': 'talk' });
+  const like = actButtonOf(doc, 'like', 0, { 'aria-disabled': 'true', 'data-slot': 'like' });
+  const out = site ? link(doc, site, `${siteWord} ↗`, 'out-btn', true) : null;
+  if (out) out.setAttribute('aria-label', `open the ${siteWord}'s own site`);
+  const txa = t ? link(doc, t, 'tx ↗', 'q tx-link', true) : null;
+  if (txa) txa.setAttribute('aria-label', 'transaction on etherscan');
+  return h(doc, 'div', { class: 'bar' }, talk, like, h(doc, 'span', { class: 'bar-gap' }), ...extra.filter(Boolean), txa, out);
+}
+/** The item's bar: its transaction, the app's site, and a swarm row's request transaction. */
+function quietLinks(doc, site, name, tx, request = null, ...extra) {
+  if (extra[0] === HIDE_SITE) extra.shift();
   const r = request ? jobUrl(request) : null;
-  if (!site && !t && !r && !extra.some(Boolean)) return null;
-  return h(doc, 'p', { class: 'quiet' },
-    site ? (() => { const a = link(doc, site, '', 'q', true); a.replaceChildren?.(...twoWay(doc, `open ${name}`, 'open site')); a.setAttribute('aria-label', `open ${name}`); return a; })() : null,
-    t ? link(doc, t, 'transaction', 'q', true) : null,
-    r ? (() => {
-      // "request" where three full labels do not fit (320 wide); the name stays "request transaction"
-      const a = link(doc, r, '', 'q', true);
-      a.replaceChildren?.(h(doc, 'span', { class: 'lab-req-long' }, 'request transaction'), h(doc, 'span', { class: 'lab-req-short', 'aria-hidden': 'true' }, 'request'));
-      a.setAttribute('aria-label', 'request transaction');
-      return a;
-    })() : null, ...extra);
+  const req = r ? (() => {
+    // "request" where three full labels do not fit (320 wide); the name stays "request transaction"
+    const a = link(doc, r, '', 'q', true);
+    a.replaceChildren?.(h(doc, 'span', { class: 'lab-req-long' }, 'request ↗'), h(doc, 'span', { class: 'lab-req-short', 'aria-hidden': 'true' }, 'req ↗'));
+    a.setAttribute('aria-label', 'request transaction');
+    return a;
+  })() : null;
+  return rowBarOf(doc, { tx, site, siteWord: 'app', extra: [req, ...extra] });
 }
 /**
  * A wish: the sentence up to the wish ("pegzeus.eth made a wish on changeme"), then the wish's own
@@ -632,6 +669,18 @@ export function splitWish(parts) {
 /** Sidenotes hooks, filled by notes.mjs install() (loaded later with import()): row draws a note row, bar adds
  * "3 notes" / "add a note" to a row's bottom line, groups gives the note rows, panel an app's or site's notes tab. */
 export const NOTES = { ready: false, row: null, bar: null, groups: () => [], panel: null, count: () => 0, sig: () => '', empty: () => 'reading notes…' };
+/** Notes, replies, likes and hides count for their author as on the Sidenotes page, with a Sidenotes chip. */
+export function withNotePeople(rows, since = null) {
+  if (!NOTES.ready || !NOTES.people) return rows;
+  const out = rows.map((r) => ({ ...r, apps: new Map(r.apps instanceof Map ? r.apps : r.apps || []) }));
+  const at = new Map(out.map((r) => [r.addr, r]));
+  for (const n of NOTES.people(since)) {
+    const r = at.get(n.addr);
+    if (r) { r.count += n.count; r.apps.set(NOTES.sidenotes, (r.apps.get(NOTES.sidenotes) || 0) + n.count); }
+    else { const x = { addr: n.addr, count: n.count, mints: 0, apps: new Map([[NOTES.sidenotes, n.count]]), last: null }; out.push(x); at.set(n.addr, x); }
+  }
+  return Object.assign(out.sort((x, y) => (y.count - x.count) || (x.addr < y.addr ? -1 : 1)), { checking: rows.checking || 0 });
+}
 /** One feed item, with its notes control at the right of its bottom line. */
 export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   if (it?.kind === 'note') return NOTES.row ? NOTES.row(doc, it, apps, names, now, ctx) : h(doc, 'li', { class: 'item', 'data-key': it.key });
@@ -642,7 +691,7 @@ export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
 function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
   const view = ctx.view || null;
   const name = appName(apps, it.app);
-  const site = view && lc(view.app) === lc(it.app) && !view.wallet ? null : safeUrl(apps?.[it.app]?.siteUrl);
+  const site = safeUrl(apps?.[it.app]?.siteUrl);
   if (it.kind === 'hold') return openWait(doc, it);
   if (it.kind === 'swarmrow') return swarmRowItem(doc, it, names, now, apps);
   // an app's own upkeep, folded per app per day: one line, no footer
@@ -665,8 +714,8 @@ function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
   }
   if (!it.said) {
     return h(doc, 'li', { class: 'item raw', 'data-key': groupKey(it), 'data-app': it.app },
-      h(doc, 'p', { class: 'rawline' }, ...Array.from(sentence(doc, it.parts, names, 'sentence', view, apps).childNodes), ' · ',
-        h(doc, 'span', { 'data-time': num(it.time) }, timeText(it.time, now))));
+      h(doc, 'p', { class: 'rawline' }, ...Array.from(sentence(doc, it.parts, names, 'sentence', view, apps).childNodes),
+        num(it.time) != null ? ' · ' : null, num(it.time) != null ? h(doc, 'span', { 'data-time': num(it.time) }, timeText(it.time, now)) : null));
   }
   if (it.merged) return mergedItem(doc, it, apps, media, names, now, ctx, name, site);
   // a later row about a picture shown large elsewhere: a 64px thumbnail right of the sentence
@@ -711,7 +760,9 @@ export function sizedFigure(doc, cls, im, w, hgt) {
   // no stored size (a live picture whose size could not be read): a square frame is held while it loads
   const fig = h(doc, 'figure', { class: ok ? cls : `${cls} unsized` }, im);
   // through the CSSOM: the page's CSP (style-src 'self') refuses a style attribute
-  if (ok && fig.style) fig.style.aspectRatio = `${w} / ${hgt}`;
+  // shown whole; a picture taller than twice its width is cut at twice the width (from its top)
+  if (ok && fig.style) fig.style.aspectRatio = hgt > 2 * w ? '1 / 2' : `${w} / ${hgt}`;
+  if (ok && hgt > 2 * w) fig.classList?.add('tall');
   // the same five seconds as a minted picture: shown by then, or the empty frame goes away (and comes
   // back when the picture does arrive); a picture that fails goes away at once
   if (typeof im.addEventListener === 'function' && typeof fig.classList?.add === 'function') {
@@ -777,10 +828,10 @@ function mergedItem(doc, it, apps, media, names, now, ctx, name, site) {
   if (it.repeat) sent.appendChild(h(doc, 'span', { class: 'times' }, ` ×${it.repeat}`));
   return h(doc, 'li', { class: `item merged who-${it.who || 'person'}${thumb ? ' has-thumb' : ''}`, 'data-key': groupKey(it), 'data-tx': lc(it.tx) },
     h(doc, 'div', { class: 'row' },
-      h(doc, 'div', { class: 'body' }, sent, subLine(doc, it, name, now, null, view, apps)),
+      h(doc, 'div', { class: 'body' }, sent, subLine(doc, { ...it, eachBtn: named ? null : btn }, name, now, null, view, apps)),
       thumb),
     thumb ? null : mintPics(doc, { ...it, mints: (it.mints || []).slice(0, 1) }, apps, media, ctx),
-    quietLinks(doc, site, name, null, null, named ? null : btn),
+    quietLinks(doc, site, name, null, null),
     list);
 }
 
@@ -857,7 +908,7 @@ const SHOT_W = '320'; const SHOT_H = '200';
  */
 export function swarmRowItem(doc, r, names, now, apps = null) {
   const t = swarmRowText(r, num(now) ?? undefined);
-  const when = h(doc, 'span', { class: 'when', 'data-time': num(r.t) }, timeText(r.t, now));
+  const when = num(r.t) != null ? h(doc, 'span', { class: 'when', 'data-time': num(r.t) }, timeText(r.t, now)) : doc.createTextNode('');
   if (r.host || r.app) {
     // a site that belongs to an app reads as the app's: its name, its mark, its page
     const app = r.app && apps?.[lc(r.app)] ? lc(r.app) : null;
@@ -872,20 +923,19 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
     } else { p.appendChild(who()); p.appendChild(doc.createTextNode(t.text)); }
     if (!big) {
       // an update already says its day ("was updated 2 times today"): no age suffix on the quiet line
-      p.appendChild(doc.createTextNode(' · ')); p.appendChild(when);
+      if (num(r.t) != null) { p.appendChild(doc.createTextNode(' · ')); p.appendChild(when); }
       const th = r.thumb ? h(doc, 'a', { href: to, class: 'site-thumb', tabindex: '-1', 'aria-hidden': 'true' },
         h(doc, 'img', { src: r.thumb, alt: '', width: '64', height: '40', loading: 'lazy', decoding: 'async' })) : null;
       return h(doc, 'li', { class: `item site-row site-line${r.k === 'upd' ? ' upd' : ''}`, 'data-key': `swarmrow:${r.id}` },
-        h(doc, 'div', { class: 'line-row' }, th, p));
+        h(doc, 'div', { class: 'line-row' }, th, p),
+        rowBarOf(doc, { site: safeUrl(r.url), siteWord: 'site', extra: [r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'job ↗', 'q', true) : null] }));
     }
     const im = img(doc, r.thumb, `screenshot of ${r.name}`); im.setAttribute('width', SHOT_W); im.setAttribute('height', SHOT_H);
     if (/^[0-9a-f]{64}$/.test(r.shot || '')) im.setAttribute('data-full', `https://api.imd.fun/artifacts/${r.shot}`);
     return h(doc, 'li', { class: 'item site-row', 'data-key': `swarmrow:${r.id}` },
       h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, h(doc, 'p', { class: 'sub' }, when))),
       h(doc, 'figure', { class: 'pic shot-pic' }, im),
-      h(doc, 'p', { class: 'quiet' },
-        r.url ? link(doc, r.url, 'open site', 'q', true) : null,
-        r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'explorer job', 'q', true) : null));
+      rowBarOf(doc, { site: safeUrl(r.url), siteWord: 'site', extra: [r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'job ↗', 'q', true) : null] }));
   }
   const p = h(doc, 'p', { class: 'sentence' });
   const mk = swarmMark(doc, 'mark');
@@ -906,7 +956,7 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
   return h(doc, 'li', { class: `item work-row who-swarm${th ? ' has-thumb' : ''}`, 'data-key': `swarmrow:${r.id}` },
     h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, h(doc, 'p', { class: 'sub' }, when)), th),
     pic,
-    r.job ? h(doc, 'p', { class: 'quiet' }, link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'explorer job', 'q', true)) : null);
+    rowBarOf(doc, { site: o && apps?.[o] ? safeUrl(apps[o].siteUrl) : null, siteWord: 'app', extra: [r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'job ↗', 'q', true) : null] }));
 }
 
 export const PICS_SHOWN = 4;

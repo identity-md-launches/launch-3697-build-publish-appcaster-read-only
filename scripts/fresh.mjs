@@ -9,6 +9,8 @@ import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const FRESH_STEPS = ['snapshot', 'swarm', 'senders --senders-only'];
+// launch times, Intake orders and makers up to the newest block: read before the events, every build
+export const LAUNCH_STEP = 'launches';
 const MAX_AGE = 6 * 3600;
 const MARK = /<!-- snapshot -->[\s\S]*?<!-- \/snapshot -->/;
 
@@ -28,6 +30,10 @@ export async function fresh({ root = ROOT, run = runStep, now = Date.now() / 100
   const eventsFile = path.join(root, 'site/events.json');
   const count = async () => JSON.parse(await readFile(eventsFile, 'utf8').catch(() => '{}')).events?.length ?? 0;
   const before = await count();
+  for (const s of [LAUNCH_STEP]) {
+    const code = run(s, root);
+    if (code !== 0) throw new Error(`fresh: "${s}" could not read the chain (exit ${code}). No node answered, or its answer was cut short: nothing was built. Set RPC_URL to a node this machine can reach and build again.`);
+  }
   for (const s of FRESH_STEPS) {
     // deliveries and senders belong to events: nothing new was logged, nothing to ask
     if (s !== FRESH_STEPS[0] && await count() === before) break;

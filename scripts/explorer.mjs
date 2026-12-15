@@ -49,6 +49,8 @@ const jobPage = (href) => { if (!pageCache.has(href)) pageCache.set(href, get(BA
 
 const out = { source: BASE, readAt: new Date().toISOString(), launches: {}, wallets: {} };
 const WALLETS_ONLY = process.argv.includes('--wallets-only');
+// --launches-only: match launches and keep the stored jobs per wallet (site/jobs.json) as they are (scripts/launches.mjs)
+const LAUNCHES_ONLY = process.argv.includes('--launches-only');
 const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean).map(Number);
 if (WALLETS_ONLY || ONLY.length) {
   const prev = JSON.parse(await readFile(resolve(root, 'site/makers.json'), 'utf8'));
@@ -106,7 +108,7 @@ function orderedPage(html) {
   const n = /<a rel="next"[^>]*href="(\/wallet\/0x[0-9a-fA-F]{40}\/ordered\?page=\d{1,4})"/.exec(String(html || ''));
   return { jobs, next: n ? n[1] : null };
 }
-await pool([...wallets], 6, async (w) => {
+await pool(LAUNCHES_ONLY ? [] : [...wallets], 6, async (w) => {
   const jobs = []; const seenPages = new Set();
   let href = `/wallet/${w}/ordered`;
   while (href && !seenPages.has(href) && seenPages.size < 40) {
@@ -124,4 +126,4 @@ console.log('launches with a maker:', Object.keys(out.launches).length, 'of', la
 // the launch makers are bundled with the page (site/makers.json); the jobs per wallet are build
 // input only (site/jobs.json): scripts/split.mjs puts each wallet's jobs in its own data file
 await writeFile(resolve(root, 'site/makers.json'), JSON.stringify({ source: out.source, readAt: out.readAt, launches: out.launches }) + '\n');
-await writeFile(resolve(root, 'site/jobs.json'), JSON.stringify({ source: out.source, readAt: out.readAt, wallets: out.wallets }) + '\n');
+if (!LAUNCHES_ONLY) await writeFile(resolve(root, 'site/jobs.json'), JSON.stringify({ source: out.source, readAt: out.readAt, wallets: out.wallets }) + '\n');

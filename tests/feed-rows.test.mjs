@@ -43,8 +43,9 @@ test('everything: trades left out, upkeep folded per app per day and never among
   assert.deepEqual(out.slice(0, 3).map((g) => g.kind), ['tx', 'tx', 'tx']);
   const u = out.filter((g) => g.kind === 'upkeep');
   assert.equal(u.length, 1); assert.equal(u[0].n, 3);
-  // the onchain filter still lists every upkeep row and trade
-  assert.equal(filterFeed([up(1), trade], 'onchain', apps, {}).length, 2);
+  // every filter hides and folds as "everything" does: the onchain filter leaves the trade out and folds the upkeep
+  const on = filterFeed([up(1), trade], 'onchain', apps, {});
+  assert.deepEqual(on.map((g) => g.kind), ['upkeep']);
 });
 
 test('sites: test / preview / address labels and repeated labels are hidden whatever their version count', () => {

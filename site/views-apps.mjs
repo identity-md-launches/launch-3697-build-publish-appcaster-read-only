@@ -51,7 +51,7 @@ export function renderApps(root, state, sort = null, filter = 'apps', period = '
     h(doc, 'span', { class: 'chips-label' }, label),
     ...list.map(([k, t]) => h(doc, 'a', { href: mk(k), class: `chip${k === on ? ' on' : ''}`, 'aria-current': k === on ? 'true' : null }, t)));
   const key = `apps:${sort}:${filter}:${per.key}:${all ? 1 : 0}`;
-  const when = per.key === 'week' ? 'this week' : per.key === 'all' ? 'of all time' : `in the ${per.label}`;
+  const when = per.key === 'week' ? ' this week' : per.key === 'all' ? ', all time' : ` in the ${per.label}`;
   // the period tabs only when the order is "most active" and the list is not sites only
   const periodTabs = sort === 'active' && show !== 'sites' ? h(doc, 'nav', { class: 'tabs', 'aria-label': 'period' },
     ...PERIODS.map((x) => h(doc, 'a', { href: href('active', filter, x.key), class: `tab${x.key === per.key ? ' on' : ''}`, 'aria-current': x.key === per.key ? 'page' : null }, x.tab))) : null;
@@ -64,7 +64,7 @@ export function renderApps(root, state, sort = null, filter = 'apps', period = '
   // updated: a version after the first publication, within the week (a first publication is not an update)
   const listed = all ? (sd?.sites || []) : (sd?.sites || []).filter((x) => !x.hide);
   const updated = listed.filter((x) => (x.n || 1) > 1 && (x.last ?? 0) > (x.first ?? 0) && (x.last ?? 0) >= weekAgo).length;
-  const appCount = `${plural(total, 'app')} on Ethereum · ${plural(appRows(c, per.key).filter((r) => r.recent).length, 'app')} active ${when}`;
+  const appCount = `${plural(total, 'app')} on Ethereum · ${plural(appRows(c, per.key).filter((r) => r.recent).length, 'app')} active${when}`;
   const siteCount = sd ? `${plural(listed.length, 'site')} · ${updated} updated this week` : 'reading the sites list…';
   const counts = show === 'sites' ? siteCount : show === 'all' ? `${appCount}${sd ? ` · ${siteCount}` : ''}` : appCount;
   const showAll = !all && hiddenN > 0 ? h(doc, 'p', { class: 'quiet show-all' },
