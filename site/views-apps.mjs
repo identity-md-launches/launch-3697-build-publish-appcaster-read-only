@@ -36,9 +36,22 @@ export function renderApps(root, state, sort = null, filter = 'apps', period = '
     const sby = { active: (x, y) => (y.last ?? 0) - (x.last ?? 0), new: (x, y) => (y.first ?? 0) - (x.first ?? 0), az: (x, y) => x.name.localeCompare(y.name, 'en', { sensitivity: 'base' }) };
     siteRows.sort(sby[sort] || sby.active);
     // newest: apps by launch time and sites by first publication, one list
-    const born = (r) => (r.isSite ? num(r.first) : num(r.app?.launchTime)) ?? 0;
+    // an app whose launch time is not read yet is placed by its deploy block: two apps compare by block, and
+    // against a site it takes the time of the nearest timed app's block plus 12 s a block (its shown time stays empty)
+    const blk = (r) => num(r.app?.launchBlock);
+    const timed = rows.filter((r) => num(r.app?.launchTime) != null && blk(r) != null);
+    const est = (r) => {
+      const b = blk(r); if (b == null || !timed.length) return null;
+      const ref = timed.reduce((a, x) => (Math.abs(blk(x) - b) < Math.abs(blk(a) - b) ? x : a));
+      return num(ref.app.launchTime) + (b - blk(ref)) * 12;
+    };
+    const born = (r) => (r.isSite ? num(r.first) : num(r.app?.launchTime) ?? est(r)) ?? 0;
+    const newer = (x, y) => {
+      if (!x.isSite && !y.isSite && (num(x.app?.launchTime) == null || num(y.app?.launchTime) == null) && blk(x) != null && blk(y) != null) return blk(y) - blk(x);
+      return born(y) - born(x) || (y.n ?? 0) - (x.n ?? 0);
+    };
     rows = sort === 'az' ? [...rows, ...siteRows].sort(by.az)
-      : sort === 'new' ? [...rows, ...siteRows].sort((x, y) => born(y) - born(x) || (y.n ?? 0) - (x.n ?? 0))
+      : sort === 'new' ? [...rows, ...siteRows].sort(newer)
         : [...rows, ...siteRows];
   }
   const href = (so, fi, pe = per.key, al = false) => {

@@ -98,11 +98,15 @@ export function storedSize(app) {
   const z = TABLES?.sizes?.[String(app || '').toLowerCase()];
   return Array.isArray(z) && z[0] > 0 && z[1] > 0 ? z : null;
 }
+/** Shown whole up to twice the width: a taller picture's frame is 1:2 and the picture fills it from the top (as sizedFigure in feed.mjs). */
+const tallOf = (z) => Boolean(z && z[1] > 2 * z[0]);
+const ratioOf = (z) => (tallOf(z) ? '1 / 2' : `${z[0]} / ${z[1]}`);
 export function placeholder(doc, label = '', app = null) {
   const z = storedSize(app);
   const fig = el(doc, 'figure', z ? 'pic placeholder sized' : 'pic placeholder');
   // the contract's stored picture size holds the picture's space while its address is read (CSSOM: the CSP refuses style attributes)
-  if (z && fig.style) fig.style.aspectRatio = `${z[0]} / ${z[1]}`;
+  if (z && fig.style) fig.style.aspectRatio = ratioOf(z);
+  if (tallOf(z)) fig.classList?.add('tall');
   fig.setAttribute('aria-hidden', 'true'); void label; // a grey box: nothing to read until the picture is there
   return fig;
 }
@@ -180,14 +184,14 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   };
   if (typeof img.addEventListener === 'function') {
     img.addEventListener('error', () => next());
-    img.addEventListener('load', () => { done = true; if (timer) C(timer); fig.className = 'pic mint-pic'; shown(fig); });
+    img.addEventListener('load', () => { done = true; if (timer) C(timer); fig.className = `pic mint-pic${tallOf(z) ? ' tall' : ''}`; shown(fig); });
   }
   img.setAttribute('src', list[0]);
-  fig.className = 'pic mint-pic loading'; fig.removeAttribute?.('aria-hidden');
+  fig.className = `pic mint-pic loading${tallOf(z) ? ' tall' : ''}`; fig.removeAttribute?.('aria-hidden');
   img.setAttribute('tabindex', '0'); img.setAttribute('role', 'button');
   // the picture itself, for a click (home.mjs openPicture): its own address when the row shows a small copy
   const whole = mintImageSrc(pictureCandidates(m.img || '')[0] || '') || null; if (whole && whole !== list[0]) img.setAttribute('data-full', whole);
-  if (z && fig.style) fig.style.aspectRatio = `${z[0]} / ${z[1]}`;
+  if (z && fig.style) fig.style.aspectRatio = ratioOf(z);
   const vsrc = m && typeof m === 'object' ? videoSrc(m.video) : null;
   setChildren(fig, vsrc ? [img, playButton(fig, vsrc, list[0], label)] : [img]);
   if (vsrc) sayVideo(fig);

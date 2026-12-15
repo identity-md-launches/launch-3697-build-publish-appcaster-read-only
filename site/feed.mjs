@@ -697,7 +697,7 @@ export function withNotePeople(rows, since = null) {
 export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
   if (it?.kind === 'note') return NOTES.row ? NOTES.row(doc, it, apps, names, now, ctx) : h(doc, 'li', { class: 'item', 'data-key': it.key });
   const li = groupItem0(doc, it, apps, media, names, now, ctx);
-  if (NOTES.bar && li && it && it.kind !== 'hold' && it.kind !== 'upkeep' && !(it.kind === 'tx' && !it.said)) { try { NOTES.bar(doc, li, it, apps); } catch { /* the row stands without notes */ } }
+  if (NOTES.bar && li && it && it.kind !== 'hold' && !(it.kind === 'tx' && !it.said)) { try { NOTES.bar(doc, li, it, apps); } catch { /* the row stands without notes */ } }
   return li;
 }
 function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
@@ -706,9 +706,11 @@ function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
   const site = safeUrl(apps?.[it.app]?.siteUrl);
   if (it.kind === 'hold') return openWait(doc, it);
   if (it.kind === 'swarmrow') return swarmRowItem(doc, it, names, now, apps);
-  // an app's own upkeep, folded per app per day: one line, no footer
+  // an app's own upkeep, folded per app per day: one line, then the same bar as every row about an app
+  // (its one transaction's "tx ↗" when the fold holds one, the app's own site at the right)
   if (it.kind === 'upkeep') return h(doc, 'li', { class: 'item raw upkeep-line', 'data-key': groupKey(it), 'data-app': it.app },
-    h(doc, 'p', { class: 'rawline' }, appNameMark(doc, apps, it.app, name, 'app-link'), ` · ${it.n} upkeep ${it.n === 1 ? 'transaction' : 'transactions'}${dayWords(it.time, now)}`));
+    h(doc, 'p', { class: 'rawline' }, appNameMark(doc, apps, it.app, name, 'app-link'), ` · ${it.n} upkeep ${it.n === 1 ? 'transaction' : 'transactions'}${dayWords(it.time, now)}`),
+    quietLinks(doc, site, name, it.n === 1 ? it.tx : null));
   if (it.kind === 'launch') {
     const title = launchTitle(apps, it.app, it.launchNumber);
     const src = previewOf(it.app, apps?.[it.app], media);
@@ -968,7 +970,13 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
     const im = img(doc, r.thumb, 'picture the swarm made');
     im.setAttribute('width', '64'); im.setAttribute('height', '64'); im.setAttribute('loading', 'lazy'); im.setAttribute('decoding', 'async');
     th = h(doc, 'figure', { class: 'pic-thumb' }, im);
-  } else if (r.thumb) pic = sizedFigure(doc, 'pic shot-pic work-pic', img(doc, r.thumb, 'picture the swarm made'), r.w, r.h);
+  } else if (r.thumb) {
+    const im = img(doc, r.thumb, 'picture the swarm made');
+    // the corner button opens the job's original file through the same gateway as resultFigure(), not the cached preview
+    const whole = r.img ? mintImageSrc(pictureCandidates(r.img)[0] || '') : null;
+    if (whole && whole !== r.thumb) im.setAttribute('data-full', whole);
+    pic = sizedFigure(doc, 'pic shot-pic work-pic', im, r.w, r.h);
+  }
   return h(doc, 'li', { class: `item work-row who-swarm${th ? ' has-thumb' : ''}`, 'data-key': `swarmrow:${r.id}` },
     h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, h(doc, 'p', { class: 'sub' }, when)), th),
     pic,

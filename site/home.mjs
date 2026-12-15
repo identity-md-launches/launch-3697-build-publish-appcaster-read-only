@@ -763,6 +763,8 @@ export function appStrip(doc, ranked, media, total = 0) {
 
 // renderHome(root, {apps, events, media, names?, now?, status?, onRetry?, mintLoader?, onMedia?, shown?, onMore?})
 // status: {state: 'snapshot'|'live'|'loading'|'error', text}
+/** How long the feed's first rows wait for the first notes read before they are shown anyway. */
+export const NOTES_HOLD_MS = 8000;
 export function renderHome(root, opts = {}) {
   const doc = root.ownerDocument;
   const apps = opts.apps && typeof opts.apps === 'object' ? opts.apps : {};
@@ -804,14 +806,17 @@ export function renderHome(root, opts = {}) {
   strip.homeSig = JSON.stringify(ranked.map((r) => [r.addr, r.recent, appName({ [r.addr]: r.app }, r.addr),
     r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
   if (start > 0) sec.appendChild(h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${num(opts.startPage)} of the old list · `, link(doc, '#/', 'back to newest', 'q')));
-  sec.homeSig = JSON.stringify([NOTES.sig(), filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
+  sec.homeSig = JSON.stringify([NOTES.sig(), Boolean(opts.notesHeld), filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
     // a site or swarm row's words (an update's count and job titles read later), its name and pictures
     g.kind === 'swarmrow' ? [swarmRowText(g, now), g.name ?? null, g.icon ?? null, g.thumb ?? null, g.w ?? null, g.h ?? null] : null,
     (g.mints || []).map((e) => media[`mint:${srcOf(e)}:${mintId(e)}`] ? 1 : 0),
     // a swarm result picture read later (a result.json that failed before and was read on return)
     // changes the row, so the kept, pictureless row is not reused
     [g.tx, ...(g.rows || []).map((r) => r?.tx)].map((t) => (t ? resultPic(t)?.src ?? null : null))]), offered.map((f) => f.key)]);
-  if (feed.length) {
+  if (opts.notesHeld) {
+    // the first rows wait for the first notes read (or its NOTES_HOLD_MS limit), so a note never lands between rows already shown
+    sec.appendChild(h(doc, 'ol', { class: 'items skel-items', 'aria-label': 'loading the feed' }, h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' })));
+  } else if (feed.length) {
     const ol = fillList(doc, h(doc, 'ol', { class: 'items' }), list, apps, media, names, now,
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
     // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
@@ -1445,6 +1450,10 @@ export async function start(root, win = globalThis) {
       state.historyError ? link(doc, '#/', 'home', 'btn') : retry ? null : h(doc, 'ol', { class: 'items skel-items', 'aria-hidden': 'true' }, h(doc, 'li', { class: 'item skel' }), h(doc, 'li', { class: 'item skel' }))));
   };
   let homeShown = STEP;
+  // the feed's rows are held (the loading rows stay) until the first notes read ends, at most NOTES_HOLD_MS
+  let notesHeld = true;
+  const releaseNotes = () => { if (!notesHeld) return; notesHeld = false; draw(); };
+  win.setTimeout?.(releaseNotes, NOTES_HOLD_MS);
   let viewsFlight = null;
   let walletOpts = null;
   const loadViews = () => (viewsFlight ||= import('./views.mjs').then((m) => {
@@ -1493,7 +1502,7 @@ export async function start(root, win = globalThis) {
       partial = { activity: weekCounts(state) || previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now, state.apps), feedItems: items,
         hasOlder: nextHomePage() != null };
     }
-    renderHome(root, { ...state, ...partial, state, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },
+    renderHome(root, { ...state, ...partial, state, notesHeld, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },
       shown: homeShown, startPage: homePage(), onRetry: refresh,
       onMore: () => { homeShown += STEP; if (homeCount - homeShown < 2 * STEP) loadNextPage(); draw(); },
       onOlder: () => { const f = win.fetch?.bind(win) || globalThis.fetch; Promise.all([loadNextPage(), loadOlderSwarm(state, f)]).then(() => { homeShown += STEP; draw(); }); } });
@@ -1990,7 +1999,7 @@ export async function start(root, win = globalThis) {
   import('./notes.mjs').then((m) => m.install(win)).catch(() => {
     // the feed stands without notes, and the notes filter says they could not be read
     if (!NOTES.ready) { NOTES.empty = () => 'notes could not be read just now'; NOTES.sig = () => 'failed'; draw(); }
-  });
+  }).then(() => NOTES.first).catch(() => {}).finally(releaseNotes);
   // the live reader is its own chunk too, read after the first items are drawn
   if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` }; updateStatus(); } }
   if (state.loaded && typeof cur().live === 'function') await refresh();

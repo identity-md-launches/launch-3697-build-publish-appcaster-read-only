@@ -138,7 +138,7 @@ export function setupSearch(win, getState, { loadEns = () => import('./ens.mjs')
       } catch { if (mine === current()) say(`could not look up ${q} right now · try again`); return; }
       if (mine !== current()) return; // stale: the visitor searched for something else meanwhile
       if (r.status === 'invalid') say(`"${q}" is not a valid ens name`);
-      else if (r.status === 'none') say(`no wallet found for ${r.name}`);
+      else if (r.status === 'none') say(`nothing found for "${r.name}"`);
       else go(r.address);
     };
     if (/\.eth$/i.test(q)) { await lookUp(); return; }
