@@ -148,6 +148,11 @@ export const cutOf = () => CUT;
 /** Whether a note may show in the feed's rows: known at build time, shown by "N new · show", or posted in this visit. */
 export const accepted = (n) => Boolean(n) && (BUILT.has(n.id) || ACCEPTED.has(n.id) || MINE.has(n.id));
 /** "N new · show": exactly the notes read so far (the ones it counted) join; anything read after waits for the next press. */
+/** Likes and hides read after the first draw and not accepted yet: "N new · show" offers them too, also alone. */
+export function pendingActs() { if (CUT == null) return 0; let k = 0; for (const n of store.notes) if ((n.kind === 1 || n.kind === 2) && !accepted(n)) k++; return k; }
+/** The key of a reply box: one per note and per panel, so two open boxes for one note keep their own label, focus and draft. */
+export const replyKey = (id, panel) => `reply:${id}@${panel}`;
+let BOX_N = 0;
 export function acceptNotes() { let k = 0; for (const n of store.notes) if (!accepted(n)) { ACCEPTED.add(n.id); k++; } if (k) { store.version++; memo.clear(); } return k; }
 const seen = (n) => CUT == null || accepted(n);
 /** The notes rows may show now: every note read, up to the accepted cut. */
@@ -484,7 +489,8 @@ function heart(doc, { n = null, thing = null }, owner) {
 export function postBox(doc, target, { parent = null, label = null, key = null, posted = null, onEscape = null, owner = null } = {}) {
   const k = key || `box:${target}:${parent?.id || ''}`;
   const own = owner || k; // the panel the box sits in: its messages go when that panel closes
-  const id = `nb-${Math.abs([...k].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7)).toString(36)}`;
+  // the label points at this box's own text area: every drawn box gets an id of its own (two boxes never share one)
+  const id = `nb-${Math.abs([...k].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7)).toString(36)}-${++BOX_N}`;
   const ta = h(doc, 'textarea', { id, class: 'note-input', rows: '3', placeholder: parent ? 'write a reply' : 'write a note', spellcheck: 'true' });
   ta.value = DRAFTS.get(k) || '';
   const count = h(doc, 'span', { class: 'note-count', 'aria-live': 'polite' });
@@ -544,16 +550,19 @@ function noteItem(doc, n, subject, kidsOf, tkey, onLabel, self = null, onAll = n
   const tail = () => {
     const kids = isReplying(tkey, n.id) ? kidsOf(rkey) : [];
     return [kids.length ? h(doc, 'ol', { class: 'note-replies', 'data-tail': '' }, ...kids) : null,
-      to && isReplying(tkey, n.id) ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: `reply:${n.id}`, onEscape: closeReply, owner: rkey }) : null].filter(Boolean);
+      to && isReplying(tkey, n.id) ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: replyKey(n.id, rkey), onEscape: closeReply, owner: rkey }) : null].filter(Boolean);
   };
   const retail = () => {
     if (!me) return;
-    for (const c of Array.from(me.children || [])) if (c.hasAttribute?.('data-tail') || c.getAttribute?.('data-box') === `reply:${n.id}`) me.removeChild(c);
+    // the bubble keeps its place on screen: measured before, put back after (a shorter page near its end would pull it)
+    const top0 = talk?.getBoundingClientRect?.().top;
+    for (const c of Array.from(me.children || [])) if (c.hasAttribute?.('data-tail') || c.getAttribute?.('data-box') === replyKey(n.id, rkey)) me.removeChild(c);
     for (const c of tail()) me.appendChild(c);
     talk?.setAttribute?.('aria-expanded', String(isReplying(tkey, n.id)));
     syncSig(rowOf(me));
+    if (talk && top0 != null) keepRow(me.ownerDocument || doc, talk, top0);
   };
-  const closeReply = () => { setReplying(tkey, n.id, false); dropFlash(rkey); FLASH.delete(fkey(`reply:${n.id}`, rkey)); const back = me?.contains?.(WIN.document?.activeElement) && WIN.document.activeElement !== talk; retail(); if (back) talk?.focus?.({ preventScroll: true }); };
+  const closeReply = () => { setReplying(tkey, n.id, false); dropFlash(rkey); FLASH.delete(fkey(replyKey(n.id, rkey), rkey)); const back = me?.contains?.(WIN.document?.activeElement) && WIN.document.activeElement !== talk; retail(); if (back) talk?.focus?.({ preventScroll: true }); };
   const apps = S().apps || {};
   const app = appOfTarget(n.target);
   const bar = rowBarOf(doc, { tx: n.tx, ...outOf(n.target, app, apps) });
@@ -658,7 +667,7 @@ export function repliesInPlace(doc, n, rowKey, onLabel, onEscape = null) {
     // the hide's "asking your wallet…", "posted" or "not posted" belongs to this panel and goes when it closes
     hideOwn ? status(doc, `act:${n.id}`, key) : null,
     list.length ? h(doc, 'ol', { class: 'thread' }, ...list.filter((x) => !ids.has(x.parent)).map((x) => item(x))) : null,
-    to ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: `reply:${n.id}`, onEscape, owner: key }) : null);
+    to ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: replyKey(n.id, key), onEscape, owner: key }) : null);
 }
 const VIEW = new Map(); // host key -> subject being shown after a label was pressed
 /** A thread in place (under a feed row): the thread, then the post box at its end. */
@@ -709,7 +718,7 @@ function dropFlash(key, ids = []) {
   const owned = (f) => f && typeof f.owner === 'string' && (f.owner === key || f.owner.startsWith(`${key}|`));
   for (const [k, f] of [...FLASH]) {
     const raw = String(f?.key ?? '');
-    if (owned(f) || (!BUSY.has(raw) && (raw.includes(key) || (f?.owner === `bar:${key}` && all.some((id) => raw === `act:${id}` || raw === `reply:${id}`))))) FLASH.delete(k);
+    if (owned(f) || (!BUSY.has(raw) && (raw.includes(key) || (f?.owner === `bar:${key}` && all.some((id) => raw === `act:${id}` || raw === `reply:${id}` || raw.startsWith(`reply:${id}@`)))))) FLASH.delete(k);
   }
 }
 const focusSoon = (sel) => WIN.setTimeout?.(() => WIN.document?.querySelector?.(`[data-focus="${sel}"]`)?.focus?.({ preventScroll: true }), 60);
@@ -925,7 +934,7 @@ export function notesBy(addr) {
 export function install(win = globalThis, { built = 'file' } = {}) {
   WIN = win;
   Object.assign(NOTES, {
-    ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut, accepted, acceptNotes,
+    ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut, accepted, acceptNotes, pendingActs,
     sig: () => `${store.version}`, empty: emptyWords, appSubject, siteSubject, sidenotes: SIDENOTES,
     builtTo, events: () => store.notes.length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
   });

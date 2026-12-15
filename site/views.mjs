@@ -315,7 +315,7 @@ export function appData(state, addr) {
 const appFilter = new Map(); // app -> chosen feed filter, kept across redraws
 export const APP_FILTERS = [
   { key: 'all', label: 'everything' }, { key: 'people', label: 'people' },
-  { key: 'swarm', label: 'sites and swarm work' }, { key: 'pictures', label: 'with pictures' },
+  { key: 'swarm', label: 'sites & swarm' }, { key: 'pictures', label: 'with pictures' },
 ];
 export const WEEK_S = 7 * 24 * 3600;
 const HIDDEN_EV = ['Approval', 'ApprovalForAll', 'Transfer', 'BatchMetadataUpdate', 'MetadataUpdate'];

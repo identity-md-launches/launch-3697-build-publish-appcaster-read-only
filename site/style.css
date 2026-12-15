@@ -973,3 +973,67 @@ dialog.picture img { min-width: min(80vw, 480px); }
   .note .bar > .all-notes-wrap { flex: 1 1 0; min-width: 32px; }
 }
 @media (max-width: 600px) { .note-replies .note-replies { padding-left: 0; border-left: 0; } }
+
+/* ---------- polish pass (15 dec): one row skeleton, a tidy top, small things ---------- */
+/* every row: sentence, time line, optional body, bar. Same white card, same padding; the bubble starts at the card's
+   left content edge and the right button ends at its right content edge. A swarm or site row's 3 px blue edge is
+   taken out of its padding, so its content starts where every other row's does. */
+.item.upkeep-line { background: #fff; padding: 16px; }
+.item.who-swarm, .item.site-row, .item.work-row { padding-left: 14px; }
+@media (max-width: 719px) {
+  .item.upkeep-line { padding: 12px; }
+  .item.who-swarm, .item.site-row, .item.work-row { padding-left: 10px; }
+}
+.item.upkeep-line .sentence { margin: 0; }
+/* an update row: the sentence (one line, scrolls sideways when long), its time under it, a 64 px screenshot at the
+   right of the sentence block (the place and size of a door row's small picture), the bar from the left edge */
+.site-line .row { display: flex; align-items: flex-start; gap: 12px; }
+.site-line .row > .body { flex: 1 1 auto; min-width: 0; }
+.site-line .pic-thumb.site-thumb { flex: none; width: 64px; height: 64px; margin: 0 0 0 auto; border: 0; background: #f2f2f2; }
+.site-line .pic-thumb.site-thumb img { width: 64px; height: 64px; object-fit: cover; object-position: top; }
+.site-line > .bar { padding-left: 0; }
+.site-line .sub .when { font: inherit; color: inherit; }
+/* an app's own page: no "app ↗" on its rows (the page has "open site" at its top); "tx ↗" goes to the right edge */
+.app-view .bar .out-btn[data-out="app"] { display: none; }
+
+/* the top: a 1 px line under the black header at every width; the strip's label line 12 px under it and 12 px above the cards */
+.top { border-bottom: 1px solid #2A2A2A; }
+.strip, .home > .strip { padding-top: 12px; }
+.strip-head { margin-bottom: 12px; }
+/* feed filters: one line at every width; a line wider than the column scrolls sideways */
+.feed > .chips, .view .col-main > .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.feed > .chips::-webkit-scrollbar, .view .col-main > .chips::-webkit-scrollbar { display: none; }
+.feed > .chips > *, .view .col-main > .chips > * { flex: none; white-space: nowrap; }
+/* "2 new · show": 32 px tall, the cards' width, 13 px mono */
+.new-line { margin: 0 0 8px; width: 100%; }
+.new-btn { box-sizing: border-box; width: 100%; height: 32px; min-height: 32px; font: 600 13px/1 var(--mono); }
+
+/* side boxes: the cards' 1 px ink line */
+.box, .side > .box, .col-side .box, .cols > .top-users { border: 1px solid var(--ink-line); }
+
+/* at phone widths a sentence that wraps over three lines is not double spaced */
+@media (max-width: 600px) {
+  .item .sentence, .item .rawline, .note > .sentence { line-height: 1.6; }
+  .item .sentence .nm > a, .item .sentence .nm > span:last-child, .item .sentence .who, .item .sentence .app-link, .item .sentence .site-name,
+  .item .rawline .nm > a, .item .rawline .who, .item .rawline .app-link,
+  .note > .sentence .nm > a, .note > .sentence .nm > span:last-child, .note > .sentence .who { line-height: 1.6; }
+}
+
+/* pictures: the box has its final size before the picture loads (its stored size, else a square that stays square);
+   the picture fades in over 150 ms */
+.item .pic.loading, .pic.loading { min-height: 0; }
+.item .pic.unsized, .item .pic.mint-pic.unsized { aspect-ratio: 1 / 1; }
+.item .pic.unsized img, .item .pic.mint-pic.unsized img { width: 100%; height: 100%; max-height: none; object-fit: contain; }
+img.fade { opacity: 0; }
+img.fade.in { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) { img.fade { transition: opacity 150ms ease-out; } }
+
+/* one focus style: a 2 px ink outline, 2 px out, on links, buttons and chips. On the black header and strip the
+   ink line is drawn white (ink on black cannot be seen) */
+:root { --focus: #000; }
+a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, [role="button"]:focus-visible, summary:focus-visible,
+.bar .act:focus-visible, .q-btn:focus-visible, .notes-btn:focus-visible, .note-on:focus-visible, .new-btn:focus-visible, .pic-open:focus-visible,
+.group-toggle:focus-visible, .results .match:focus-visible, .pic .play:focus-visible, .btn:focus-visible, .btn.primary:focus-visible {
+  outline: 2px solid #000; outline-offset: 2px; }
+.top a:focus-visible, .top button:focus-visible, .strip a:focus-visible, .strip button:focus-visible, .skip:focus-visible { outline-color: #fff; }
+.skip:focus-visible { outline-color: #000; }

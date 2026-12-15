@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pageTitle } from '../site/site-link.mjs';
+import { iconKind } from './favicons.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const src = JSON.parse(await readFile(resolve(root, 'site/sites.json'), 'utf8'));
@@ -35,26 +36,31 @@ async function iconOf(site) {
   const links = [...html.matchAll(/<link\b[^>]*>/gi)].map((m) => m[0]);
   const icon = links.find((l) => /\brel\s*=\s*["']?(?:shortcut\s+)?icon\b/i.test(l) && /\bhref\s*=/i.test(l))
     || links.find((l) => /\brel\s*=\s*["']?apple-touch-icon/i.test(l) && /\bhref\s*=/i.test(l));
-  const href = icon ? (/\bhref\s*=\s*["']([^"']+)["']/i.exec(icon)?.[1] ?? /\bhref\s*=\s*([^\s>]+)/i.exec(icon)?.[1]) : '/favicon.ico';
-  if (!href) return null;
-  let bytes; let type;
+  const first = icon ? (/\bhref\s*=\s*["']([^"']+)["']/i.exec(icon)?.[1] ?? /\bhref\s*=\s*([^\s>]+)/i.exec(icon)?.[1]) : null;
+  // the page's own icon link (resolved against the page), then /favicon.ico; only svg, png and ico, as served
+  for (const href of [first, '/favicon.ico'].filter(Boolean)) {
+    try { const p = await oneIcon(href, r.url); if (p) return p; } catch { /* the next one */ }
+  }
+  return null;
+}
+async function oneIcon(href, base) {
+  let bytes; let type; let url = null;
   if (/^data:/i.test(href)) {
     const m = /^data:([^;,]+)(;base64)?,(.*)$/is.exec(href);
     if (!m) return null;
     type = m[1].toLowerCase();
     bytes = m[2] ? Buffer.from(m[3], 'base64') : Buffer.from(decodeURIComponent(m[3]));
   } else {
-    const url = new URL(href, r.url);
+    url = new URL(href, base);
     if (url.protocol !== 'https:') return null;
     const f = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(12000) });
     if (!f.ok) return null;
     type = String(f.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
     bytes = Buffer.from(await f.arrayBuffer());
-    if (!TYPES[type]) { const ext = /\.(svg|png|ico|webp|jpe?g|gif)(?:$|\?)/i.exec(url.pathname)?.[1]?.toLowerCase(); type = ext ? Object.keys(TYPES).find((k) => TYPES[k] === ext.replace('jpeg', 'jpg')) : type; }
   }
-  const ext = TYPES[type];
+  // svg, png or ico by its bytes (an html "not found" page is not an icon; an svg with script is refused)
+  const ext = iconKind(bytes, type, url?.pathname);
   if (!ext || !bytes.length || bytes.length > MAX) return null;
-  if (ext === 'svg' && /<script|on\w+\s*=|javascript:/i.test(bytes.toString('utf8'))) return null; // a plain picture only
   const name = `${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${ext}`;
   const file = resolve(root, 'site/media/favicons', name);
   if (!existsSync(file)) await writeFile(file, bytes);
@@ -63,7 +69,7 @@ async function iconOf(site) {
 
 // the newest first; a run stops asking after BUDGET seconds (default 60) and the next run goes on from there
 // SHOT_HOSTS (a screenshot run) reads no titles and no icons: the names already shown stay as they are
-const list = (process.env.SHOT_HOSTS ? [] : [...hosts.values()]).filter((s) => titleJob[s.host] !== (s.job || 1)).sort((a, b) => (b.at ?? 9e9) - (a.at ?? 9e9));
+const list = (process.env.SHOT_HOSTS ? [] : [...hosts.values()]).filter((s) => titleJob[s.host] !== (s.job || 1) || !icons[s.host]).sort((a, b) => (b.at ?? 9e9) - (a.at ?? 9e9));
 const over = Date.now() + (Number(process.env.BUDGET) || 60) * 1000;
 let ok = 0; let fail = 0; let i = 0;
 async function worker() {
@@ -123,7 +129,7 @@ if (want.length && process.env.PLAYWRIGHT) {
   const { unlink } = await import('node:fs/promises');
   const used = new Set();
   for (const [host, p] of Object.entries(icons)) {
-    if (!/\.(png|jpg|gif|webp)$/.test(p) || /-40\.webp$/.test(p)) { used.add(p); continue; }
+    if (!/\.(jpg|gif|webp)$/.test(p) || /-40\.webp$/.test(p)) { used.add(p); continue; }
     try {
       const buf = await sharp(await readFile(resolve(root, 'site', p)), { animated: false }).resize(40, 40, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp({ quality: 80 }).toBuffer();
       const name = `media/favicons/${createHash('sha256').update(buf).digest('hex').slice(0, 12)}-40.webp`;

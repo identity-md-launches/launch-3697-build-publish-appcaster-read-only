@@ -645,7 +645,7 @@ export function rowBarOf(doc, { tx = null, site = null, siteWord = 'app', extra 
   const talk = actButtonOf(doc, 'talk', 0, { 'aria-disabled': 'true', 'data-slot': 'talk' });
   const like = actButtonOf(doc, 'like', 0, { 'aria-disabled': 'true', 'data-slot': 'like' });
   const out = site ? link(doc, site, `${siteWord} ↗`, 'out-btn', true) : null;
-  if (out) out.setAttribute('aria-label', `open the ${siteWord}'s own site`);
+  if (out) { out.setAttribute('aria-label', `open the ${siteWord}'s own site`); out.setAttribute('data-out', siteWord); }
   const txa = t ? link(doc, t, 'tx ↗', 'q tx-link', true) : null;
   if (txa) txa.setAttribute('aria-label', 'transaction on etherscan');
   return h(doc, 'div', { class: 'bar' }, talk, like, h(doc, 'span', { class: 'bar-gap' }), ...extra.filter(Boolean), txa, out);
@@ -708,8 +708,11 @@ function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
   if (it.kind === 'swarmrow') return swarmRowItem(doc, it, names, now, apps);
   // an app's own upkeep, folded per app per day: one line, then the same bar as every row about an app
   // (its one transaction's "tx ↗" when the fold holds one, the app's own site at the right)
-  if (it.kind === 'upkeep') return h(doc, 'li', { class: 'item raw upkeep-line', 'data-key': groupKey(it), 'data-app': it.app },
-    h(doc, 'p', { class: 'rawline' }, appNameMark(doc, apps, it.app, name, 'app-link'), ` · ${it.n} upkeep ${it.n === 1 ? 'transaction' : 'transactions'}${dayWords(it.time, now)}`),
+  // the same skeleton as every row: sentence, a time line (the fold's day: "today"), the bar
+  if (it.kind === 'upkeep') return h(doc, 'li', { class: 'item upkeep-line', 'data-key': groupKey(it), 'data-app': it.app },
+    h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' },
+      h(doc, 'p', { class: 'sentence' }, appNameMark(doc, apps, it.app, name, 'app-link'), ` · ${it.n} upkeep ${it.n === 1 ? 'transaction' : 'transactions'}${dayWords(it.time, now)}`),
+      num(it.time) != null ? h(doc, 'p', { class: 'sub' }, h(doc, 'span', { class: 'when' }, dayWords(it.time, now).replace(/^ (?:on )?/, ''))) : null)),
     quietLinks(doc, site, name, it.n === 1 ? it.tx : null));
   if (it.kind === 'launch') {
     const title = launchTitle(apps, it.app, it.launchNumber);
@@ -926,7 +929,7 @@ export function siteName(doc, r) {
 }
 const SHOT_W = '320'; const SHOT_H = '200';
 /**
- * A site row is housekeeping: an update is one line with a 64x40 screenshot on the left; only a first
+ * A site row is housekeeping: an update is a sentence and its time with a 64 px screenshot on the right; only a first
  * publication keeps the large screenshot (one line with the name when there is none). Swarm work rows
  * ("the swarm made a picture for {app}") keep the imd mark; a site row never carries it.
  */
@@ -946,13 +949,12 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
       p.appendChild(who());
     } else { p.appendChild(who()); p.appendChild(doc.createTextNode(t.text)); }
     if (!big) {
-      // an update already says its day ("was updated 2 times today"): no age suffix on the quiet line
-      if (num(r.t) != null) { p.appendChild(doc.createTextNode(' · ')); p.appendChild(when); }
-      const th = r.thumb ? h(doc, 'a', { href: to, class: 'site-thumb', tabindex: '-1', 'aria-hidden': 'true' },
-        h(doc, 'img', { src: r.thumb, alt: '', width: '64', height: '40', loading: 'lazy', decoding: 'async' })) : null;
-      // with a thumbnail the bar starts where the sentence does (64 px thumbnail + 12 px gap)
-      return h(doc, 'li', { class: `item site-row site-line${r.k === 'upd' ? ' upd' : ''}${th ? ' has-line-thumb' : ''}`, 'data-key': `swarmrow:${r.id}` },
-        h(doc, 'div', { class: 'line-row' }, th, p),
+      // the same skeleton as every row: the sentence, the time on its own line under it, then the bar from the
+      // card's left content edge; the screenshot is a 64 px square right of the sentence block (as a door row's picture)
+      const th = r.thumb ? h(doc, 'a', { href: to, class: 'pic-thumb site-thumb', tabindex: '-1', 'aria-hidden': 'true' },
+        h(doc, 'img', { src: r.thumb, alt: '', width: '64', height: '64', loading: 'lazy', decoding: 'async' })) : null;
+      return h(doc, 'li', { class: `item site-row site-line${r.k === 'upd' ? ' upd' : ''}${th ? ' has-thumb' : ''}`, 'data-key': `swarmrow:${r.id}` },
+        h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, num(r.t) != null ? h(doc, 'p', { class: 'sub' }, when) : null), th),
         rowBarOf(doc, { site: safeUrl(r.url), siteWord: 'site', extra: [r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'job ↗', 'q', true) : null] }));
     }
     const im = img(doc, r.thumb, `screenshot of ${r.name}`); im.setAttribute('width', SHOT_W); im.setAttribute('height', SHOT_H);

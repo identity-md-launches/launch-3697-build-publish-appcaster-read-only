@@ -184,10 +184,12 @@ export function fillMint(fig, m, { label = '', eager = false, waitMs = GATEWAY_W
   };
   if (typeof img.addEventListener === 'function') {
     img.addEventListener('error', () => next());
-    img.addEventListener('load', () => { done = true; if (timer) C(timer); fig.className = `pic mint-pic${tallOf(z) ? ' tall' : ''}`; shown(fig); });
+    img.addEventListener('load', () => { done = true; if (timer) C(timer); fig.className = `pic mint-pic${tallOf(z) ? ' tall' : ''}${z ? '' : ' unsized'}`; img.classList?.add('in'); shown(fig); });
   }
   img.setAttribute('src', list[0]);
-  fig.className = `pic mint-pic loading${tallOf(z) ? ' tall' : ''}`; fig.removeAttribute?.('aria-hidden');
+  // no stored size: a square frame, before and after the picture loads, so the row never changes height
+  fig.className = `pic mint-pic loading${tallOf(z) ? ' tall' : ''}${z ? '' : ' unsized'}`; fig.removeAttribute?.('aria-hidden');
+  img.setAttribute('class', 'fade'); // fades in over 150 ms once loaded (style.css)
   img.setAttribute('tabindex', '0'); img.setAttribute('role', 'button');
   // the picture itself, for a click (home.mjs openPicture): its own address when the row shows a small copy
   const whole = mintImageSrc(pictureCandidates(m.img || '')[0] || '') || null; if (whole && whole !== list[0]) img.setAttribute('data-full', whole);

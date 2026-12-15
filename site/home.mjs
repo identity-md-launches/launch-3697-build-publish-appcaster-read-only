@@ -3,7 +3,7 @@
 // All chain text is written with text nodes, never as HTML.
 
 import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
-import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle, isPlumbing } from './names.mjs';
+import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle, isPlumbing, pictureCandidates } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
 import { withNotePeople, groupFeed, mergePeople, groupPlanned, registerPlan, isWallet, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel, NOTES } from './feed.mjs';
@@ -532,7 +532,27 @@ export function link(doc, href, text, cls, external) {
 }
 
 export function img(doc, src, alt, cls) {
-  return h(doc, 'img', { src, alt, class: cls, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+  return fadeIn(h(doc, 'img', { src, alt, class: cls ? `${cls} fade` : 'fade', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }));
+}
+/** A picture fades in over 150 ms once it has loaded (style.css .fade / .fade.in); its box is sized before. */
+export function fadeIn(im) {
+  if (typeof im?.addEventListener !== 'function') return im;
+  im.classList?.add('fade');
+  const on = () => im.classList?.add('in');
+  im.addEventListener('load', on, { once: true });
+  im.addEventListener('error', on, { once: true });
+  return im;
+}
+/** A data: picture as a blob: address a new tab may open (a tab never opens a data: address). */
+export function dataBlobUrl(u, win = globalThis) {
+  const m = /^data:([^;,]+)((?:;[^;,]*)*?)(;base64)?,(.*)$/is.exec(String(u || ''));
+  if (!m || !/^image\//i.test(m[1]) || typeof win.Blob !== 'function' || !win.URL?.createObjectURL) return null;
+  try {
+    let bytes;
+    if (m[3]) { const bin = win.atob(m[4]); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
+    else bytes = new TextEncoder().encode(decodeURIComponent(m[4]));
+    return win.URL.createObjectURL(new win.Blob([bytes], { type: m[1] }));
+  } catch { return null; }
 }
 
 export function previewOf(addr, app, media) {
@@ -642,7 +662,13 @@ export function recheckMint(fig, app, key, m, got, label, ctx = {}) {
   set.set(key, { fig, label, ctx });
   const delivered = [...LIVE_RESULTS.values()].some((r) => r && canonImg(r.src) === c);
   const stale = m?.img ? canonImg(m.img) !== c : (set.size >= 2 || delivered);
-  if (!stale) return false;
+  if (!stale) {
+    // the cached copy stays on screen; its corner button opens the token's own image file (IMD Daily's cached issues
+    // carry no address of their own)
+    const im = fig?.querySelector?.('img'); const whole = mintImageSrc(pictureCandidates(got.src)[0] || '') || mintImageSrc(got.src);
+    if (im && whole && !im.getAttribute('data-full') && whole !== im.getAttribute('src')) im.setAttribute('data-full', whole);
+    return false;
+  }
   // the new picture keeps the size known for it (the cached record's stored size; else the contract's
   // stored size through fillMint's app), so the row holds its height while the new image loads
   const sized = Number(got.w) > 0 && Number(got.h) > 0 ? {} : Number(m?.w) > 0 && Number(m?.h) > 0 ? { w: Number(m.w), h: Number(m.h) } : {};
@@ -766,12 +792,27 @@ export function appStrip(doc, ranked, media, total = 0) {
 // renderHome(root, {apps, events, media, names?, now?, status?, onRetry?, mintLoader?, onMedia?, shown?, onMore?})
 // status: {state: 'snapshot'|'live'|'loading'|'error', text}
 /** Whether a feed item, note or site row arrived after the cut the visitor is shown (it waits behind "N new · show"). */
+/** What "N new · show" accepted an item by: a launch by its app, a site or swarm row by its id, else its transaction. */
+export function feedId(x) {
+  if (x?.id != null && typeof x.id === 'string') return x.id;
+  if (x?.kind === 'launch' && x.app) return `launch:${String(x.app).toLowerCase()}`;
+  if (typeof x?.tx === 'string' && x.tx) return `tx:${x.tx.toLowerCase()}`;
+  return x?.block != null || x?.time != null || x?.t != null ? `at:${x?.block ?? ''}:${x?.time ?? x?.t ?? ''}` : null;
+}
+/**
+ * Whether an item waits behind "N new · show": newer than the build's cut and not one the visitor accepted. Pressing
+ * "show" accepts exactly the items read so far (cut.ids), never a block or a time, so a batch read later (the gap back
+ * to the snapshot comes in lower blocks than the head) waits for the next press.
+ */
 export function isNewer(x, cut) {
   if (!cut) return false;
   const b = num(x?.block); const t = num(x?.time ?? x?.t);
-  if (b != null && num(cut.block) != null) return b > num(cut.block);
-  const ct = Math.max(num(cut.time) ?? 0, num(cut.swarmTime) ?? 0);
-  return t != null && ct > 0 && t > ct;
+  let later;
+  if (b != null && num(cut.block) != null) later = b > num(cut.block);
+  else { const ct = Math.max(num(cut.time) ?? 0, num(cut.swarmTime) ?? 0); later = t != null && ct > 0 && t > ct; }
+  if (!later) return false;
+  const k = cut.ids ? feedId(x) : null;
+  return !(k && cut.ids.has(k));
 }
 export function renderHome(root, opts = {}) {
   const doc = root.ownerDocument;
@@ -796,7 +837,7 @@ export function renderHome(root, opts = {}) {
   const cut = opts.cut && num(opts.cut.block) != null ? opts.cut : null;
   const allItems = opts.feedItems || buildFeed(apps, events);
   const items = cut ? allItems.filter((i) => !isNewer(i, cut)) : allItems;
-  const swarmRows = cut && Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => !isNewer({ t: r.t }, cut)) : opts.swarmRows;
+  const swarmRows = cut && Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => !isNewer({ t: r.t, id: `swarm:${r.id}` }, cut)) : opts.swarmRows;
   const noteRows = NOTES.groups(null, true); // every note read: the ones past the cut are counted for "N new · show" 
   // a note is in the rows once accepted (the build's, the ones "N new · show" took in, the visitor's own), whatever its block
   const noteNew = (g) => (typeof NOTES.accepted === 'function' ? !NOTES.accepted(g.note) : isNewer(g, cut));
@@ -808,7 +849,9 @@ export function renderHome(root, opts = {}) {
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
   const feed = filterFeed(all, filter, apps, media);
   const freshN = cut ? filterFeed(withNotes(withSwarmRows(groupPlanned(groupFeed(allItems.filter((i) => isNewer(i, cut)), apps), apps),
-    Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => isNewer({ t: r.t }, cut)) : [], apps), noteRows.filter(noteNew)), filter, apps, media).length : 0;
+    Array.isArray(opts.swarmRows) ? opts.swarmRows.filter((r) => isNewer({ t: r.t, id: `swarm:${r.id}` }, cut)) : [], apps), noteRows.filter(noteNew)), filter, apps, media).length
+    // a like or a hide read after the first draw changes a count on a row: it waits behind the same line, even alone
+    + (Number(NOTES.pendingActs?.()) || 0) : 0;
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
   // A legacy "#/?page=N" link starts at the group that held that old page's first row.
   const start = legacyStart(items, feed, opts.startPage);
@@ -1091,7 +1134,7 @@ export const countable = (apps, events) => visibleEvents(events).filter((e) => !
 export const HOME_FILTERS = [
   { key: 'all', label: 'everything' },
   { key: 'onchain', label: 'onchain' },
-  { key: 'sites', label: 'sites and swarm work' },
+  { key: 'sites', label: 'sites & swarm' },
   { key: 'pictures', label: 'with pictures' },
   { key: 'notes', label: 'notes' },
 ];
@@ -1415,6 +1458,13 @@ export function expandIcon(doc) {
 export function picOpeners(root, win = globalThis) {
   const doc = root.ownerDocument;
   const orig = (im) => safeUrl(im?.getAttribute('data-full') || '') || im?.currentSrc || im?.src || null;
+  // the original of an on-chain picture is a data: address: it opens as a blob: address of the same bytes
+  const blobs = new Map();
+  const origOpen = (im) => {
+    const f = im?.getAttribute('data-full') || '';
+    if (/^data:image\//i.test(f)) { if (!blobs.has(f)) blobs.set(f, dataBlobUrl(f, win)); if (blobs.get(f)) return blobs.get(f); }
+    return orig(im);
+  };
   const add = () => {
     for (const fig of Array.from(root.querySelectorAll('.item figure.pic, .item figure.shot-pic'))) {
       const im = fig.querySelector('img');
@@ -1426,7 +1476,7 @@ export function picOpeners(root, win = globalThis) {
     }
   };
   // the address is read at the moment of the click: a cached copy may have been replaced meanwhile
-  root.addEventListener('click', (e) => { const a = e.target?.closest?.('.pic-open'); if (!a) return; e.stopPropagation(); const u = orig(a.parentElement?.querySelector('img')); if (u) a.href = u; else e.preventDefault(); }, true);
+  root.addEventListener('click', (e) => { const a = e.target?.closest?.('.pic-open'); if (!a) return; e.stopPropagation(); const u = origOpen(a.parentElement?.querySelector('img')); if (u) a.href = u; else e.preventDefault(); }, true);
   let t = null;
   const MO = win.MutationObserver;
   if (typeof MO === 'function') new MO(() => { if (!t) t = win.setTimeout(() => { t = null; add(); }, 50); }).observe(root, { childList: true, subtree: true });
@@ -1511,12 +1561,15 @@ export async function start(root, win = globalThis) {
   // "N new · show": everything up to the newest block or time read so far joins the list: activity, launches
   // (a new app with no event logs of its own too) and notes
   const showNew = () => {
-    let b = num(state.snapTo) ?? 0;
-    for (const e of state.events) { const x = num(e?.block); if (x != null && x > b) b = x; }
-    for (const i of buildFeed(state.apps, state.events)) { const x = num(i?.block); if (i?.kind === 'launch' && x != null && x > b) b = x; }
-    // notes join by id: exactly the ones read so far; one read later from a lower block still waits for the next press
+    // everything read so far joins by its id (activity, launches, site and swarm rows, notes); the cut's block and time
+    // stay the build's, so a batch read after this press (a lower block of the gap too) waits for the next press
+    const c = state.cut || { block: num(state.snapTo) ?? 0, time: asOf || clock(), swarmTime: state.swarmTop ?? null };
+    const ids = new Set(c.ids || []);
+    for (const i of buildFeed(state.apps, state.events)) if (isNewer(i, c)) ids.add(feedId(i));
+    for (const r of Array.isArray(state.swarmRows) ? state.swarmRows : []) if (isNewer({ t: r?.t, id: `swarm:${r?.id}` }, c)) ids.add(`swarm:${r.id}`);
+    ids.delete(null);
     try { NOTES.acceptNotes?.(); } catch { /* notes stay as they were */ }
-    state.cut = { block: b, time: clock(), swarmTime: clock() };
+    state.cut = { ...c, ids };
     draw();
     try { root.querySelector?.('ol.items > li[data-key] a, ol.items > li[data-key] button')?.focus?.({ preventScroll: true }); } catch { /* focus stays */ }
   };

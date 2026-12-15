@@ -178,3 +178,32 @@ Better Interface review of the changed parts:
 - accessibility: Escape on a bubble reads only its own panel's box (`site/notes.mjs:719`). Focus still returns to the same control with `preventScroll`.
 - writing: each panel's "not sent" line stays in the panel that caused it (`site/notes.mjs:404`). An empty notes filter now offers its queued notes (`site/home.mjs:835`).
 - typography, colors, UI: no changes in this pass. No tokens, sizes or colours were added.
+
+## Polish pass (2026-12-15)
+
+Run on the final build (block 26637638). All of these ran on this machine:
+
+- `npm run build`: passes. It read the chain to block 26637638 and wrote dist/ with 2,749 files (limit 4,000).
+- `npm run typecheck`: passes.
+- `npm test`: 208 tests, all pass. Two are new, in `tests/polish-two.test.mjs`: "show" accepts by id, so a later batch from a lower block still waits; icons are recognised by their bytes, and an html page is not an icon.
+- Browser checks: Playwright Chromium 143 on `dist/`, at 1280×900 and 390×844, without a wallet and with a stub `window.ethereum`. The script is in test/scratch and is not submitted. The chain and IPFS were live.
+  - Header line: 1 px solid rgb(42,42,42). The strip's label row is 12 px under it and 12 px above the cards.
+  - Filters: "everything|onchain|sites & swarm|with pictures|notes" on one line. Nothing to scroll at 1280; at 390 the line scrolls sideways.
+  - Feed rows (194: update, upkeep, swarm, site, note, merged, wish, launch and door rows): the bubble, the sentence and the right button were 0 px from the card's content edges on every row. App pages (IMD Daily, IMD Daily Vault, 50 rows each) gave the same result, with no visible "app ↗".
+  - Update row: the time ("22m ago") is under the sentence, the thumbnail is 64×64 to the right of it, and the bar is below. Upkeep row: "OG · 1 upkeep transaction today" / "today", white, 16 px padding (12 px at 390).
+  - Sentence line height: 30.4 px at 1280 (1.9) and 25.6 px at 390 (1.6). Side boxes: 1 px rgb(11,11,11).
+  - Pictures: 86 fade-in images, transition "opacity 0.15s". The two figures with no aspect-ratio are site screenshots whose `<img>` carries width and height, so their box is sized before they load.
+  - Focus: chip, 2 px solid black, offset 2 px.
+  - Sidenotes: its own favicon.svg shows on the feed and on its page.
+  - Closing a reply box with the page scrolled to its end: the bubble moved 0 px at both widths, with and without the wallet.
+  - No page errors and no sideways overflow. The console shows 3 to 4 failed resource loads (404/403) from remote picture or icon addresses.
+- Design probe (`taste.mjs`): 15 of 16 pass. **casing** fails at 1440 on the uppercase side-box titles and the site name "IMD PICKS", as before; the brief keeps that look. The 390 screenshot shows the app strip, the filters and the first rows on the first screen.
+
+Better Interface review of this pass:
+- Accessibility: one visible focus style; it is white on the black bands (`site/style.css`, end). The update thumbnail stays out of the tab order and hidden from screen readers, and the sentence's name link is the way in. Every reply box's label points at its own text area (`site/notes.mjs` postBox).
+- Layout: one row skeleton. The edges were measured, as above. A picture's box is sized before it loads.
+- Writing: "sites & swarm" is short enough to fit on one line. The upkeep time line says "today".
+- Typography: no new sizes. The line height is 1.6 at phone widths.
+- Colors: the existing tokens. The header line is #2A2A2A, the strip's card line. The probe's contrast check passes.
+- UI: no new controls. "app ↗" is gone from app pages, where "open site" already does the job.
+- Not done: no screen reader was used. The two-panel draft case and live late batches were not opened in a browser.

@@ -4,17 +4,20 @@ What `site/style.css`, `site/index.html` and `site/*.mjs` implement. Square corn
 
 ## Tokens (`:root` in site/style.css)
 
-- Ink `#000`, paper `#fff`, page `#f6f6f6`, mute `#555`, rules `#e2e2e2` / `#c8c8c8`, blue `#BFE3FF` (swarm edge, "has a site", focus on black), focus `#0047c2`.
+- Ink `#000`, paper `#fff`, page `#f6f6f6`, mute `#555`, rules `#e2e2e2` / `#c8c8c8`, blue `#BFE3FF` (swarm edge, "has a site", focus on black), focus `#000` (one focus style: 2 px ink outline, 2 px offset, on links, buttons and chips; drawn white on the black header and strip). Card and side-box line `--ink-line` `#0B0B0B`.
 - Dark band: `#000`, cards `#111`, card line `#2A2A2A`, secondary text `#c4c4c4`, small text `#cfcfcf` / `#a8a8a8`.
 - Type sizes: 11, 12, 14, 16, 20, 24 px. IBM Plex Mono 400/600 for names, labels, buttons and tabs; the system sans for sentences and descriptions.
 - Spacing: 4, 8, 12, 16, 24 px. Column pair: 600 px feed + 24 px + 320 px side, 944 px in all.
 
 ## Components
 
-- **Band**: header and strip are one black band over the full window width, with no gap; their content keeps the 944 px column. One 12 px line: "apps to play with · most active this week" left, "all N apps →" and two arrows right.
+- **Band**: header and strip are black over the full window width, parted by a 1 px `#2A2A2A` line under the header at every width; their content keeps the 944 px column. The strip's label row sits 12 px under that line and 12 px above the cards. One 12 px line: "apps to play with · most active this week" left, "all N apps →" and two arrows right.
 - **App card**: 16:10 screenshot, mark and name, one line of description cut with "…", then a solid "open ↗" button left and "N this week" right ("new" for an app that fills the row). Four across at 1280, 200 px cards swiped on a phone.
-- **Feed row**: white, 1 px line, 16 px padding (12 on a phone): sentence, small line with the time, picture, quiet links. Swarm and site rows have a 3 px blue left edge.
-- **Picture**: 420 px wide, the full row on a phone, height as it comes, cut only past 560 px. A click or Enter opens the whole picture in a dialog. Its box is empty grey for at most 5 seconds.
+- **Feed row** (every kind, every page): white, 1 px ink line, 16 px padding (12 under 720 px). One skeleton: sentence, time line (mono 13 px), optional body (picture, wish, note text), bar. The bubble starts at the card's left content edge and the right button ends at its right content edge on every row. Swarm and site rows have a 3 px blue left edge taken out of their padding (14 px, 10 px under 720 px), so their content starts where every other row's does.
+- **Update row** ("x was updated · 5 times"): the sentence on one line (it scrolls sideways when longer than the row), the time on its own line, a 64 px square screenshot at the right of the sentence block (the place and size of a door row's `.pic-thumb`), then the bar.
+- **Upkeep row** ("OG · 1 upkeep transaction today"): a white row with the same padding, the same sentence, and a time line with the fold's day ("today", else "dec 14").
+- **Side boxes** (`.box`: most active, new apps, new sites, facts, top users, what people do here, pictures made here): white, 1 px ink line, 16 px padding.
+- **Picture**: as wide as the card, its box sized before it loads (the stored width and height; with none, a square that stays square, the picture contained), cut only past twice its width. The picture fades in over 150 ms (`img.fade` → `.in`, no transition under `prefers-reduced-motion`). A click or Enter opens the whole picture in a dialog.
 - **"and N more"**: underlined words, a button that opens the list in place.
 - **Placeholder row**: 94 px, two grey bars, hidden from screen readers. **Gap row**: one line, "reading the last 6 days…".
 - **Marks**: a 20 px icon, or a black tile whose letter is drawn by CSS (`data-l`), so it is never copied or read aloud.
@@ -26,7 +29,9 @@ What `site/style.css`, `site/index.html` and `site/*.mjs` implement. Square corn
 
 - 1000 px and wider: feed and 320 px side column. Narrower: one 600 px column, the boxes after the feed.
 - 719 px and narrower: short header with a search button, stacked heads, list counts under the name.
-- 680 px and narrower: filter chips scroll sideways, every link and button at least 32 px tall, strip arrows hidden.
+- Feed filters ("everything · onchain · sites & swarm · with pictures · notes") are one line at every width: they fit at 1280, and scroll sideways at 390.
+- 600 px and narrower: a row's sentence line height is 1.6 (1.9 wider).
+- 680 px and narrower: every link and button at least 32 px tall, strip arrows hidden.
 - `prefers-reduced-motion`: no skeleton movement, no smooth strip scrolling.
 
 
@@ -57,8 +62,8 @@ Taken from `site/style.css` (section "fix pass (15 dec)") and `rowBarOf` / `actI
 - The thread link (`.all-notes-wrap`) grows up to its own width (flex-basis 0, min 48 px). A label too long for the space scrolls inside it, so the bar never wraps at 390 px.
 - Note bars (`.note .bar`) never wrap from 360 px up. Every child keeps its width, the spacer can shrink to 0, and the thread link can shrink to 32 px. At 600 px and below, replies past the second level are not indented further (`.note-replies .note-replies`), so a deep reply's bar keeps the second level's width.
 - A spacer pushes "tx ↗" and the button to the right: 12 px between them, and the button's right edge is on the card's content edge. The button (`.out-btn`) is 32 px tall with a 1 px ink border and 10 px side padding.
-- On an update row with a 64×40 thumbnail (`.site-line.has-line-thumb`), the bar is inset 76 px (64 px plus the 12 px gap), so the bubble lines up with the sentence.
-- **New rows**: `.new-line` above the first row holds `.new-btn` ("3 new · show"): full width, 40 px tall, mono 13 px weight 600, light blue with a 1 px ink border.
-- **Original picture button** (`.pic-open`): a 28 px white square with a 1 px ink border, 10 px in from the picture's top right, holding a 16 px icon. It opens `data-full` (the original) when the row shows a cached copy.
+- On an app's own page rows have no "app ↗" (the page has "open site" at its top); "tx ↗" sits at the right edge (`.app-view .bar .out-btn[data-out="app"]`).
+- **New rows**: `.new-line` above the first row holds `.new-btn` ("3 new · show"): the cards' width, 32 px tall, mono 13 px weight 600, light blue with a 1 px ink border.
+- **Original picture button** (`.pic-open`): a 28 px white square with a 1 px ink border, 10 px in from the picture's top right, holding a 16 px icon. It opens `data-full` (the original file) when the row shows a cached copy; an on-chain `data:` original opens as a `blob:` address of the same bytes.
 - **Cards**: `.item` rows have a 1 px ink border. Swarm, site and work rows keep a 3 px #BFE3FF left edge.
 - **Keeping a row in place** (`#keep-room`): when a closing thread, reply box or note box would make the page shorter than the reader's scroll position, an empty block is added at the end of the body, so the row keeps its place on screen. The block shrinks as the reader scrolls back up and is reset on a page change.

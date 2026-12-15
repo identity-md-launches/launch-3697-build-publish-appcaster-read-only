@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26637382, 2026-12-15 18:05 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26637638, 2026-12-15 18:56 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -79,6 +79,34 @@ Six high and one advisory finding. Each was reproduced on the previous export, t
 - **Each replies panel keeps its own messages.** A status is stored under its panel and its key (`fkey`), so two panels showing the same reply keep their own "not sent" lines. Closing one panel leaves the other's.
 - **A deep reply's bar stays on one 32 px line at 390 px.** Note bars do not wrap from 360 px up. At phone widths, replies past the second level are not indented further (`site/style.css`, end of file).
 - **Escape on a bubble** checks only the reply box drawn in that bubble's own panel (`boxEmpty`). A draft in another panel for the same note no longer keeps it open.
+
+## Polish pass (15 dec)
+
+Only what the brief lists. No new features.
+
+**A. One row skeleton.** Every row on every page is: sentence, time line, optional body, bar. The bubble's left edge is at the card's left content edge and the right button ends at the card's right content edge (measured on 194 feed rows and 100 app-page rows at 1280 and 390: 0 px off on every row).
+- Update rows (`swarmRowItem`, `site/feed.mjs`): the sentence on the first line, the time on its own line under it, and a 64 px square screenshot at the right of the sentence block, the same place and size as a door row's `.pic-thumb`. The bar starts at the card's edge; the old 76 px inset is gone.
+- Upkeep rows ("OG · 1 upkeep transaction today"): white, the same padding as every row (the 4 px extra and the grey are gone), the same wording, and a time line with the fold's day ("today").
+- Swarm and site rows keep their 3 px blue left edge, taken out of their padding, so their content starts where every other row's does.
+- On an app's own page rows have no "app ↗"; "tx ↗" goes to the right edge (`data-out` on the button, `.app-view` in `site/style.css`).
+
+**B. The top.** A 1 px `#2A2A2A` line under the header at every width. The strip's label row ("apps to play with · most active this week", "all 156 apps →") is 12 px under that line and 12 px above the cards. The filter is now "sites & swarm" (feed and app pages). The filters fit on one line at 1280; at 390 they are one line that scrolls sideways. "2 new · show" is 32 px tall, the cards' width, 13 px mono.
+
+**C. Small things.**
+- Side boxes have the cards' 1 px ink line.
+- Under 600 px a row's sentence line height is 1.6 (1.9 wider).
+- A picture's box has its final size before it loads: its stored size, or with none a square that stays square (the picture is contained in it); the 240 px grey loading box is gone. Pictures fade in over 150 ms (`fadeIn` in `site/home.mjs`, `fillMint` in `site/mint-picture.mjs`; no fade with reduced motion).
+- Icons are read at build: `scripts/favicons.mjs` (apps) and `scripts/site-icons.mjs` (sites) read the page's `<link rel="icon">`, resolve relative addresses against the page, take svg, png or ico as served (checked by their bytes, so an html "not found" page is never an icon), then try `/favicon.ico`, else the letter tile stays. Sites without an icon are asked again on each run. Sidenotes now shows its own `favicon.svg` (`site/icons/306bd4799a02d99c.svg`). Run `node scripts/favicons.mjs` and `BUDGET=100 node scripts/site-icons.mjs`; this run added icons for christmastree.imd.site and og.sites.imd.fun and kept the page titles as they were.
+- One focus style: a 2 px ink outline, 2 px out, on links, buttons and chips. On the black header and strip that line is white, because ink cannot be seen on black.
+
+**D. The last review's findings.**
+- `site/notes.mjs:551`: closing a nested reply box measures its bubble before the repaint and puts it back with `keepRow` (adding room at the page's end when needed). Measured at the page's end: 0 px at 1280 and 390.
+- `site/home.mjs:1515`: "show" now accepts the items read so far by id (`cut.ids`, `feedId`); the cut's block and time stay the build's. A batch read later, including the gap's lower blocks, waits behind the line for the next press.
+- `site/home.mjs:645`: when the cached copy stays, the live tokenURI read gives the corner button the token's own image address (`data-full`). An on-chain `data:` original opens as a `blob:` address of the same bytes.
+- `site/home.mjs:811`: likes and hides read after the first draw count in "N new · show" (`pendingActs`), also when they are the only update.
+- `site/notes.mjs:487`: each reply box has its own key per panel (`replyKey(note, panel)`), so its draft and status are its own, and each drawn box has its own id, so its label focuses its own text area.
+
+Not done or not checked in a browser here: the two-boxes case (487) and the late batch (1515) were not set up in a browser, because they need two panels on one note and live arrivals. They are covered by code reading and `tests/polish-two.test.mjs`. The IMD Daily button (645) depends on the live tokenURI read and was not clicked in a browser. Raster site favicons converted to 40 px webp by earlier runs stay as they were; new png and ico icons are kept as served. The "Hosted" row and appcaster.imd.site are done by the publisher from the committed dist/; this job did not publish.
 
 ## Known limits
 
