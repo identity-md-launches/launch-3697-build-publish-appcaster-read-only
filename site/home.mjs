@@ -6,7 +6,7 @@ import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampT
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle, isPlumbing } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
-import { groupFeed, mergePeople, groupPlanned, registerPlan, isWallet, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel } from './feed.mjs';
+import { groupFeed, mergePeople, groupPlanned, registerPlan, isWallet, fillList, moreButton, groupKey, partsText, walletLink, legacyStart, adoptRows, groupsSig, placePictures, siteName, setIssueReader, issueFromName, issueMediaChanged, swarmRowText, mintLabel, NOTES } from './feed.mjs';
 import { setupSearch } from './search.mjs';
 import { addLiveSites, untitledLiveJobs, setJobTitle, applyJobTitles, applyLinks, linkLiveSite, relinkLive } from './sites-store.mjs';
 import ICONS from './icons.json' with { type: 'json' };
@@ -758,7 +758,7 @@ export function renderHome(root, opts = {}) {
   const total = listedGroups(apps).length;
   let strip = appStrip(doc, ranked, media, total);
   const items = opts.feedItems || buildFeed(apps, events);
-  const all = withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps);
+  const all = withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps));
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
   const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0);
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
@@ -779,7 +779,7 @@ export function renderHome(root, opts = {}) {
   strip.homeSig = JSON.stringify(ranked.map((r) => [r.addr, r.recent, appName({ [r.addr]: r.app }, r.addr),
     r.app.description ?? null, r.app.siteUrl ?? null, (r.contracts || []).map((c) => previewOf(c, c === r.addr ? r.app : null, media))]));
   if (start > 0) sec.appendChild(h(doc, 'p', { class: 'quiet pad older' }, `older items from page ${num(opts.startPage)} of the old list · `, link(doc, '#/', 'back to newest', 'q')));
-  sec.homeSig = JSON.stringify([filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
+  sec.homeSig = JSON.stringify([NOTES.sig(), filter, start, shown, feed.length, list.map((g) => [groupKey(g), g.time ?? null, g.kind === 'tx' ? partsText(g.parts, names) : g.app,
     // a site or swarm row's words (an update's count and job titles read later), its name and pictures
     g.kind === 'swarmrow' ? [swarmRowText(g, now), g.name ?? null, g.icon ?? null, g.thumb ?? null, g.w ?? null, g.h ?? null] : null,
     (g.mints || []).map((e) => media[`mint:${srcOf(e)}:${mintId(e)}`] ? 1 : 0),
@@ -791,7 +791,7 @@ export function renderHome(root, opts = {}) {
       { mintLoader: opts.mintLoader, onMedia: opts.onMedia, eagerMints: opts.eagerMints });
     // a lazy picture can make two neighbours equal: start() asks regroup() after each one resolves
     ol.groupSig = groupsSig(feed);
-    ol.regroup = (m) => groupsSig(filterFeed(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps), filter, apps, m));
+    ol.regroup = (m) => groupsSig(filterFeed(withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps)), filter, apps, m));
     sec.appendChild(ol);
     const left = feed.length - start - placed.length;
     // "show 50 more" counts the rows still hidden as drawn (grouped); "show older" always reads the next page
@@ -807,6 +807,15 @@ export function renderHome(root, opts = {}) {
   return { apps: ranked.length, items: feed.length, launches: feed.filter((i) => i.kind === 'launch').length, shown: placed.length };
 }
 
+/** The feed with note rows placed by time (newest first); before notes.mjs is loaded, the feed as it is. */
+export function withNotes(groups, notes = NOTES.groups()) {
+  if (!notes || !notes.length) return groups;
+  const out = []; let i = 0;
+  const ns = [...notes].sort((a, b) => (num(b.time) ?? Infinity) - (num(a.time) ?? Infinity));
+  for (const g of groups) { while (i < ns.length && (num(ns[i].time) ?? Infinity) >= (num(g.time) ?? 0)) out.push(ns[i++]); out.push(g); }
+  while (i < ns.length) out.push(ns[i++]);
+  return out;
+}
 /** A row with nothing to say yet: a grey row as tall as a feed row (not read aloud), or (gap) one line of words. */
 export function openWait(doc, it) {
   if (it.text) return h(doc, 'li', { class: 'item hold hold-gap', 'data-key': it.key }, h(doc, 'p', { class: 'sub' }, it.text));
@@ -1019,10 +1028,12 @@ export const HOME_FILTERS = [
   { key: 'onchain', label: 'onchain' },
   { key: 'sites', label: 'sites and swarm work' },
   { key: 'pictures', label: 'with pictures' },
+  { key: 'notes', label: 'notes' },
 ];
 /** Feed groups that pass a filter: pictures = something minted or a screenshot. */
 export function filterFeed(groups, filter, apps, media) {
   if (filter === 'all' || !filter) return everythingFeed(groups, apps);
+  if (filter === 'notes') return groups.filter((g) => g.kind === 'note');
   if (filter === 'onchain') return groups.filter((g) => g.kind !== 'swarmrow');
   if (filter === 'sites') return groups.filter((g) => g.kind === 'swarmrow' || g.who === 'swarm' || g.lines?.some((l) => l.who === 'swarm'));
   if (filter === 'pictures') return groups.filter((g) => (g.kind === 'swarmrow' && g.thumb) || hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media)));
@@ -1650,6 +1661,7 @@ export async function start(root, win = globalThis) {
       const fresh = await live(input, { ...(engaged ? {} : { maxNames: 0 }),
         // every block is read: the page is up to date, whatever pictures, names and launches still take
         onHead: (r) => { if (readEpoch !== epoch) return; if (r.complete) current(); take(r); state.wait = r.complete ? null : 'gap'; draw(); },
+        onRange: (r) => { if (readEpoch !== epoch) return; take(r); draw(); },
         onGap: (r) => { if (readEpoch !== epoch) return; if (!r.partial) current(); take(r); state.wait = null; draw(); } });
       if (readEpoch !== epoch) { refreshNeeded = true; return; }
       if (fresh?.apps && typeof fresh.apps === 'object') newerApps = { ...newerApps, ...fresh.apps };
@@ -1887,6 +1899,8 @@ export async function start(root, win = globalThis) {
   await new Promise((r) => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => (win.setTimeout || setTimeout)(r, 0)) : setTimeout(r, 0)));
   // sites and other swarm work: after the first items are on screen, before the chain catch-up
   loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch);
+  // sidenotes: their own chunk, read from the chain after the first items are drawn
+  import('./notes.mjs').then((m) => m.install(win)).catch(() => { /* the feed stands without notes */ });
   // the live reader is its own chunk too, read after the first items are drawn
   if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` }; updateStatus(); } }
   if (state.loaded && typeof cur().live === 'function') await refresh();

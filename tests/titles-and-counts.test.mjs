@@ -64,14 +64,14 @@ test('a live site update carries its job title into the day row and the site pag
   setJobTitle('216de68d-f3e9-45f4-992a-b822afa41cc9', 'a fix pass on the live site. the feed pass added');
   out = applyJobTitles(out);
   assert.equal(row().jt.length, 7);
-  assert.match(swarmRowText(row(), Date.parse(at(4, 0)) / 1000).text, /and 4 more$/);
+  assert.equal(swarmRowText(row(), Date.parse(at(4, 0)) / 1000).text, ' was updated 7 times');
   // a day only the live read knows
   resetSites();
   setJobTitle('216de68d-f3e9-45f4-992a-b822afa41cc9', 'a fix pass on the live site. more');
   out = addLiveSites([{ ...rows[0], namedAt: at(23, 0) }, { id: 'r0', status: 'named', url: 'https://demo.imd.site', blockNumber: 150, namedAt: at(0, 30), jobId: 'j0', supersededBy: 'r1' }],
     { buildBlock: 100, known: [['demo.imd.site', 'demo', 6, 0]] }, []);
   const day = out.find((r) => r.k === 'upd' && r.lj?.includes('216de68d-f3e9-45f4-992a-b822afa41cc9'));
-  assert.equal(swarmRowText(day, Date.parse(at(23, 30)) / 1000).text, ' was updated 2 times today: a fix pass on the live site and 1 more');
+  assert.equal(swarmRowText(day, Date.parse(at(23, 30)) / 1000).text, ' was updated 2 times');
   resetSites();
 });
 

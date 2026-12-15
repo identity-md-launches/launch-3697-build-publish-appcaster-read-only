@@ -28,3 +28,17 @@ What `site/style.css`, `site/index.html` and `site/*.mjs` implement. Square corn
 - 719 px and narrower: short header with a search button, stacked heads, list counts under the name.
 - 680 px and narrower: filter chips scroll sideways, every link and button at least 32 px tall, strip arrows hidden.
 - `prefers-reduced-motion`: no skeleton movement, no smooth strip scrolling.
+
+
+## Notes (sidenotes) components
+
+Taken from `site/style.css` (section "sidenotes") and `site/notes.mjs`.
+
+- **Notes control on a row**: `.notes-btn`, mono 12px (`--fs-xs`), at the right end of the row's bottom line (`.has-notes` is a wrapping flex row, the button has `margin-left: auto`), 32px tall. With notes it is ink and underlined ("3 notes"); without, `--mute` grey and plain ("add a note").
+- **Thread in place**: `.thread-box`, 2px ink rule on the left, #fafafa ground, 12px 16px padding (8px 10px under 600px). Notes are separated by a 1px `--rule` line; replies indent 16px (10px under 600px) behind a 1px rule.
+- **Note**: meta line mono 12px `--mute` (name · time · label), text 16px sans, line-height 1.5, `white-space: pre-wrap`, `overflow-wrap: anywhere` (plain text; links are not clickable). A note row in the feed shows its text on a `--grey` card (12px 16px).
+- **Label** (`.note-on`): mono 12px, ink, underlined button "on …".
+- **Actions**: `.q-btn` mono 12px `--mute`, 32px tall, ink on hover or when pressed.
+- **Post box** (`.note-box`): label mono 14px; textarea 16px sans, 1px ink border, min 88px, focus ring 2px `--focus`; "post note" uses the existing `.btn.primary`; byte counter mono 12px, #a3261b over 4,000; cost line and status mono 12px `--mute` (errors #a3261b).
+- **Tabs** (`.tab`): mono 14px, 40px tall, 1px ink border; the chosen tab is ink with white text. The "everything · 12 / just the app · 4" switch reuses `.chip`.
+- No new colours or sizes: the type scale stays at 12/14/16/20/24 px (plus the existing 11px label).

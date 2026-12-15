@@ -44,3 +44,25 @@ All six domains were read against the changed screens. Names below are functions
 - UI: one solid button per card; lists show a count only when there is one
 
 Left as they are: at 390 px the strip's line wraps to two lines, and most links are under the 44 px comfortable size (32 px was asked for). Screen reader software was not used; names and roles were read from the page only.
+
+
+## Sidenotes pass (2026-12-15)
+
+Commands and results, on this machine:
+
+- `npm run typecheck`: passed (no output).
+- `npm test`: 168 tests, 168 pass. New: `tests/notes.test.mjs` (post() calldata equals sidenotes.js 1.1 `encodePost`; a note log decodes; a hide by someone else does nothing, a hide by the author stops the note showing; likes count once per author; the cost line's range and its under-3 fallback; a call unanswered after the wait goes to the second node, a range-limit error does not). Two update-row tests changed to the new title rule.
+- `npm run build`: read the chain, then wrote dist/ (2,745 files, under the 4,000 limit).
+- Taste probe (`node .imd/reads/skills/design-critic/scripts/taste.mjs`, Playwright 1.66 installed outside the repository): 15 of 16 checks pass (render, layout, targets, contrast, tracking, eyebrows, type-sizes, type-faces, glyphs, slogans, repetition, copy-budget, chrome, motion, share). **casing** fails at 1440 on the side boxes' uppercase titles ("most active this week", "new apps", "new sites") and one site name written in capitals: these were there before this pass, and the brief keeps the look, so they stay.
+- Browser check (Playwright Chromium against `dist/` served locally, at 390×844 and 1280×900, with no wallet and with a stub `window.ethereum`): the "notes" filter shows 2 note rows ("pegzeus.eth left a note on Sidenotes", actions "reply · like · thread · 2 notes"); 46 rows carry "add a note"/"N notes"; pressing one opens the thread in place with the post box; the byte counter reads "19 / 4,000 bytes" for a 19-byte note; "post note" asked the stub wallet for `eth_accounts` (silent, at load), `eth_requestAccounts`, `eth_chainId` and one `eth_sendTransaction` to `0x6225…5898`, value `0x0`, selector `0xa117a895` (post); a rejection shows "you declined in your wallet; nothing was sent". The Sidenotes app page shows tabs "activity" / "notes · 2", its activity lists the note rows, its facts read "5 events"; the notes tab starts with the post box, then "everything · 2" / "just the app · 2", then 2 notes. No horizontal overflow and no page errors at either width. The 390 screenshot shows the app strip and the feed on the first screen. A real post with a funded wallet was not made.
+
+Better Interface review of the new parts (accessibility, layout, writing, typography, colors, UI):
+
+- Accessibility: every control is a `<button>` or labelled `<textarea>` (`<label for>`), toggles carry `aria-expanded`/`aria-pressed`, results are in `role="status"` lines, focus rings are 2px `--focus`; targets are at least 32px tall (probe "targets" passed).
+- Layout: the thread opens in place under its row; replies indent; at 390 nothing overflows (measured 0px).
+- Writing: lowercase plain words as the rest of the site ("add a note", "post note", "posted · view transaction"); errors say what happened and that nothing was sent.
+- Typography: the existing mono/sans pair and sizes only (probe type-sizes and type-faces passed).
+- Colors: existing tokens; the error red #a3261b is the one sidenotes.js uses (probe contrast passed).
+- UI: no connect button, the wallet is asked only on post/reply/like/hide; hide appears only on the visitor's own notes.
+- Finding fixed: the cost line was read before the notes had loaded and stayed on "posting costs gas" (`site/notes.mjs` readCost); it now waits for the first read.
+- Limits: screen-reader output was not listened to; contrast of the new grey on #fafafa was checked by the probe only.

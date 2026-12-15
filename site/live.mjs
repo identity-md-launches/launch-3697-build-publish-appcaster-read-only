@@ -588,6 +588,8 @@ export async function live(state = {}, opts = {}) {
       try { got = await read(a, b); } catch (e) { if (!failed || a - 1 < failed.at) failed = { at: a - 1, error: e }; return; }
       if (got.error && (!failed || got.readTo < failed.at)) failed = { at: got.readTo, error: got.error };
       events = [...events, ...got];
+      // each range is drawn as it answers, not after all of them
+      if (typeof opts.onRange === 'function' && got.length) { await within(whoActed(got), 1500); try { opts.onRange({ events: got, swarm, senders }); } catch { /* drawn at the end */ } }
     });
     events = [...events].sort((x, y) => y.block - x.block || y.logIndex - x.logIndex);
   }

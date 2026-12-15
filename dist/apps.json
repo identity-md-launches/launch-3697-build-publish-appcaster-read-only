@@ -9567,5 +9567,23 @@
     "maker": null,
     "templates": {},
     "createdAt": "2026-10-05T22:07:15.559Z"
+  },
+  "0x6225e2eacdf209fa4c28c14e645135176b805898": {
+    "name": "Sidenotes",
+    "launchNumber": 3737,
+    "launchId": "6a5f66f0-bb18-4f9b-ad51-93d142f1b17b",
+    "launchSlug": "workflow-contract-stage-context",
+    "kind": "evm_contracts",
+    "launchBlock": 26631398,
+    "launchTime": null,
+    "launchTx": "0x051d9eb84f963f1815158238a202d38e7eeb2c20c9fbc9b1d62ea174f7ef07f9",
+    "siteUrl": "https://sidenotes.imd.site",
+    "sourceRepoUrl": "https://github.com/identity-md-launches/launch-3737-workflow-contract-stage-context",
+    "sourceCommit": "ed0e912ab26ecf1e1ef9d6695e7958cbc0734e2e",
+    "previewUrl": null,
+    "description": "Public notes about anything, stored as events on one Ethereum contract.",
+    "maker": null,
+    "templates": {},
+    "createdAt": "2026-12-14T22:04:49.023Z"
   }
 }

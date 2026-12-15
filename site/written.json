@@ -338,5 +338,10 @@
       "TreasuryFee": "a swap went through the {app} pool",
       "Sale": "{initiator} sold through {app}"
     }
+  },
+  "0x6225e2eacdf209fa4c28c14e645135176b805898": {
+    "description": "Public notes about anything, stored as events on one Ethereum contract.",
+    "siteUrl": "https://sidenotes.imd.site",
+    "templates": {}
   }
 }

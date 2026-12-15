@@ -259,6 +259,14 @@ export function describeGroup(g, apps) {
     const nums = ids.length ? ` ${ids.slice(0, 5).map((x) => `#${x}`).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}` : '';
     actor = recipients[0] ?? null;
     parts = actor ? [{ wallet: actor }, ' minted ', appPart, nums] : [appPart, ` minted${nums || ' a token'}`];
+    // a copy another app delivered (Paper Route minting an IMD Daily issue to a subscriber): "got issue #54 of IMD Daily from Paper Route"
+    const op = lc(mints[0].args?.operator);
+    const via = op && op !== lc(mints[0].app) && apps?.[op] ? op : null;
+    if (via && actor && ids.length) {
+      const lab = mintLabel(apps, mints[0], ids[0]);
+      const m = / issue #(\d+)$/.exec(lab);
+      parts = [{ wallet: actor }, ` got ${m ? `issue #${m[1]}` : `#${ids[0]}`} of `, appPart, ' from ', { app: via, name: appName(apps, via) }];
+    }
   }
   const also = recipients.filter((a) => a !== actor && !named.has(a));
   g.others = also.length; g.alsoFor = also;
@@ -446,7 +454,7 @@ export function placePictures(page, all, media) {
 
 export function groupKey(g) {
   if (!g) return null;
-  if (g.kind === 'upkeep' || g.kind === 'hold') return g.key;
+  if (g.kind === 'upkeep' || g.kind === 'hold' || g.kind === 'note') return g.key;
   if (g.merged) return `merged:${lc(g.tx)}:${g.rows.length}`;
   if (g.kind === 'swarmrow') return `swarmrow:${g.id}`;
   if (g.folded) return `folded:${lc(g.tx)}:${g.lines.length}`;
@@ -610,7 +618,17 @@ export function splitWish(parts) {
 }
 
 /** One feed item (a launch or a transaction group). ctx: {loader?, onMedia?, eager?}. */
+/** Sidenotes hooks, filled by notes.mjs install() (loaded later with import()): row draws a note row, bar adds
+ * "3 notes" / "add a note" to a row's bottom line, groups gives the note rows, panel an app's or site's notes tab. */
+export const NOTES = { ready: false, row: null, bar: null, groups: () => [], panel: null, count: () => 0, sig: () => '' };
+/** One feed item, with its notes control at the right of its bottom line. */
 export function groupItem(doc, it, apps, media, names, now, ctx = {}) {
+  if (it?.kind === 'note') return NOTES.row ? NOTES.row(doc, it, apps, names, now, ctx) : h(doc, 'li', { class: 'item', 'data-key': it.key });
+  const li = groupItem0(doc, it, apps, media, names, now, ctx);
+  if (NOTES.bar && li && it && it.kind !== 'hold' && it.kind !== 'upkeep' && !(it.kind === 'tx' && !it.said)) { try { NOTES.bar(doc, li, it, apps); } catch { /* the row stands without notes */ } }
+  return li;
+}
+function groupItem0(doc, it, apps, media, names, now, ctx = {}) {
   const view = ctx.view || null;
   const name = appName(apps, it.app);
   const site = view && lc(view.app) === lc(it.app) && !view.wallet ? null : safeUrl(apps?.[it.app]?.siteUrl);
@@ -781,6 +799,11 @@ export function cutTitle(t, max = 32) {
   }
   return /[\p{L}\p{N}]/u.test(s) ? s : '';
 }
+/** An update row's title: the job title's first sentence when it is under 40 characters and needs no cut, else ''. */
+export function updTitle(t) {
+  const s = cutTitle(t, 39);
+  return !s || s.endsWith('…') || Array.from(s).length >= 40 ? '' : s;
+}
 export function swarmRowText(r, now) {
   const day = r.n > 1 ? dayWords(r.t, now) : '';
   if (r.k === 'new') return { lead: r.maker || null, text: r.maker ? ' published a new site: ' : 'a new site was published: ' };
@@ -788,11 +811,10 @@ export function swarmRowText(r, now) {
   if (r.k === 'upd') {
     // what changed: the titles of that day's jobs (as the site page lists them), each its first sentence, cut at a whole word within 32 characters
     // one title per job (two jobs with the same title are two updates); the remainder counts that day's jobs
-    const ts = (Array.isArray(r.jt) ? r.jt : []).map((t) => cutTitle(t)).filter(Boolean);
-    const jobs = Math.max(ts.length, Number(r.n) > 0 ? Number(r.n) : 0);
-    const shown = ts.slice(0, 3);
-    const what = shown.length ? `: ${shown.join(' · ')}${jobs > shown.length ? ` and ${jobs - shown.length} more` : ''}` : '';
-    return { lead: null, text: ` was updated${r.n > 1 ? ` ${r.n} times` : ''}${dayWords(r.t, now)}${what}` };
+    // the job title only when it is under 40 characters and whole (its first sentence, nothing cut), and only for one job
+    const ts = (Array.isArray(r.jt) ? r.jt : []).map((t) => updTitle(t)).filter(Boolean);
+    const what = ts.length === 1 && !(Number(r.n) > 1) ? `: ${ts[0]}` : '';
+    return { lead: null, text: ` was updated${r.n > 1 ? ` ${r.n} times` : ''}${what}` };
   }
   if (r.k === 'pic') return { lead: null, text: `the swarm made ${plural(r.n, 'picture')} for `, who: r.orderer, tail: day };
   return { lead: null, text: `the swarm wrote ${plural(r.n, 'report')} for `, who: r.orderer, tail: r.n > 1 ? day : `: ${String(r.title || '').slice(0, 80)}` };
@@ -828,7 +850,7 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
     } else { p.appendChild(who()); p.appendChild(doc.createTextNode(t.text)); }
     if (!big) {
       // an update already says its day ("was updated 2 times today"): no age suffix on the quiet line
-      if (r.k !== 'upd') { p.appendChild(doc.createTextNode(' · ')); p.appendChild(when); }
+      p.appendChild(doc.createTextNode(' · ')); p.appendChild(when);
       const th = r.thumb ? h(doc, 'a', { href: to, class: 'site-thumb', tabindex: '-1', 'aria-hidden': 'true' },
         h(doc, 'img', { src: r.thumb, alt: '', width: '64', height: '40', loading: 'lazy', decoding: 'async' })) : null;
       return h(doc, 'li', { class: `item site-row site-line${r.k === 'upd' ? ' upd' : ''}`, 'data-key': `swarmrow:${r.id}` },

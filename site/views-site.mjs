@@ -5,10 +5,12 @@ import { cutTitle } from './feed.mjs';
 
 import { walletLink } from './feed.mjs';
 
-import { ARTIFACT, ctx, dateText, page, place, redrawSoon, setTitle, siteIcon, sitesData, sitesPending } from './views.mjs';
+import { NOTES } from './feed.mjs';
+import { ARTIFACT, noteTabs, ctx, dateText, page, place, redrawSoon, setTitle, siteIcon, sitesData, sitesPending } from './views.mjs';
 
 const VERSIONS_SHOWN = 5;
 let allVersions = '';
+const siteTab = new Map(); // host -> 'versions' | 'notes'
 export function renderSite(root, state, host) {
   const doc = root.ownerDocument;
   const c = ctx(state);
@@ -49,8 +51,12 @@ export function renderSite(root, state, host) {
     b.addEventListener?.('click', () => { allVersions = s.host; redrawSoon(); });
     return h(doc, 'p', { class: 'quiet pad' }, b);
   })() : null;
+  const subject = NOTES.ready ? NOTES.siteSubject(s.host) : null;
+  const tab = subject && siteTab.get(s.host) === 'notes' ? 'notes' : 'versions';
+  const tabs = subject ? noteTabs(doc, [['versions', 'versions'], ['notes', `notes · ${NOTES.count(subject)}`]], tab, (k) => { siteTab.set(s.host, k); redrawSoon(); }) : h(doc, 'h2', { class: 'section-title' }, 'versions');
+  if (tab === 'notes') { place(root, page(doc, c, 'site-view site-page', s.name, head, tabs, NOTES.panel(doc, subject, 'just the site'))); return { site: s.host }; }
   place(root, page(doc, c, 'site-view site-page', s.name, head,
-    h(doc, 'h2', { class: 'section-title' }, 'versions'),
+    tabs,
     // the newest 5, each "{date} · {job title}" linking to the explorer job
     h(doc, 'ol', { class: 'versions' }, ...shownVs.map((v) => h(doc, 'li', null,
       link(doc, `https://explorer.imd.fun/jobs/${v[0]}`, `${dateText(v[1])} · ${cutTitle(v[3], 80) || 'explorer job'}`, 'version-link', true)))),

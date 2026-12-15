@@ -7,6 +7,9 @@
 import { eventIndex, decodeLog, eventTopic } from './codec/abi.mjs';
 
 export const DEFAULT_RPC = 'https://rpc.mevblocker.io';
+/** The second public node: a call the first leaves unanswered for NODE_WAIT_MS (or refuses with a network or server error) is asked here. */
+export const SECOND_RPC = 'https://ethereum-rpc.publicnode.com';
+export const NODE_WAIT_MS = 5000;
 export const MAX_WINDOW = 10000;
 export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const HIDDEN = new Set(['Approval', 'ApprovalForAll', 'Transfer', 'BatchMetadataUpdate', 'MetadataUpdate']);
@@ -97,7 +100,28 @@ async function flush(rpcUrl) {
 }
 
 /** One JSON-RPC call. Throws RpcError; rangeLimit marks errors that a smaller window may fix. */
-export function rpcCall(rpcUrl, method, params, fetchImpl = globalThis.fetch) {
+export function rpcCall(rpcUrl, method, params, fetchImpl = globalThis.fetch, second = rpcUrl === DEFAULT_RPC ? SECOND_RPC : null) {
+  if (!second || second === rpcUrl) return rpcCall1(rpcUrl, method, params, fetchImpl);
+  return withSecond(() => rpcCall1(rpcUrl, method, params, fetchImpl), () => rpcCall1(second, method, params, fetchImpl), NODE_WAIT_MS);
+}
+/** Runs first(); when it has not answered after waitMs, or fails with anything but a range limit, runs second() too: the first answer wins. */
+export function withSecond(first, second, waitMs = NODE_WAIT_MS) {
+  return new Promise((resolve, reject) => {
+    let done = false; let asked = false; let fails = 0; let firstErr = null;
+    const ok = (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+    const bad = (e, isFirst) => {
+      if (done) return;
+      if (isFirst) firstErr = e;
+      if (isFirst && e && e.rangeLimit) { done = true; clearTimeout(timer); reject(e); return; }
+      if (++fails >= (asked ? 2 : 1) && (asked || !isFirst)) { done = true; clearTimeout(timer); reject(firstErr || e); return; }
+      if (isFirst && !asked) ask();
+    };
+    const ask = () => { if (asked || done) return; asked = true; clearTimeout(timer); second().then(ok, (e) => bad(e, false)); };
+    const timer = setTimeout(ask, waitMs);
+    first().then(ok, (e) => bad(e, true));
+  });
+}
+function rpcCall1(rpcUrl, method, params, fetchImpl = globalThis.fetch) {
   rpcStats.calls++;
   if (!batching || method === 'eth_getLogs') return single(rpcUrl, method, params, fetchImpl);
   return new Promise((resolve, reject) => {

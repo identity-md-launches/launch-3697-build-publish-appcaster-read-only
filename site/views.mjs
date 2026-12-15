@@ -13,7 +13,7 @@
 //   #/app/<a>?page=N   #/people?page=N   #/profile/<p>?page=N   #/profile/<p>?app=<a>&page=N
 
 import { h, link, img, previewOf, statusBar, buildFeed, visibleEvents, appName, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num, replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl, appIcon, cleanDesc, rankApps, filterChips, mintId, hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, isTradeEvent, countable, listedGroups, isListed, weekRows, weekCounts, weekPeople, previewSize } from './home.mjs';
-import { walletName } from './feed.mjs';
+import { walletName, NOTES } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { placePictures, sizedFigure } from './feed.mjs';
 import { groupFeed, groupPlanned, fillList, moreButton, isWallet, legacyStart, adoptRows, groupsSig } from './feed.mjs';
@@ -379,6 +379,15 @@ export function sentenceForms(c, addr, feed) {
   return [...merged.values()].sort((x, y) => y.n - x.n).slice(0, 8);
 }
 
+export const appTab = new Map(); // app -> 'activity' | 'notes'
+/** Two or more tabs as pressed buttons ("activity", "notes · 12"); onPick(key) redraws. */
+export function noteTabs(doc, list, on, onPick) {
+  return h(doc, 'div', { class: 'tabs', role: 'group', 'aria-label': 'what to show' }, ...list.map(([k, words]) => {
+    const b = h(doc, 'button', { type: 'button', class: `tab${k === on ? ' on' : ''}`, 'aria-pressed': String(k === on) }, words);
+    b.addEventListener?.('click', () => onPick(k));
+    return b;
+  }));
+}
 export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   const doc = root.ownerDocument;
   const c = ctx(state);
@@ -421,7 +430,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   const line = cleanDesc(app.description, name, app.name, app.launchSlug);
   const week = d.week ?? d.feed.filter((e) => e.kind === 'event' && (num(e.time) ?? 0) >= c.now - WEEK_S && !isTradeEvent(e, c.apps)).length;
   const facts = [
-    plural(d.events, 'event'),
+    plural(d.events + (NOTES.ready && NOTES.isSidenotes(addr) ? NOTES.events() : 0), 'event'),
     week ? `${week} this week` : null,
     d.mints ? plural(d.mints, 'mint') : null,
     plural(d.people, 'wallet'),
@@ -443,8 +452,16 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   const offered = availableFilters(APP_FILTERS, grouped, (g, k) => byFilter([g], k, c.media).length > 0);
   const filter = offered.some((f) => f.key === appFilter.get(addr)) ? appFilter.get(addr) : 'all';
   const chips = offered.length > 1 ? filterChips(doc, offered, filter, (k) => { appFilter.set(addr, k); redrawSoon(); }, 'feed filter') : null;
-  const main = h(doc, 'div', { class: 'col-main' },
-    h(doc, 'h2', { class: 'section-title' }, 'feed'), chips,
+  // tabs: "activity" and "notes · 12" (the app's notes and everything under it: tokens, site, swarm jobs, transactions)
+  const subject = NOTES.ready ? NOTES.appSubject(addr) : null;
+  const tab = subject && appTab.get(addr) === 'notes' ? 'notes' : 'activity';
+  const tabs = subject ? noteTabs(doc, [['activity', 'activity'], ['notes', `notes · ${NOTES.count(subject)}`]], tab, (k) => { appTab.set(addr, k); redrawSoon(); }) : h(doc, 'h2', { class: 'section-title' }, 'feed');
+  // the Sidenotes app's own activity is its notes
+  const own = NOTES.ready && NOTES.isSidenotes(addr) ? NOTES.groups() : null;
+  const main = tab === 'notes' ? h(doc, 'div', { class: 'col-main' }, tabs, NOTES.panel(doc, subject, 'just the app'))
+    : own ? h(doc, 'div', { class: 'col-main' }, tabs, own.length ? fillList(doc, h(doc, 'ol', { class: 'items' }), own, c.apps, c.media, c.names, c.now, { view: { app: addr } }) : h(doc, 'p', { class: 'empty' }, 'no notes yet'))
+    : h(doc, 'div', { class: 'col-main' },
+    tabs, chips,
     ...itemsList(doc, d.feed, c, d.events ? 'nothing like that here yet' : 'no activity yet', `app:${addr}:${pageNo}:${filter}`, pageNo, `#/app/${addr}`, true, { app: addr }, filter).filter(Boolean),
     // an unused app says so, under its launch announcement
     !d.events && d.feed.length ? h(doc, 'p', { class: 'empty' }, 'no activity yet') : null);
