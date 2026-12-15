@@ -40,7 +40,10 @@ Taken from `site/style.css` (section "sidenotes") and `site/notes.mjs`.
 - **Thread in place**: `.thread-box`, 2px ink rule on the left, #fafafa ground, 12px 16px padding (8px 10px under 600px). Notes are separated by a 1px `--rule` line; replies indent 16px (10px under 600px) behind a 1px rule.
 - **Note**: meta line mono 12px `--mute` (name · time · label), text 16px sans, line-height 1.5, `white-space: pre-wrap`, `overflow-wrap: anywhere` (plain text; links are not clickable). A note row in the feed shows its text on a `--grey` card (12px 16px).
 - **Label** (`.note-on`): mono 12px, ink, underlined button "on …".
-- **Actions**: `.q-btn` mono 12px `--mute`, 32px tall, ink on hover or when pressed.
+- **Actions** (`.note-acts`): `.q-btn` mono 12px `--mute`, 32px tall, ink on hover or when pressed, 16px apart from the left edge, wrapping. On a note row: "replies · 2" or "reply", "all 3 notes on {thing}", like, hide.
+- **Replies panel** (`.replies-box`): the same box as a thread in place, with the note's replies oldest first and "reply to {author}". A note hidden in this visit becomes "you hid this note" with its "posted · view transaction" line (`.note-gone`), in a thread and in this panel.
+- **Empty notes**: "reading notes…", "notes could not be read just now" or "no notes yet", the same three in the feed's "notes" filter, a thread and the Sidenotes app page.
+- **Focus**: every notes control whose words can change has a `data-focus` key, and a redraw puts focus back by that key.
 - **Post box** (`.note-box`): label mono 14px; textarea 16px sans, 1px ink border, min 88px, focus ring 2px `--focus`; "post note" uses the existing `.btn.primary`; byte counter mono 12px, #a3261b over 4,000; cost line and status mono 12px `--mute` (errors #a3261b).
-- **Tabs** (`.tab`): mono 14px, 40px tall, 1px ink border; the chosen tab is ink with white text. The "everything · 12 / just the app · 4" switch reuses `.chip`.
+- **Tabs** (`.tab`, every page): the same box as the filter chips: mono 14px, 36px tall, 12px side padding, label centred, white with a 1px #c8c8c8 border (black on hover); the chosen tab is black with white text. The "everything · 12 / just the app · 4" switch reuses `.chip`.
 - No new colours or sizes: the type scale stays at 12/14/16/20/24 px (plus the existing 11px label).

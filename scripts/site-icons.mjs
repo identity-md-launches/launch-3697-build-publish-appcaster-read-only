@@ -62,7 +62,8 @@ async function iconOf(site) {
 }
 
 // the newest first; a run stops asking after BUDGET seconds (default 60) and the next run goes on from there
-const list = [...hosts.values()].filter((s) => titleJob[s.host] !== (s.job || 1)).sort((a, b) => (b.at ?? 9e9) - (a.at ?? 9e9));
+// SHOT_HOSTS (a screenshot run) reads no titles and no icons: the names already shown stay as they are
+const list = (process.env.SHOT_HOSTS ? [] : [...hosts.values()]).filter((s) => titleJob[s.host] !== (s.job || 1)).sort((a, b) => (b.at ?? 9e9) - (a.at ?? 9e9));
 const over = Date.now() + (Number(process.env.BUDGET) || 60) * 1000;
 let ok = 0; let fail = 0; let i = 0;
 async function worker() {

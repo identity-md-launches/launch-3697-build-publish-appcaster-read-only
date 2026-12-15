@@ -92,3 +92,32 @@ Better Interface review of the changed parts:
 - layout, typography, colors: no new sizes, colors or spacing
 
 Not checked: a real post with a funded wallet, and a screen reader. The read of a job for a delivery newer than the build has a unit test with stubbed answers, and the same function read the 264 built ones; it was not seen in a browser, because no delivery was newer than the build.
+
+## Notes fix pass, revision (2026-12-15)
+
+Run on the final build (its block is in the README). `npm run typecheck`: passes. `npm test`: 194 tests, all pass. `npm run build`: passes, 2,747 files in dist (limit 4,000).
+
+Seven reported findings were reproduced on the previous export or source first, then checked on this one. Playwright Chromium opened `dist/` at 390×844 and 1280×900. The node's answers, the `Note` logs and the wallet were stubs. No real note was posted.
+
+| finding | previous | now |
+| --- | --- | --- |
+| a note with 2 replies and no other note on the thing | no link to the thing's thread | "all 3 notes on Sidenotes" beside "replies · 2"; opens 3 notes and "add a note on Sidenotes" |
+| a range refused as "-32602 invalid argument 0", one half held | no rows until both answered | the other half's rows are drawn, whichever half is slow (unit tests, and in the page) |
+| the Christmas Tree update row, a note on its site | "add a note" on the swarm job | "1 note", the site's note, "add a note on the site: christmastree.imd.site"; a swarm work row still opens its job |
+| hide a reply in the replies panel | reply and receipt both gone | "you hid this note", "posted · view transaction"; the count goes to "reply" |
+| empty feed; failed note read | no filter buttons; "no notes yet" | "notes" is offered; "notes could not be read just now"; "reading notes…" while held |
+| count changes 1.7 s after the key press (tab, switch) | focus on the page body | focus stays on the same tab or switch |
+| site names against the export before this pass | 7 of 763 changed | 0 changed; the Sidenotes screenshot is kept (320 px wide) |
+
+- 42 of 42 finding checks and 36 of 36 page checks pass. The page checks open home, apps, sites, people, builders, the Sidenotes app, a site and a profile, at both widths, with and without a wallet: no script error, no sideways scroll, and the wallet is asked only `eth_accounts` on load.
+- Probe (`taste.mjs`): 15 of 16 checks pass. `casing` fails at 1440 as before, on the titles "most active this week", "new apps", "new sites" and the site name "IMD PICKS"; the brief keeps the look. 10 text boxes over pictures were not measured for contrast.
+
+Better Interface review of the changed parts:
+
+- accessibility: focus was lost when a label's count changed, fixed in `site/home.mjs` `captureFocus` / `restoreFocus`; the timed focus loop in `site/feed.mjs` is gone
+- layout: on a note row the two thread links pushed "like" into the middle of the line, fixed in `site/style.css` `.note-acts .notes-btn` and the order in `site/notes.mjs` `noteRow`
+- writing: a failed read said "no notes yet", fixed in `site/notes.mjs` `emptyWords`
+- UI: the replies panel keeps the receipt of a hide, `site/notes.mjs` `repliesInPlace`
+- typography, colors: no new size or color
+
+Not checked: a real post with a funded wallet, a screen reader, and the hosted page.

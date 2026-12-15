@@ -760,8 +760,8 @@ export function renderHome(root, opts = {}) {
   const items = opts.feedItems || buildFeed(apps, events);
   const all = withNotes(withSwarmRows(groupPlanned(groupFeed(items, apps), apps), opts.swarmRows, apps));
   // a chip that would show nothing is left out; a chosen one that empties falls back to everything
-  // "notes" always stays, with an empty message when there are none
-  const offered = availableFilters(HOME_FILTERS, all, (g, k) => k === 'notes' || filterFeed([g], k, apps, media).length > 0);
+  // "notes" always stays, in an empty feed too, with a message when there are none
+  const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0, ['all', 'notes']);
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
   const feed = filterFeed(all, filter, apps, media);
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
@@ -800,7 +800,7 @@ export function renderHome(root, opts = {}) {
       : opts.hasOlder ? olderButton(doc, typeof opts.onOlder === 'function' ? opts.onOlder : opts.onMore) : null) : null;
     if (more) sec.appendChild(more);
   } else {
-    sec.appendChild(h(doc, 'p', { class: 'empty' }, filter === 'all' ? 'nothing in the feed yet' : filter === 'notes' ? (NOTES.ready ? 'no notes yet' : 'reading notes…') : 'nothing like that in the feed yet'));
+    sec.appendChild(h(doc, 'p', { class: 'empty' }, filter === 'all' ? 'nothing in the feed yet' : filter === 'notes' ? NOTES.empty() : 'nothing like that in the feed yet'));
   }
   ({ strip, sec } = keepPlace(root, strip, sec, bar));
   strip.syncNudges?.();
@@ -1042,9 +1042,9 @@ export function filterFeed(groups, filter, apps, media) {
   if (filter === 'pictures') return groups.filter((g) => (g.kind === 'swarmrow' && g.thumb) || hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media)));
   return groups;
 }
-/** The filters that would show something: 'all' always, the others only when they match a group. */
-export function availableFilters(list, groups, test) {
-  return list.filter((f) => f.key === 'all' || groups.some((g) => test(g, f.key)));
+/** The filters that would show something: those in `always` whatever the groups, the others only when they match a group. */
+export function availableFilters(list, groups, test, always = ['all']) {
+  return list.filter((f) => always.includes(f.key) || groups.some((g) => test(g, f.key)));
 }
 /** A row of filter chips (buttons, aria-pressed). onPick(key) redraws. */
 export function filterChips(doc, list, on, onPick, label) {
@@ -1149,13 +1149,14 @@ export function replaceStatus(sec, bar) {
 }
 
 // What has keyboard focus inside root, described so the same control can be found in a
-// redrawn copy: its feed row (rowKey), destination (href) or class and label.
+// redrawn copy: its data-focus key (a notes control, whose words change with its count), feed row (rowKey),
+// destination (href) or class and label.
 export function captureFocus(root, strip = null) {
   const doc = root?.ownerDocument;
   const active = doc?.activeElement;
   const within = active && typeof root.contains === 'function' && active !== root && root.contains(active);
   if (!within) return null;
-  return { href: active.getAttribute?.('href') ?? null, cls: active.className, text: active.textContent,
+  return { focus: active.getAttribute?.('data-focus') ?? null, href: active.getAttribute?.('href') ?? null, cls: active.className, text: active.textContent,
     tag: active.tagName, inStrip: Boolean(strip?.contains?.(active)),
     key: active.closest?.('[data-key]')?.getAttribute?.('data-key') ?? null,
     // a text box is found by its id; its caret, scroll and place on the screen go back with it
@@ -1183,7 +1184,7 @@ export function restoreFocus(root, was, scope) {
   const sameHref = (e) => was.href != null && e.getAttribute('href') === was.href;
   const pick = (box) => {
     const all = Array.from(box.querySelectorAll?.(sel) || []);
-    return all.find(same) || all.find(sameHref) || null;
+    return (was.focus ? all.find((e) => e.getAttribute('data-focus') === was.focus) : null) || all.find(same) || all.find(sameHref) || null;
   };
   let match = null;
   if (was.key) {
@@ -1918,7 +1919,10 @@ export async function start(root, win = globalThis) {
   // sites and other swarm work: after the first items are on screen, before the chain catch-up
   loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch);
   // sidenotes: their own chunk, read from the chain after the first items are drawn
-  import('./notes.mjs').then((m) => m.install(win)).catch(() => { /* the feed stands without notes */ });
+  import('./notes.mjs').then((m) => m.install(win)).catch(() => {
+    // the feed stands without notes, and the notes filter says they could not be read
+    if (!NOTES.ready) { NOTES.empty = () => 'notes could not be read just now'; NOTES.sig = () => 'failed'; draw(); }
+  });
   // the live reader is its own chunk too, read after the first items are drawn
   if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` }; updateStatus(); } }
   if (state.loaded && typeof cur().live === 'function') await refresh();

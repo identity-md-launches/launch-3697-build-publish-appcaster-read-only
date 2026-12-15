@@ -3,9 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { addNotes, repliesOf, notePeople, notesBy, readTimes, noteTime, _store, SIDENOTES, ZERO_ID } from '../site/notes.mjs';
+import { addNotes, repliesOf, notePeople, notesBy, readTimes, noteTime, rowSubject, _store, SIDENOTES, ZERO_ID } from '../site/notes.mjs';
+import { readEventsChunked } from '../site/live.mjs';
 import { readEvents, eventTopic } from '../site/chain.mjs';
-import { FRESH_SNAPSHOT, availableFilters, HOME_FILTERS } from '../site/home.mjs';
+import { FRESH_SNAPSHOT, availableFilters, HOME_FILTERS, captureFocus, restoreFocus } from '../site/home.mjs';
 
 const A = `0x${'a'.repeat(40)}`; const B = `0x${'b'.repeat(40)}`; const C = `0x${'c'.repeat(40)}`;
 const id = (n) => `0x${n.toString(16).padStart(64, '0')}`;
@@ -82,11 +83,77 @@ test('a snapshot under three hours old draws its rows at once', () => {
   assert.match(readFileSync(new URL('../site/home.mjs', import.meta.url), 'utf8'), /clock\(\) - newestAt\(\) > FRESH_SNAPSHOT\) state\.wait = 'head'/);
 });
 
-test('the notes filter stays when there are no notes', () => {
-  const groups = [{ kind: 'tx' }];
-  const offered = availableFilters(HOME_FILTERS, groups, (g, k) => k === 'notes' || k === 'all');
-  assert.ok(offered.some((f) => f.key === 'notes'));
-  assert.match(readFileSync(new URL('../site/home.mjs', import.meta.url), 'utf8'), /k === 'notes' \|\| filterFeed/);
+test('the notes filter stays when there are no notes, and in a feed with no rows at all', () => {
+  const keep = ['all', 'notes'];
+  assert.deepEqual(availableFilters(HOME_FILTERS, [], () => false, keep).map((f) => f.key), keep);
+  assert.ok(availableFilters(HOME_FILTERS, [{ kind: 'tx' }], () => false, keep).some((f) => f.key === 'notes'));
+  assert.deepEqual(availableFilters(HOME_FILTERS, [], () => false).map((f) => f.key), ['all'], 'the other lists keep their rule');
+  assert.match(readFileSync(new URL('../site/home.mjs', import.meta.url), 'utf8'), /availableFilters\(HOME_FILTERS, all, .*\['all', 'notes'\]\)/);
+});
+
+// a node that refuses a wide range as "-32602 invalid argument 0" (not as a range limit): live.mjs splits it itself
+const refusing = (held, asked = []) => async ({ fromBlock, toBlock }) => {
+  asked.push(`${fromBlock}-${toBlock}`);
+  if (toBlock - fromBlock + 1 > 50) throw new Error(`could not read blocks ${fromBlock}-${toBlock}: eth_getLogs: -32602 invalid argument 0`);
+  if (held[fromBlock]) await held[fromBlock];
+  return [{ block: fromBlock, logIndex: 0, tx: id(fromBlock) }];
+};
+for (const [slow, quick] of [[51, 1], [1, 51]]) {
+  test(`a window refused as an invalid argument gives each half its rows as it answers (blocks from ${slow} slow)`, async () => {
+    let release; const held = { [slow]: new Promise((r) => { release = r; }) };
+    const parts = []; const asked = [];
+    const done = readEventsChunked(refusing(held, asked), { fromBlock: 1, toBlock: 100, onPart: (p) => parts.push(p) });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(asked, ['1-100', '1-50', '51-100']);
+    assert.deepEqual(parts.map((p) => p.events.map((e) => e.block)), [[quick]], 'out while the other half is still held');
+    release();
+    const all = await done;
+    assert.deepEqual(all.map((e) => e.block), [51, 1], 'newest first, each once');
+    assert.equal(all.readTo, 100); assert.equal(all.error, null);
+    assert.equal(parts.length, 2);
+  });
+}
+test('a half that fails ends the cursor before it; what the other half read is kept', async () => {
+  const bad = (from) => async ({ fromBlock, toBlock }) => {
+    if (toBlock - fromBlock + 1 > 50) throw new Error('eth_getLogs: -32602 invalid argument 0');
+    if (fromBlock === from) throw new Error('eth_getLogs: network error: offline');
+    return [{ block: fromBlock, logIndex: 0, tx: id(fromBlock) }];
+  };
+  const high = await readEventsChunked(bad(51), { fromBlock: 1, toBlock: 100 });
+  assert.equal(high.readTo, 50); assert.match(high.error.message, /offline/); assert.deepEqual(high.map((e) => e.block), [1]);
+  await assert.rejects(readEventsChunked(bad(1), { fromBlock: 1, toBlock: 100 }), /offline/, 'nothing read from the start: the pass fails');
+  const later = await readEventsChunked(bad(101), { fromBlock: 1, toBlock: 200, chunk: 200 });
+  assert.equal(later.readTo, 100); assert.deepEqual(later.map((e) => e.block), [151, 51, 1]);
+});
+test('rows the reader already gave out part by part are not given out again', async () => {
+  const parts = [];
+  const readEv = async ({ fromBlock, toBlock, onPart }) => {
+    if (toBlock - fromBlock + 1 > 50) throw new Error('eth_getLogs: -32602 invalid argument 0');
+    const ev = { block: fromBlock, logIndex: 0, tx: id(fromBlock) };
+    onPart({ from: fromBlock, to: toBlock, events: [ev] });
+    return [ev];
+  };
+  await readEventsChunked(readEv, { fromBlock: 1, toBlock: 100, onPart: (p) => parts.push(p.from) });
+  assert.deepEqual(parts.sort((a, b) => a - b), [1, 51]);
+});
+
+test('a site row is about its site, also when the site belongs to an app; a swarm work row is about its job', () => {
+  const app = `0x${'f'.repeat(40)}`; const job = '303dfad5-73d8-40ac-8684-9e28084d206e';
+  assert.equal(rowSubject({ kind: 'swarmrow', k: 'upd', host: 'christmastree.imd.site', app, job }, { [app]: { name: 'x' } }), 'https://christmastree.imd.site');
+  assert.equal(rowSubject({ kind: 'swarmrow', k: 'new', host: 'a.imd.site', job }, {}), 'https://a.imd.site');
+  assert.equal(rowSubject({ kind: 'swarmrow', k: 'pic', orderer: app, job }, {}), `imd:job:${job}`);
+});
+
+test('focus goes back to a control by its data-focus key when its words and class changed', () => {
+  const button = (key, text, cls) => ({ tagName: 'BUTTON', className: cls, textContent: text, focused: false, getAttribute: (k) => (k === 'data-focus' ? key : null), focus() { this.focused = true; } });
+  const was = button('notes-tab:notes', 'notes · 1', 'tab on');
+  const doc = { activeElement: was };
+  const root = { ownerDocument: doc, contains: (e) => e === was };
+  const seen = captureFocus(root);
+  doc.activeElement = null;
+  const next = [button('notes-tab:activity', 'activity', 'tab'), button('notes-tab:notes', 'notes · 2', 'tab on')];
+  assert.equal(restoreFocus(root, seen, { querySelectorAll: (s) => (s === 'button' ? next : []) }), next[1]);
+  assert.ok(next[1].focused);
 });
 
 test('footer and description', () => {

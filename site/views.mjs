@@ -13,7 +13,7 @@
 //   #/app/<a>?page=N   #/people?page=N   #/profile/<p>?page=N   #/profile/<p>?app=<a>&page=N
 
 import { h, link, img, previewOf, statusBar, buildFeed, visibleEvents, appName, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num, replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl, appIcon, cleanDesc, rankApps, filterChips, mintId, hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, isTradeEvent, countable, listedGroups, isListed, weekRows, weekCounts, weekPeople, previewSize } from './home.mjs';
-import { walletName, NOTES, keepFocus } from './feed.mjs';
+import { walletName, NOTES } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { placePictures, sizedFigure } from './feed.mjs';
 import { groupFeed, groupPlanned, fillList, moreButton, isWallet, legacyStart, adoptRows, groupsSig } from './feed.mjs';
@@ -384,8 +384,8 @@ export const appTab = new Map(); // app -> 'activity' | 'notes'
 export function noteTabs(doc, list, on, onPick) {
   return h(doc, 'div', { class: 'tabs', role: 'group', 'aria-label': 'what to show' }, ...list.map(([k, words]) => {
     const b = h(doc, 'button', { type: 'button', class: `tab${k === on ? ' on' : ''}`, 'aria-pressed': String(k === on), 'data-focus': `notes-tab:${k}` }, words);
-    // the redraw replaces the button: focus stays on the tab that was pressed
-    b.addEventListener?.('click', () => { onPick(k); keepFocus(doc, `notes-tab:${k}`); });
+    // the redraw replaces the button and its count: restoreFocus finds it again by its data-focus key
+    b.addEventListener?.('click', () => onPick(k));
     return b;
   }));
 }
@@ -462,7 +462,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   // the Sidenotes app's own activity is its notes
   const own = NOTES.ready && NOTES.isSidenotes(addr) ? NOTES.groups() : null;
   const main = tab === 'notes' ? h(doc, 'div', { class: 'col-main' }, tabs, NOTES.panel(doc, subject, 'just the app'))
-    : own ? h(doc, 'div', { class: 'col-main' }, tabs, own.length ? fillList(doc, h(doc, 'ol', { class: 'items' }), own, c.apps, c.media, c.names, c.now, { view: { app: addr } }) : h(doc, 'p', { class: 'empty' }, 'no notes yet'))
+    : own ? h(doc, 'div', { class: 'col-main' }, tabs, own.length ? fillList(doc, h(doc, 'ol', { class: 'items' }), own, c.apps, c.media, c.names, c.now, { view: { app: addr } }) : h(doc, 'p', { class: 'empty' }, NOTES.empty()))
     : h(doc, 'div', { class: 'col-main' },
     tabs, chips,
     ...itemsList(doc, d.feed, c, d.events ? 'nothing like that here yet' : 'no activity yet', `app:${addr}:${pageNo}:${filter}`, pageNo, `#/app/${addr}`, true, { app: addr }, filter).filter(Boolean),

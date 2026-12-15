@@ -1100,3 +1100,16 @@ Revision 3 (source + Playwright at 390/1280): accessibility: the grey-line app l
 (`site/style.css` `.sub .app-link`); writing: rules transactions say what the person did instead of a wrong
 "cancelled an order"; names: any verified ENS name shows, still as plain text. No new tokens, sizes or faces.
 
+## Fixes before the notes fix pass (moved from the README, 15 December 2026)
+
+- A profile row for an issue Paper Route delivered now reads "got issue #54 of IMD Daily from Paper Route" (the mint's operator is the Paper Route contract), not "minted IMD Daily #53".
+- **Issue numbers.** On chain, IMD Daily token id N carries the name "The IMD Daily | Issue #N+1": `uri(49)` names "Issue #50", `uri(53)` names "Issue #54" (read with `eth_call` on `0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5`). The deliveries shown as "53, 52, 50, 49" before the last pass were the raw token ids, and "#52, #51, #49, #48" after it were a number lower again, so neither matched what each issue prints. Every row now uses the number the token's own name prints (54, 53, 51, 50 for those deliveries), from the `feed-tables.json` issue table and the live token names, including the new Paper Route profile sentence.
+- Update rows keep a job title only when there is one job that day and its first sentence is under 40 characters with nothing cut ("appcaster was updated · 2h ago"), and they use the same relative time as other rows.
+- A node call that has no answer after 5 seconds, or fails with a network or server error, is asked again on https://ethereum-rpc.publicnode.com (`withSecond` in `site/chain.mjs`); the first answer wins. The gap back to the snapshot draws each 5,000-block range as it answers (`onRange` in `site/live.mjs`).
+
+## Removed before the notes fix pass
+
+- `scripts/backfill.mjs` (nothing called it), `scripts/first-screen.mjs` and `site/first-screen.json` (a preview no page read any more)
+- in `site/home.mjs`: the streaming snapshot reader, the first-screen check, the "new apps" filter, the unused `nameTile` helper and its import, and the unused startup variables `historyFlight`, `preview` and `metadata`; in `site/feed.mjs`: the unused `feedItem` renderer; in `site/style.css`: rules for elements no page draws
+- cached pictures in `site/media/` that no token or app uses
+- the README's history, moved to `docs/history.md`; tests named after passes, now named after features

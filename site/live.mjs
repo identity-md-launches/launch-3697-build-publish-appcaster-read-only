@@ -418,39 +418,43 @@ export async function readNames(addresses, { rpcUrl = RPC, loadEns = defaultLoad
 // ------------------------------------------------------------------ 4. events in chunks
 // rpc.mevblocker.io answers a heavy 10,000-block eth_getLogs (hundreds of addresses, ~1,000
 // topics) with -32602 "invalid argument 0", which chain.mjs does not read as a range limit.
-// So the range is read in chunks; a chunk that fails that way is halved and read again.
-// Any other failure, or a chunk that still fails at minChunk blocks, throws.
+// So the range is read in chunks; a chunk that fails that way is read again as two halves, both at once, and each
+// half's rows go to onPart as that half answers (as chain.mjs does when the node names a range limit).
+// Any other failure, or a chunk that still fails at minChunk blocks, ends the read before it; with nothing read, it throws.
 const SHRINKABLE = /invalid argument|-32602|more than|too many|range|limit|exceed|too large|response size|timeout|timed out/i;
 
-export async function readEventsChunked(readEv, { fromBlock, toBlock, chunk = 10000, minChunk = 50, ...rest }) {
+export async function readEventsChunked(readEv, { fromBlock, toBlock, chunk = 10000, minChunk = 50, onPart = null, ...rest }) {
   const all = [];
-  let failed = null;
-  let size = Math.max(1, Math.min(10000, chunk));
-  let a = fromBlock;
-  while (a <= toBlock) {
-    const b = Math.min(toBlock, a + size - 1);
-    let got;
+  // reads [a, b] -> { to, error }: the last block read without a hole from a, and why it stopped there
+  const readWindow = async (a, b, half = false) => {
+    let got; let told = false; // the reader split this window itself and already gave its parts to onPart
     try {
-      got = await readEv({ ...rest, fromBlock: a, toBlock: b, window: size });
+      got = await readEv({ ...rest, fromBlock: a, toBlock: b, window: b - a + 1, onPart: onPart ? (p) => { told = true; onPart(p); } : null });
     } catch (e) {
       const msg = `${e && e.message} ${e && e.cause && e.cause.message} ${e && e.cause && e.cause.code}`;
-      if (size > minChunk && b > a && SHRINKABLE.test(msg) && !/network error|HTTP 5\d\d|rate.?limit|too many requests/i.test(msg)) {
-        size = Math.max(minChunk, Math.floor(size / 2));
-        continue;
+      if (b - a + 1 > minChunk && SHRINKABLE.test(msg) && !/network error|HTTP 5\d\d|rate.?limit|too many requests/i.test(msg)) {
+        const mid = a + Math.floor((b - a) / 2);
+        const [lo, hi] = await Promise.all([readWindow(a, mid, true), readWindow(mid + 1, b, true)]);
+        return lo.error ? lo : hi;
       }
-      if (a === fromBlock) throw e;
-      failed = e; // keep what was read: the cursor stops after the last complete window
-      break;
+      return { to: a - 1, error: e };
     }
     if (!Array.isArray(got)) throw new Error('readEvents returned no list');
     all.push(...got);
-    a = b + 1;
-    if (size < chunk) size = Math.min(chunk, size * 2); // grow back after a success
+    if (half && !told && got.length && typeof onPart === 'function') { try { onPart({ from: a, to: b, events: got }); } catch { /* the whole range is returned at the end */ } }
+    return { to: b, error: null };
+  };
+  let readTo = fromBlock - 1; let failed = null;
+  const size = Math.max(1, Math.min(10000, chunk));
+  for (let a = fromBlock; a <= toBlock && !failed; a = readTo + 1) {
+    const r = await readWindow(a, Math.min(toBlock, a + size - 1));
+    readTo = r.to; failed = r.error;
   }
+  if (failed && readTo < fromBlock) throw failed;
   const seen = new Map();
   for (const ev of all) seen.set(`${ev.tx}:${ev.logIndex}`, ev);
   const out = [...seen.values()].sort((x, y) => y.block - x.block || y.logIndex - x.logIndex);
-  out.readTo = failed ? a - 1 : toBlock; // the last block of the last complete window
+  out.readTo = readTo; // the last block read with no hole before it: the next pass starts after it, rows read past it are kept
   out.error = failed;
   return out;
 }
