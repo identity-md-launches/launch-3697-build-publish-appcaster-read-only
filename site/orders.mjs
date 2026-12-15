@@ -98,8 +98,15 @@ export async function readOrders(fromBlock, toBlock, { rpcUrl = DEFAULT_RPC, fet
   const out = [];
   for (let from = fromBlock; from <= toBlock; from += window) {
     const to = Math.min(toBlock, from + window - 1);
-    const logs = await rpcCall(rpcUrl, 'eth_getLogs', [{ address: INTAKE, fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), topics: [[TOPIC_REQUESTED, TOPIC_PAID]] }], fetchImpl);
-    for (const l of logs || []) { const o = orderFromLog(l); if (o) out.push(o); }
+    // a node that refuses the window (a range limit) is asked again in halves, down to one block
+    const logsOf = async (a, b) => {
+      try { return await rpcCall(rpcUrl, 'eth_getLogs', [{ address: INTAKE, fromBlock: '0x' + a.toString(16), toBlock: '0x' + b.toString(16), topics: [[TOPIC_REQUESTED, TOPIC_PAID]] }], fetchImpl) || []; } catch (e) {
+        if (!(e && e.rangeLimit && b > a)) throw e;
+        const mid = a + Math.floor((b - a) / 2);
+        return [...await logsOf(a, mid), ...await logsOf(mid + 1, b)];
+      }
+    };
+    for (const l of await logsOf(from, to)) { const o = orderFromLog(l); if (o) out.push(o); }
   }
   return out;
 }

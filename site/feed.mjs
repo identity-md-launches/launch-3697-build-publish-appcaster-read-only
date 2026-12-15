@@ -9,7 +9,7 @@ import {
   num, timeText, previewOf, previewSize, mintPicture, canonImg, ZERO, appIcon, swarmMark, swarmRequest, jobUrl, avatarMark, resultPic,
 } from './home.mjs';
 import { clampText, mintImageSrc, hideIfSlow } from './mint-picture.mjs';
-import { avatar, launchTitle } from './names.mjs';
+import { avatar, launchTitle, pictureCandidates } from './names.mjs';
 import { CONTRACTS } from './contracts.mjs';
 import { CODE, SENDERS, realActor, srcOf } from './actors.mjs';
 import TABLES from './feed-tables.json' with { type: 'json' };
@@ -91,7 +91,15 @@ export function mintLabel(apps, ev, id, media = FEED_MEDIA) {
   const name = appName(apps, lc(ev?.app));
   const own = issueTable(media && typeof media === 'object' ? media : null)[lc(srcOf(ev))];
   const n = own && /^\d+$/.test(String(id)) ? own[String(id)] : null;
-  return n != null ? `${name} issue #${n}` : `${name} #${id}`;
+  if (n != null) return `${name} issue #${n}`;
+  // an issue token whose own name is not read yet: no number until it is (the token id is not the printed one)
+  return own && Object.keys(own).length && /^\d+$/.test(String(id)) ? `${name} issue` : `${name} #${id}`;
+}
+/** True while an issue's printed number is still being read: the app prints issue numbers, this one's name is not known. */
+export function issuePending(issueId, media = FEED_MEDIA, app = null) {
+  if (!/^\d+$/.test(String(issueId ?? ''))) return false;
+  const [, own] = issueOwner(issueTable(media && typeof media === 'object' ? media : null), app);
+  return Boolean(own) && own[String(issueId)] == null;
 }
 export function printedIssue(issueId, media = FEED_MEDIA, app = null) {
   const id = String(issueId);
@@ -108,6 +116,9 @@ export function printedIssue(issueId, media = FEED_MEDIA, app = null) {
 const HELPERS = new Set(['0xca11bde05977b3631167028862be2a173976ca11']);
 export function templateParts(tpl, ev, apps) {
   if (typeof tpl !== 'string' || !tpl) return null;
+  // an issue whose printed number is not read yet is named without one ("published an issue"), never by its id
+  if (/\{issueId\}/.test(tpl) && ev?.args?.issueId != null && printedIssue(ev.args.issueId, FEED_MEDIA, ev.contract || ev.app) == null
+    && issuePending(ev.args.issueId, FEED_MEDIA, ev.contract || ev.app)) tpl = tpl.replace(/\bissue #?\{issueId\}/g, 'an issue').replace(/\{issueId\}/g, 'an issue');
   const parts = []; let missing = false; let last = 0;
   const re = /\{([A-Za-z0-9_]+)\}/g; let m;
   while ((m = re.exec(tpl))) {
@@ -212,7 +223,8 @@ export function gotParts(apps, mint, wallet) {
   const via = op && op !== lc(mint.app) && op !== srcOf(mint) && apps?.[op] ? op : null;
   if (!via || !wallet || id == null) return null;
   const m = / issue #(\d+)$/.exec(mintLabel(apps, mint, id));
-  return [{ wallet }, ` got ${m ? `issue #${m[1]}` : `#${id}`} of `, { app: lc(mint.app), name: appName(apps, lc(mint.app)) }, ' from ', { app: via, name: appName(apps, via) }];
+  const pending = !m && / issue$/.test(mintLabel(apps, mint, id));
+  return [{ wallet }, ` got ${m ? `issue #${m[1]}` : pending ? 'an issue' : `#${id}`} of `, { app: lc(mint.app), name: appName(apps, lc(mint.app)) }, ' from ', { app: via, name: appName(apps, via) }];
 }
 /** On a profile, a row in which another app delivered a token to this wallet reads from the wallet's side, even when the
  * transaction also wrote the sender's sentence ("0x225f…4d1d delivered issue 54"); the general feed keeps that sentence. */
@@ -751,7 +763,11 @@ export function resultFigure(doc, it, name) {
   if (it?.who !== 'swarm') return null;
   const r = resultPic(it.tx);
   if (!r) return null;
-  return h(doc, 'div', { class: 'pics' }, sizedFigure(doc, 'pic result-pic', img(doc, r.src, `${r.name} the swarm made for ${name}`), r.w, r.h));
+  const im = img(doc, r.src, `${r.name} the swarm made for ${name}`);
+  // the corner button opens the original file (the job's own ipfs picture, through the same gateway as a mint's), not the cached preview
+  const whole = r.img ? mintImageSrc(pictureCandidates(r.img)[0] || '') : null;
+  if (whole && whole !== r.src) im.setAttribute('data-full', whole);
+  return h(doc, 'div', { class: 'pics' }, sizedFigure(doc, 'pic result-pic', im, r.w, r.h));
 }
 /** A figure whose picture's space is reserved from its stored width and height before it loads. */
 export function sizedFigure(doc, cls, im, w, hgt) {

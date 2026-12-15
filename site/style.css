@@ -764,13 +764,13 @@ a.each-line:hover .each-what, a.each-line:focus-visible .each-what { text-decora
 .and-more:hover { color: var(--focus); }
 .site-ico.letter::before { content: attr(data-l); }
 
-/* ---------- feed pictures: 420px wide, height as it comes, cut only past 560px ---------- */
+/* ---------- feed pictures (the width and the cut are set under "pictures" below: no fixed height cap) ---------- */
 .item .pics { grid-template-columns: minmax(0, 1fr); justify-items: start; }
 .side > .box { margin-top: 0; }
-.item .pic, .item .pic.mint-pic, .item .shot-pic { width: 420px; max-width: 100%; max-height: 560px; overflow: hidden; }
+.item .pic, .item .pic.mint-pic, .item .shot-pic { width: 420px; max-width: 100%; max-height: none; overflow: hidden; }
 .item .pic.textcard { width: auto; max-height: none; }
 .item .pic img { cursor: zoom-in; }
-.item .pic.placeholder, .item .pic.placeholder.sized { max-height: 560px; }
+.item .pic.placeholder, .item .pic.placeholder.sized { max-height: none; }
 dialog.picture { border: 1px solid #000; background: #fff; padding: 12px; max-width: 96vw; max-height: 96vh; overflow: auto; }
 dialog.picture::backdrop { background: rgb(0 0 0 / .72); }
 dialog.picture img { max-width: 100%; max-height: calc(96vh - 88px); margin-top: 8px; }
@@ -868,7 +868,7 @@ dialog.picture img { min-width: min(80vw, 480px); }
 .pic-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* the bar: bubble, heart, "all 4 notes on …" | tx ↗, app ↗ */
-.item .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 12px 0 0; min-height: 36px; font: 13px/1.3 var(--mono); }
+.item .bar, .note .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 12px 0 0; min-height: 36px; font: 13px/1.3 var(--mono); }
 .bar .act { display: inline-flex; align-items: center; gap: 6px; min-width: 36px; min-height: 36px; padding: 0 6px; margin: 0; background: none; border: 0;
   color: var(--ink); font: 13px/1 var(--mono); cursor: pointer; }
 .bar .act:first-child { margin-left: -6px; }

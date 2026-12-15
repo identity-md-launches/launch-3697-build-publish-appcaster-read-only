@@ -462,7 +462,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   const tabs = subject ? noteTabs(doc, [['activity', 'activity'], ['notes', `notes · ${NOTES.count(subject)}`]], tab, (k) => { appTab.set(addr, k); redrawSoon(); }) : h(doc, 'h2', { class: 'section-title' }, 'feed');
   // the Sidenotes app's own activity is its notes
   const own = NOTES.ready && NOTES.isSidenotes(addr) ? NOTES.groups() : null;
-  const main = tab === 'notes' ? h(doc, 'div', { class: 'col-main' }, tabs, NOTES.panel(doc, subject, 'just the app'))
+  const main = tab === 'notes' ? h(doc, 'div', { class: 'col-main' }, tabs, NOTES.panel(doc, subject, 'just the app', () => { appTab.set(addr, 'activity'); redrawSoon(); }))
     : own ? h(doc, 'div', { class: 'col-main' }, tabs, own.length ? fillList(doc, h(doc, 'ol', { class: 'items' }), own, c.apps, c.media, c.names, c.now, { view: { app: addr } }) : h(doc, 'p', { class: 'empty' }, NOTES.empty()))
     : h(doc, 'div', { class: 'col-main' },
     tabs, chips,
@@ -627,8 +627,14 @@ export function topUsers(c, feed, period = 'week', max = TOP_USERS) {
   const since = p.secs == null ? null : c.now - p.secs;
   const counts = new Map();
   const ok = rankableWallets(c);
+  // copies and deliveries a wallet received count for the app, never for the wallet: classified with every event
+  // of the transaction that is known (the whole snapshot, plus the app's own list) and its sender
+  const rkey = (e) => `${lc(e?.tx)}|${num(e?.logIndex) ?? 0}`;
+  const got = new Set();
+  for (const L of [c.events, (feed || []).filter((e) => e?.kind === 'event')]) for (const e of receivedSet(L)) got.add(rkey(e));
   for (const e of feed || []) {
     if (e?.kind !== 'event' || isTradeEvent(e, c.apps)) continue;
+    if (got.has(rkey(e))) continue;
     const who = personOf(e);
     if (!ok(who)) continue;
     const t = num(e.time);
@@ -650,8 +656,9 @@ function topUsersBox(doc, c, addr, feed) {
   const chipsOf = (r, p) => {
     if (!breakdown.has(p.key)) {
       const since = p.secs == null ? null : c.now - p.secs;
-      const m = new Map();
+      const m = new Map(); const got = receivedSet(c.events);
       for (const e of visibleEvents(c.events)) {
+        if (got.has(e)) continue;
         const t = num(e.time);
         if (since != null && (t == null || t < since)) continue;
         const who = personOf(e);

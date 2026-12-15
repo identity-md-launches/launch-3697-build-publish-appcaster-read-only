@@ -219,7 +219,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
       for (const e of folded) {
         const t = H.num(e.time);
         if (since != null && (t == null || t < since)) continue;
-        if (H.isTradeEvent(e, apps)) continue;
+        if (H.isTradeEvent(e, apps) || got.has(e)) continue; // a wallet's chips count only what it did itself
         const who = V.attributedPerson(e); const a = lc(e.app);
         if (!m.has(who)) m.set(who, new Map());
         m.get(who).set(a, (m.get(who).get(a) || 0) + 1);

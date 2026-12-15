@@ -835,9 +835,20 @@ export function renderHome(root, opts = {}) {
 /** The feed with note rows placed by time (newest first); before notes.mjs is loaded, the feed as it is. */
 export function withNotes(groups, notes = NOTES.groups()) {
   if (!notes || !notes.length) return groups;
+  // chain rows are placed by their block (known before their time is read), so a row whose time arrives later
+  // keeps its place; against a row with only a time (a site or swarm row) an untimed note's time is estimated
+  // from its block and a row of the feed with both (12 s a block)
+  const ref = (groups || []).find((g) => num(g?.block) != null && num(g?.time) != null);
+  const est = (x) => num(x?.time) ?? (num(x?.block) != null && ref ? num(ref.time) + (num(x.block) - num(ref.block)) * 12 : null);
+  const above = (a, b) => { // a is drawn above (or level with) b
+    const ba = num(a?.block); const bb = num(b?.block);
+    if (ba != null && bb != null && ba !== bb) return ba > bb;
+    const ta = est(a); const tb = est(b);
+    return ta == null || tb == null ? true : ta >= tb;
+  };
   const out = []; let i = 0;
-  const ns = [...notes].sort((a, b) => (num(b.time) ?? Infinity) - (num(a.time) ?? Infinity));
-  for (const g of groups) { while (i < ns.length && (num(ns[i].time) ?? Infinity) >= (num(g.time) ?? 0)) out.push(ns[i++]); out.push(g); }
+  const ns = [...notes].sort((a, b) => (above(a, b) ? (above(b, a) ? 0 : -1) : 1));
+  for (const g of groups) { while (i < ns.length && above(ns[i], g)) out.push(ns[i++]); out.push(g); }
   while (i < ns.length) out.push(ns[i++]);
   return out;
 }

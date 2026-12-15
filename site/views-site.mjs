@@ -54,7 +54,7 @@ export function renderSite(root, state, host) {
   const subject = NOTES.ready ? NOTES.siteSubject(s.host) : null;
   const tab = subject && siteTab.get(s.host) === 'notes' ? 'notes' : 'versions';
   const tabs = subject ? noteTabs(doc, [['versions', 'versions'], ['notes', `notes · ${NOTES.count(subject)}`]], tab, (k) => { siteTab.set(s.host, k); redrawSoon(); }) : h(doc, 'h2', { class: 'section-title' }, 'versions');
-  if (tab === 'notes') { place(root, page(doc, c, 'site-view site-page', s.name, head, tabs, NOTES.panel(doc, subject, 'just the site'))); return { site: s.host }; }
+  if (tab === 'notes') { place(root, page(doc, c, 'site-view site-page', s.name, head, tabs, NOTES.panel(doc, subject, 'just the site', () => { siteTab.set(s.host, 'versions'); redrawSoon(); }))); return { site: s.host }; }
   place(root, page(doc, c, 'site-view site-page', s.name, head,
     tabs,
     // the newest 5, each "{date} · {job title}" linking to the explorer job
