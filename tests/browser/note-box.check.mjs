@@ -54,7 +54,7 @@ async function open(width, { wallet = null, hash = '#/' } = {}) {
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_|net::/.test(m.text())) errors.push(m.text()); });
   if (wallet) await page.addInitScript(walletScript(wallet));
   await page.goto(BASE + hash, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('.compose, .col-main', { timeout: 20000 });
+  await page.waitForSelector('.compose, .col-main, .people-view', { timeout: 20000 });
   await page.waitForTimeout(1500);
   return { page, ctx, errors };
 }

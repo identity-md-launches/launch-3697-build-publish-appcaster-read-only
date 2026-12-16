@@ -619,7 +619,8 @@ export async function sendPost(win, { text = '', target = null, parent = ZERO_ID
   if (parseInt(chain, 16) !== 1) await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
   say('confirm in your wallet');
   const hash = lc(await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: SIDENOTES, value: '0x0', data: encodePost(text, target, parent, kind) }] }));
-  onSent?.(hash);
+  // the row that shows at once names the wallet that sent it and the target it was sent with, not whoever is active later
+  onSent?.(hash, { from, target });
   say('waiting for the transaction to confirm…');
   for (let i = 0; i < 120; i++) {
     const r = await call('eth_getTransactionReceipt', [hash]).catch(() => null);
@@ -1266,11 +1267,17 @@ export function aboutControl(doc, { label, options = [], current = null, search 
   const hint = search ? h(doc, 'p', { class: 'about-hint', 'aria-live': 'polite' }) : null;
   const fill = () => {
     const rows = search ? search(field.value) : options;
-    list.replaceChildren(...rows.map(([t, words]) => {
+    // results can arrive while an option has focus (the sites list loads): keep focus on the same target, else the field
+    const had = list.contains(doc.activeElement) ? doc.activeElement.getAttribute('data-target') : null;
+    list.replaceChildren(...rows.map(([t, words, name]) => {
       const b = h(doc, 'button', { type: 'button', class: 'about-opt', 'aria-pressed': String(t === current), 'data-target': t }, words);
-      b.addEventListener('click', () => { close(false); onPick(t, words); });
+      b.addEventListener('click', () => { close(false); onPick(t, words, name || words); });
       return h(doc, 'li', null, b);
     }));
+    if (had != null && !pop.hidden) {
+      const again = Array.from(list.querySelectorAll('button')).find((b) => b.getAttribute('data-target') === had);
+      (again || field || btn).focus({ preventScroll: true });
+    }
     if (hint) hint.textContent = !field.value.trim() ? 'type a name to find an app or site' : rows.length ? '' : search.loading?.() ? 'reading the sites list…' : `no app or site called "${field.value.trim()}"`;
   };
   if (field) { field.addEventListener('input', fill); pop.appendChild(field); pop.appendChild(hint); }
@@ -1308,14 +1315,15 @@ export function aboutControl(doc, { label, options = [], current = null, search 
 export function aboutSearch(q, max = 8) {
   const query = String(q || '').trim().toLowerCase();
   if (!query) return [];
-  const out = matchApps(appsNow(), query, 6).map((m) => [appSubject(m.addr), m.name]);
+  // [target, words shown in the list, the name itself]: the name may hold " · " too ("OG · Swarm map")
+  const out = matchApps(appsNow(), query, 6).map((m) => [appSubject(m.addr), m.name, m.name]);
   // one entry per target: an app and its own site are two targets, so both are offered
   const have = new Set(out.map((x) => x[0]));
   for (const s of sitesList()?.sites || []) {
     if (out.length >= max) break;
     const nm = String(s.name || s.host || ''); const host = lc(s.host); const t = siteSubject(host);
     if (!host || s.hide || have.has(t)) continue;
-    if (nm.toLowerCase().includes(query) || host.includes(query)) { out.push([t, nm === host ? host : `${nm} · ${host}`]); have.add(t); }
+    if (nm.toLowerCase().includes(query) || host.includes(query)) { out.push([t, nm === host ? host : `${nm} · ${host}`, nm || host]); have.add(t); }
   }
   return out.slice(0, max);
 }
@@ -1393,7 +1401,7 @@ function paintCompose(doc, focus) {
   };
   const about = aboutControl(doc, {
     label: 'about…', search: aboutSearch, focusKey: 'compose:about', cls: 'about-top', current: null,
-    onPick: (t, words) => { COMPOSE.pick = { target: t, name: words.split(' · ')[0] }; paintWhere(); ta.focus({ preventScroll: true }); },
+    onPick: (t, words, name) => { COMPOSE.pick = { target: t, name: name || words }; paintWhere(); ta.focus({ preventScroll: true }); },
   });
   ta.addEventListener('input', () => { DRAFTS.set(k, ta.value); if (COMPOSE.status?.error) COMPOSE.status = null; paint(); });
   // Escape anywhere in the empty box closes it (the chooser's own list takes the first Escape and closes itself)
@@ -1421,12 +1429,12 @@ function paintCompose(doc, focus) {
     COMPOSE.busy = 'wallet'; COMPOSE.status = null; paint();
     let sent = null;
     const box = () => COMPOSE.el?.querySelector?.('textarea') || null;
-    sendPost(WIN, { text, target: pick ? pick.target : null, self: !pick, kind: 0, onSent: (hash) => {
+    sendPost(WIN, { text, target: pick ? pick.target : null, self: !pick, kind: 0, onSent: (hash, asked = {}) => {
       // sent: the text leaves the box and the new row is at the top of the feed at once, "sent · view transaction"
       COMPOSE.busy = 'sent'; COMPOSE.status = { text: 'sent · waiting for the block', hash };
       if ((DRAFTS.get(k) || '') === text) { DRAFTS.delete(k); const t = box(); if (t && t.value === text) t.value = ''; }
-      const from = store.account || '';
-      sent = { id: `sent-${hash}`, sent: true, author: from, target: pick ? pick.target : `eip155:1:${from}`, parent: ZERO_ID, kind: 0, text,
+      const from = lc(asked.from || store.account || '');
+      sent = { id: `sent-${hash}`, sent: true, author: from, target: asked.target || (pick ? pick.target : `eip155:1:${from}`), parent: ZERO_ID, kind: 0, text,
         block: Number.MAX_SAFE_INTEGER, logIndex: 0, tx: hash, time: Math.floor(Date.now() / 1000) };
       SENT.set(hash, sent); MINE.add(sent.id);
       setFlash(`act:${sent.id}`, `bar:row:note:${sent.id}`, { text: 'sent', hash });

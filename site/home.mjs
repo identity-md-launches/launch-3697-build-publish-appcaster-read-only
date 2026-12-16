@@ -928,8 +928,11 @@ export function renderHome(root, opts = {}) {
   } else {
     sec.appendChild(h(doc, 'p', { class: 'empty' }, filter === 'all' ? 'nothing in the feed yet' : filter === 'notes' ? NOTES.empty() : 'nothing like that in the feed yet'));
   }
+  // the focused control in the note box (its text, "about…", an option in its list) is read before the feed is
+  // swapped: a swap takes the old feed, and the box in it, out of the page for a moment and focus falls to the body
+  const inBox = composeFocus(doc);
   ({ strip, sec } = keepPlace(root, strip, sec, bar));
-  placeCompose(doc, sec);
+  placeCompose(doc, sec, inBox);
   strip.syncNudges?.();
   placeSide(root, homeSide(doc, opts.state || opts, apps, media, names, now));
   return { apps: ranked.length, items: feed.length, launches: feed.filter((i) => i.kind === 'launch').length, shown: placed.length };
@@ -1341,16 +1344,20 @@ export function restoreFocus(root, was, scope) {
  * The note box at the top of the feed: one element for the visit (notes.mjs composeBox), above the filter chips. A
  * redraw that replaced the feed section moves it into the new one in the same place, with its focus and caret.
  */
-function placeCompose(doc, sec) {
+function composeFocus(doc) {
+  const a = doc?.activeElement; const box = a?.closest?.('[data-compose]');
+  if (!box) return null;
+  return { el: a, sel: typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null };
+}
+function placeCompose(doc, sec, was = composeFocus(doc)) {
   const box = typeof NOTES.compose === 'function' ? NOTES.compose(doc) : null;
   if (!box || !sec?.querySelector) return;
   const chips = sec.querySelector(':scope > .chips');
   const at = chips || sec.querySelector(':scope > h1')?.nextSibling || null;
-  if (box.parentNode === sec && (chips ? box.nextSibling === chips : true)) return;
-  const a = doc.activeElement; const had = a && box.contains(a) ? a : null;
-  const sel = had && typeof had.selectionStart === 'number' ? [had.selectionStart, had.selectionEnd] : null;
-  sec.insertBefore(box, at);
-  if (had && had.isConnected) { try { had.focus({ preventScroll: true }); if (sel) had.setSelectionRange(sel[0], sel[1]); } catch { /* not focusable */ } }
+  if (!(box.parentNode === sec && (chips ? box.nextSibling === chips : true))) sec.insertBefore(box, at);
+  // focus goes back to the same control, with its caret, if the move (or the feed swap before it) dropped it
+  const had = was && box.contains(was.el) ? was.el : null;
+  if (had && had.isConnected && doc.activeElement !== had) { try { had.focus({ preventScroll: true }); if (was.sel) had.setSelectionRange(was.sel[0], was.sel[1]); } catch { /* not focusable */ } }
 }
 
 // Put a new home render into root without losing the visitor's place.
