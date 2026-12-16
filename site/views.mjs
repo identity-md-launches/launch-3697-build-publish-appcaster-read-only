@@ -474,10 +474,13 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   // tabs: "activity" and "notes · 12" (the app's notes and everything under it: tokens, site, swarm jobs, transactions)
   const subject = NOTES.ready ? NOTES.appSubject(addr) : null;
   const tab = subject && appTab.get(addr) === 'notes' ? 'notes' : 'activity';
-  const tabs = subject ? noteTabs(doc, [['activity', 'activity'], ['notes', `notes · ${(NOTES.panelCount || NOTES.count)(subject)}`]], tab, (k) => { if (k !== tab) NOTES.settleAll?.(); if (tab === 'notes' && k !== 'notes') NOTES.closePanel?.(subject); if (k === 'notes' && tab !== 'notes') NOTES.openPanel?.(subject); appTab.set(addr, k); redrawSoon(); }) : h(doc, 'h2', { class: 'section-title' }, 'feed');
+  // one transition for every way between the tabs (a tab press, Escape in the notes tab's empty box): the settled
+  // hide-list answers apply, the notes panel closes, then the page is drawn again, so both tabs and "notes · N" agree
+  const toTab = (k) => { if (k !== tab) NOTES.settleAll?.(); if (tab === 'notes' && k !== 'notes') NOTES.closePanel?.(subject); if (k === 'notes' && tab !== 'notes') NOTES.openPanel?.(subject); appTab.set(addr, k); redrawSoon(); };
+  const tabs = subject ? noteTabs(doc, [['activity', 'activity'], ['notes', `notes · ${(NOTES.panelCount || NOTES.count)(subject)}`]], tab, toTab) : h(doc, 'h2', { class: 'section-title' }, 'feed');
   // the Sidenotes app's own activity is its notes
   const own = NOTES.ready && NOTES.isSidenotes(addr) ? NOTES.groups() : null;
-  const main = tab === 'notes' ? h(doc, 'div', { class: 'col-main' }, tabs, NOTES.panel(doc, subject, 'just the app', () => { appTab.set(addr, 'activity'); redrawSoon(); }))
+  const main = tab === 'notes' ? h(doc, 'div', { class: 'col-main' }, tabs, NOTES.panel(doc, subject, 'just the app', () => toTab('activity')))
     : own ? h(doc, 'div', { class: 'col-main' }, tabs, own.length ? fillList(doc, h(doc, 'ol', { class: 'items' }), own, c.apps, c.media, c.names, c.now, { view: { app: addr } }) : h(doc, 'p', { class: 'empty' }, NOTES.empty()))
     : h(doc, 'div', { class: 'col-main' },
     tabs, chips,

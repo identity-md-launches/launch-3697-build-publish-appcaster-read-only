@@ -15,6 +15,7 @@ npm run dev         the page from source (needs a dist/data/ from a build)
 npm run typecheck
 npm test
 node scripts/hidelists.mjs   only the hide-list step: check the pinned script, read the lists into site/notes.json
+node scripts/delivery-titles.mjs   the titles of swarm delivery jobs (api.imd.fun, one read a second) into site/delivery-titles.json
 ```
 
 `npm run build` needs a node. It uses https://rpc.mevblocker.io unless `RPC_URL` names another. When no node answers, the build stops with a message and leaves the last export as it was; it never ships the old snapshot quietly.
@@ -186,3 +187,25 @@ Not done here: the job page's "Hosted" row and the live address at appcaster.imd
 - **Malformed metadata** (`mintMedia`, `site/live.mjs`): a response marked as JSON that cannot be parsed is a failed read, so the picture keeps its square (`failMint`). Valid metadata without a picture is still a text card.
 
 Checks run: `npm run typecheck`, `npm test` (235 pass), `npm run build` (2,745 files, pinned script ok), Chromium at 390 and 1280 px, and the design probe (15 of 16; `casing` as before). Details are in [docs/validation.md](docs/validation.md#hide-lists-review-round-2-16-dec).
+
+## Note box review round (16 dec, revision)
+
+Eleven findings from the review of the note box, posts and the "about" chooser. Each was reproduced first and then fixed. The answers are in `.imd-responses.json`.
+
+- **Site search on a fresh feed** (`aboutSearch.load`, `aboutControl` in `site/notes.mjs`): opening "about…" reads `data/sites.json` if no page has read it yet. When it arrives, the same words are searched again ("reading the sites list…" shows while it loads). Results are deduplicated by target, so an app and its own site are both offered ("Forecast Bounty" finds the app and `forecast-bounty-make-your-number.sites.imd.fun`).
+- **The sent row** (`SENT`, `composeBox`): the wallet's hash puts the note at the top of the feed at once, marked "sent · view transaction". Its reply and like buttons stay off until the block gives it an id. If the feed filter would leave notes out ("onchain", "sites & swarm", "with pictures"), it switches to "notes". The receipt turns the row into the posted note, "posted · view transaction". If the receipt fails, the row is removed and the text goes back into the box.
+- **While the wallet is asked**, "about…" and × are disabled, so the line always shows what the wallet was asked to post.
+- **Escape** closes the empty top box from any of its controls. The chooser's list takes the first Escape, the second one closes the box, and focus goes back to "write a note".
+- **Sidenotes notes → Activity by Escape** (`site/views.mjs`): Escape and the Activity tab now go through the same transition (`toTab`). It applies the settled hide answers, closes the notes panel and redraws.
+- **Bare wallet targets** (`walletOf`): a target written as a bare `0x…` address counts as a wallet, just like `eip155:1:0x…`. A note aimed at another wallet is hidden either way, and a bare address equal to its author is that author's post.
+- **A post under a later hide**: the exception for one's own post applies only until a list answers. A "hide" answer, including the first one, waits and then applies on the next draw, as it does for any other note.
+- **Swarm rows about an app's site** (`rowChoices`): the order is token, then app, then site. "IMD Christmas Tree V3 was updated" writes to the app it names, and "the swarm job that made it" stays as the second option.
+- **Long picks at 390** (`.compose-box` gets a `minmax(0, 1fr)` track, and the destination wraps): the textarea, × and "post" stay inside the box. The box keeps all four 1 px ink borders at 390 px.
+- **"{author} posted"** on the author's own profile too.
+- **Delivery job titles** (`scripts/delivery-titles.mjs` → `site/delivery-titles.json` → `data/owners.json`): the label reads "add a note on this swarm job: Swarmvent Calendar, door 15 of 24". The title is the heading of the job's public objective. All 265 delivery jobs have one.
+
+Data: the build read the chain again, but only the header block number changed and no events were added. The previous data files were kept, so `dist/data/` differs only in `owners.json`, which gains 86 job titles and nothing else. The README snapshot line stays at block 26639521 to match.
+
+Checks run (final export): `npm run typecheck` (clean), `npm test` (245 pass, 0 fail), `npm run build` (2,745 files, pinned `hidelists.js` sha-256 2fadb02b…9531 unchanged). Chromium headless shell, with Playwright installed outside the repository, ran 35 checks at 1280 and 390 px, with and without a stub wallet, and all passed. The design probe passed 15 of 16 checks: **casing** fails on the existing 1440 px side boxes, as before. Details are in [docs/validation.md](docs/validation.md#note-box-review-round-16-dec).
+
+Not checked in a browser: the 11-minute hide-list refresh behind the Escape and own-post findings. These are covered by unit tests and by the shared code path. Nothing was published from this machine; the "Hosted" row and the live address come from the publisher.

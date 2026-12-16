@@ -139,9 +139,9 @@ test('rows the reader already gave out part by part are not given out again', as
   assert.deepEqual(parts.sort((a, b) => a - b), [1, 51]);
 });
 
-test('a site row is about its site, also when the site belongs to an app; a swarm work row is about its job', () => {
+test('a site row is about its app when the site belongs to an app (token, app, then site), else its site; a swarm work row is about its job', () => {
   const app = `0x${'f'.repeat(40)}`; const job = '303dfad5-73d8-40ac-8684-9e28084d206e';
-  assert.equal(rowSubject({ kind: 'swarmrow', k: 'upd', host: 'christmastree.imd.site', app, job }, { [app]: { name: 'x' } }), 'https://christmastree.imd.site');
+  assert.equal(rowSubject({ kind: 'swarmrow', k: 'upd', host: 'christmastree.imd.site', app, job }, { [app]: { name: 'x' } }), `eip155:1:${app}`);
   assert.equal(rowSubject({ kind: 'swarmrow', k: 'new', host: 'a.imd.site', job }, {}), 'https://a.imd.site');
   assert.equal(rowSubject({ kind: 'swarmrow', k: 'pic', orderer: app, job }, {}), `imd:job:${job}`);
 });

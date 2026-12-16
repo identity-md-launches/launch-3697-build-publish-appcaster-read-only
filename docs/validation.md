@@ -324,3 +324,32 @@ Coverage: the six domains on the changed source (`site/notes.mjs`, `site/live.mj
 - Accessibility, typography, colors and UI: no new elements besides the existing `.hl-line` paragraph, and no new sizes or colors.
 
 Remaining limitations: the same as the last round.
+
+## Note box review round (16 dec)
+
+Browser: Playwright (Chromium headless shell 1194) installed under `$TMPDIR`, outside the repository, with its missing system libraries unpacked there too. `dist/` was served through request routing. The node answers (Note logs, receipts) and `window.ethereum` were stubs, and no real note was posted. The script is `test/scratch/rev.mjs` and is not delivered. Widths: 1280×900 and 390×900. Before the fixes, the first build reproduced the findings (0 site results on a fresh feed, the Christmas Tree update writing to the site URL, the door 15 job label "job bcd31b04"). The final export gives:
+
+- Fresh feed, "about…" → "appcaster.imd.site": 1 site after 1 read of `data/sites.json` (pass at both widths). "Forecast Bounty": the app and the site `forecast-bounty-make-your-number.sites.imd.fun` (pass).
+- Escape twice from the chooser: the first closes the list (focus on "about…"), the second closes the empty box (focus on "write a note") (pass).
+- Composer border: 1px solid on all four sides at 1280 and 390 (pass).
+- A long pick, "Visual Identity Edition 2", at 390: `scrollWidth` 390, and the textarea, × and "post" end at 365, inside the box's 378. The chooser and "posting on…" share a line, with the counter and "post" on the next. Confirmed on the 390 screenshot.
+- While the wallet holds the request: "about…" is disabled and the button reads "waiting for wallet" (pass).
+- Starting from `#/?filter=onchain`, a profile post's hash switches the feed to notes and puts the row `note:sent-0xeee…` at the top, "0x4444…4444 posted", "sent · view transaction". The target is `eip155:1:0x4444…4444`. With the receipt, the row becomes `note:0xfff…`, "posted · view transaction". On `#/profile/0x4444…` the "posts" section reads "0x4444…4444 posted" (pass).
+- Receipt status 0x0: "not posted: the transaction failed; nothing was posted · view transaction". The 22-character draft is back in the box and the sent row is gone (pass).
+- Note logs from 0x5555… aimed at 0x4444…, one bare and one `eip155:1:`: neither is on the feed's notes nor on 0x5555's profile. A bare self-target shows as 0x5555's post (pass).
+- "sites & swarm" → "IMD Christmas Tree V3 was updated": the request's target is `eip155:1:0xfe324945bf6dd21f293cfadeabf2515a76874055`, under the label "add a note on IMD Christmas Tree V3" (pass).
+- The door 15 row → "the swarm job that made it": "add a note on this swarm job: Swarmvent Calendar, door 15 of 24" (pass).
+- No script errors in any run. Total: 35 of 35 pass.
+
+Unit tests (`tests/revision-five.test.mjs`, plus the updated swarm-row test in `tests/notes-fixes.test.mjs`) cover bare and prefixed wallet targets, the deferred hide on one's own post, search by target, the token/app/site order and the job title heading. `npm test`: 245 pass. `npm run typecheck`: clean.
+
+Design probe (`taste.mjs --out test/scratch/taste`, same Playwright): 15 of 16 pass. **casing** fails at 1440 on the existing side box titles and "IMD PICKS", as in earlier rounds.
+
+Better Interface review of the changed parts:
+- Accessibility: Escape is handled on the whole form, so the keyboard can close the box from any control. The disabled chooser and × use the native `disabled` state. The sent row's reply and like buttons are disabled, not hidden, so the bar does not move.
+- Layout: `.compose-box` uses a single `minmax(0, 1fr)` track and its children have `min-width: 0` (`site/style.css`), so a long destination wraps instead of widening the page. The mobile rule no longer removes the side borders.
+- Writing: the new words are "sent · view transaction" and "reading the sites list…", in the existing lowercase, plain-word style.
+- Typography and colors: no new sizes or colors. Disabled controls use opacity .5, which WCAG does not require to meet contrast.
+- UI: one chooser control, as before. The destination cannot change while the wallet is asked.
+
+Not performed: the hide-list refresh after ten minutes, in a browser, for the Escape → Activity and own-post findings. These are covered by unit tests and by code reading.

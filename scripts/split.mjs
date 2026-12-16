@@ -172,7 +172,10 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     }
     for (const w of jobWallets) await put(`jobs/${w}.json`, { ...meta, wallet: w, jobs: jobsBy[w] });
     await put('catalogue.json', cat);
-    await put('owners.json', ownersData({ src: sitesIn || {}, apps, siteApps: sw?.feed.siteApps || {}, jobsBy, titles, deliveries: await rd('deliveries.json').catch(() => ({})), events: folded, leadOf: H.leadOf, cut: F.cutTitle }));
+    // a swarm delivery's job title (scripts/delivery-titles.mjs) names its job in the note box; only owners.json reads them
+    const ownTitles = new Map(titles);
+    for (const [id, t] of Object.entries(await rd('delivery-titles.json').catch(() => ({})))) if (!ownTitles.has(id) && typeof t === 'string' && t) ownTitles.set(id, t);
+    await put('owners.json', ownersData({ src: sitesIn || {}, apps, siteApps: sw?.feed.siteApps || {}, jobsBy, titles: ownTitles, deliveries: await rd('deliveries.json').catch(() => ({})), events: folded, leadOf: H.leadOf, cut: F.cutTitle }));
     // the last week's counted events, compact: every "this week" number in the browser is counted from these and
     // the live ones (site/home.mjs weekRows). who is -1 when no known wallet acted
     const addrs = new Map(); const at = (a) => { if (!addrs.has(a)) addrs.set(a, addrs.size); return addrs.get(a); };
