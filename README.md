@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26639265, 2026-12-16 00:22 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26639521, 2026-12-16 01:13 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 

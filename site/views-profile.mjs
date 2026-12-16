@@ -18,13 +18,16 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   setTitle(doc, label);
   const { made, did, groups: built, isApp, total: builtTotal, mints: preMints } = profileData(state, addr);
   // the wallet's sidenotes: its notes and replies are rows (likes and hides count as its Sidenotes events, never rows)
-  const nb = NOTES.ready && NOTES.by ? NOTES.by(addr) : { rows: [], events: 0 };
+  const nb = NOTES.ready && NOTES.by ? NOTES.by(addr) : { rows: [], posts: [], events: 0 };
+  // the wallet's own posts (notes about itself), newest first: a section "posts" above the activity
+  const posts = nb.posts || [];
+  const allNotes = [...nb.rows, ...posts];
   let groups = built;
   if (nb.events) {
     const sn = NOTES.sidenotes;
     const had = built.find((g) => g.app === sn);
-    const g = had ? { ...had, count: had.count + nb.events, feed: withNotes(had.feed, nb.rows), events: [...(had.events || []), ...Array.from({ length: nb.events })] }
-      : { app: sn, made: false, count: nb.events, feed: nb.rows, events: Array.from({ length: nb.events }), latest: nb.rows[0]?.block ?? -1 };
+    const g = had ? { ...had, count: had.count + nb.events, feed: withNotes(had.feed, allNotes), events: [...(had.events || []), ...Array.from({ length: nb.events })] }
+      : { app: sn, made: false, count: nb.events, feed: withNotes([], allNotes), events: Array.from({ length: nb.events }), latest: Math.max(-1, ...allNotes.map((x) => x.block)) };
     groups = [...built.filter((x) => x.app !== sn), g].sort((x, y) => (y.count - x.count) || ((y.latest ?? -1) - (x.latest ?? -1)) || (x.app < y.app ? -1 : 1));
   }
   const total = nb.events ? (builtTotal ?? did.length) + nb.events : builtTotal;
@@ -91,9 +94,13 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   }
   if (view !== 'apps') {
     const feed = withNotes(buildFeed(made.length ? Object.fromEntries(made.map((a) => [a, c.apps[a]])) : {}, did), nb.rows);
-    place(root, pageSide(doc, c, 'profile-view', label, side, head, toggle,
+    const postsBox = posts.length ? h(doc, 'section', { class: 'posts', 'aria-labelledby': 'posts-h' },
+      h(doc, 'h2', { class: 'section-title', id: 'posts-h' }, 'posts'),
+      fillList(doc, h(doc, 'ol', { class: 'items' }), posts.slice().sort((x, y) => y.block - x.block || (y.note?.logIndex ?? 0) - (x.note?.logIndex ?? 0)), c.apps, c.media, c.names, c.now, { view: { wallet: addr } })) : null;
+    place(root, pageSide(doc, c, 'profile-view', label, side, head, toggle, postsBox,
+      posts.length ? h(doc, 'h2', { class: 'section-title' }, 'activity') : null,
       itemsList(doc, feed, c, 'nothing made or done in this snapshot', `profile:${addr}:latest`, 1, null, false, { wallet: addr })));
-    return { groups: groups.length, events: did.length, made: made.length, view: 'latest', rows: feed.length };
+    return { groups: groups.length, events: did.length, made: made.length, view: 'latest', rows: feed.length, posts: posts.length };
   }
 
   // by app: each app with its newest rows and a link to the rest

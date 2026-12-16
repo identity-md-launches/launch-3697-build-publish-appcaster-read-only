@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildFeed, overlayWritten, setSwarm, captureFocus, restoreFocus } from '../site/home.mjs';
 import { groupFeed } from '../site/feed.mjs';
-import { addNotes, inScope, parentsOf, rowSubject, sendPost, setOwners, thingWords, threadCount, threadNotes, writeTarget, ZERO_ID, SIDENOTES } from '../site/notes.mjs';
+import { addNotes, inScope, parentsOf, rowSubject, rowChoices, sendPost, setOwners, thingWords, threadCount, threadNotes, writeTarget, ZERO_ID, SIDENOTES } from '../site/notes.mjs';
 import { completedUri, jobOfResult, readJobOf } from '../site/deliveries.mjs';
 import { ownersData } from '../scripts/split.mjs';
 
@@ -44,11 +44,13 @@ test('a new note is never written to a transaction; its reply still follows the 
   addNotes([note(writeTarget(txNote), t.id)]);
   assert.equal(threadCount(txNote), 2);
 });
-test('a delivery row writes to the job it delivered, as the job row does', () => {
+test('a delivery row writes to the thing it is about by default; the job it delivered is its second choice', () => {
   const g = groupFeed(buildFeed(apps, globalThis.appcaster.state.events), apps).find((x) => x.tx === DOOR13);
   assert.equal(g.who, 'swarm');
-  assert.equal(rowSubject(g, apps), `imd:job:${JOB13}`);
-  assert.equal(rowSubject({ kind: 'swarmrow', job: JOB13, orderer: SV }, apps), `imd:job:${JOB13}`);
+  // no token of door 13 is loaded here: the thing is the app (a token such as a door, else an app, else a site)
+  assert.deepEqual(rowChoices(g, apps), { thing: app, job: `imd:job:${JOB13}` });
+  assert.equal(rowSubject(g, apps), app);
+  assert.deepEqual(rowChoices({ kind: 'swarmrow', job: JOB13, orderer: SV }, apps), { thing: app, job: `imd:job:${JOB13}` });
   // every door the swarm painted has its job (a gateway that is down only leaves out the newest)
   const doors = events.filter((e) => e.event === 'DoorDelivered').map((e) => deliveries[e.tx]).filter(Boolean);
   assert.ok(doors.length >= 13); assert.equal(new Set(doors).size, doors.length);

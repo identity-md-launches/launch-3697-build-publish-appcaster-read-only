@@ -41,9 +41,14 @@ export function checkPinned(buf, pin = PINNED) {
  * The pinned script: downloaded and checked; when the download fails, the copy already in site/ is used if (and only
  * if) it is the pinned file. A download that answers with other bytes always stops the build.
  */
-export async function pinnedScript({ root = ROOT, get = fetch } = {}) {
+export async function pinnedScript({ root = ROOT, get = fetch, download = process.env.HIDELISTS_DOWNLOAD === '1' } = {}) {
   const file = path.join(root, 'site/hidelists.js');
   let buf = null; let fromNet = false;
+  // the pinned copy already in site/ is used as it is (checked byte for byte): the script is not downloaded again
+  if (!download) {
+    const kept0 = await readFile(file).catch(() => null);
+    if (kept0) { try { checkPinned(kept0); console.log('hidelists: using the pinned copy in site/hidelists.js (sha-256 checked, not downloaded again)'); return kept0; } catch { /* fetched below */ } }
+  }
   try {
     const r = await get(PINNED.url, { cache: 'no-store' });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);

@@ -929,6 +929,7 @@ export function renderHome(root, opts = {}) {
     sec.appendChild(h(doc, 'p', { class: 'empty' }, filter === 'all' ? 'nothing in the feed yet' : filter === 'notes' ? NOTES.empty() : 'nothing like that in the feed yet'));
   }
   ({ strip, sec } = keepPlace(root, strip, sec, bar));
+  placeCompose(doc, sec);
   strip.syncNudges?.();
   placeSide(root, homeSide(doc, opts.state || opts, apps, media, names, now));
   return { apps: ranked.length, items: feed.length, launches: feed.filter((i) => i.kind === 'launch').length, shown: placed.length };
@@ -1334,6 +1335,22 @@ export function restoreFocus(root, was, scope) {
   if (!match) match = pick(scope);
   if (match) match.focus?.({ preventScroll: true });
   return match;
+}
+
+/**
+ * The note box at the top of the feed: one element for the visit (notes.mjs composeBox), above the filter chips. A
+ * redraw that replaced the feed section moves it into the new one in the same place, with its focus and caret.
+ */
+function placeCompose(doc, sec) {
+  const box = typeof NOTES.compose === 'function' ? NOTES.compose(doc) : null;
+  if (!box || !sec?.querySelector) return;
+  const chips = sec.querySelector(':scope > .chips');
+  const at = chips || sec.querySelector(':scope > h1')?.nextSibling || null;
+  if (box.parentNode === sec && (chips ? box.nextSibling === chips : true)) return;
+  const a = doc.activeElement; const had = a && box.contains(a) ? a : null;
+  const sel = had && typeof had.selectionStart === 'number' ? [had.selectionStart, had.selectionEnd] : null;
+  sec.insertBefore(box, at);
+  if (had && had.isConnected) { try { had.focus({ preventScroll: true }); if (sel) had.setSelectionRange(sel[0], sel[1]); } catch { /* not focusable */ } }
 }
 
 // Put a new home render into root without losing the visitor's place.

@@ -1067,3 +1067,53 @@ a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, 
 /* the app and site page tabs ("activity", "notes · 12") scroll on one line: 4 px of room inside the scroll area for a
    tab's focus outline, the negative margins keep the bar where it was */
 .tabs.view-tabs { padding: 4px; margin: -4px -4px 8px; scroll-padding: 0 4px; }
+
+/* ======================================================================
+   note box and "about" chooser pass (this job). Later rules win.
+   ====================================================================== */
+/* the note box at the top of the feed: the cards' width, a 1px ink border; closed it is one line */
+.compose { margin: 0 0 16px; background: var(--paper); border: 1px solid var(--ink); }
+.compose-open { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 16px; margin: 0; border: 0; background: var(--paper);
+  color: var(--mute); font: var(--fs-s)/1.2 var(--mono); text-align: left; cursor: text; }
+.compose-open:hover { color: var(--ink); }
+.compose-box { margin: 0; padding: 12px 16px; gap: 8px; }
+.compose-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.compose-to { display: flex; align-items: center; gap: 8px 12px; min-width: 0; flex: 1 1 auto; }
+.compose-go { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.compose-where { display: inline-flex; align-items: center; min-width: 0; font: 13px/1.3 var(--mono); color: var(--mute); }
+.compose-where-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about-clear { flex: none; width: 32px; height: 32px; margin: 0 0 0 2px; padding: 0; border: 0; background: none; color: var(--ink); font: var(--fs-m)/1 var(--mono); cursor: pointer; }
+.about-clear:hover { background: var(--grey); }
+/* the "about" chooser: one control in the top box and above a row's box, the bar's 32px height and 13px mono */
+.about { position: relative; display: inline-flex; min-width: 0; max-width: 100%; flex: none; }
+.about-btn { display: inline-flex; align-items: center; height: 32px; min-width: 0; max-width: 100%; padding: 0 10px; margin: 0; border: 1px solid var(--ink);
+  background: var(--paper); color: var(--ink); font: 13px/1 var(--mono); white-space: nowrap; cursor: pointer; box-sizing: border-box; }
+.about-lab { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.about-btn:hover, .about-btn[aria-expanded="true"] { background: var(--ink); color: var(--paper); }
+.about-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 25; width: max-content; min-width: 240px; max-width: min(360px, calc(100vw - 24px));
+  padding: 8px; background: var(--paper); border: 1px solid var(--ink); box-shadow: 0 6px 16px rgb(0 0 0 / .2); }
+.about-pop[hidden] { display: none; }
+.about-q { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--ink); font: var(--fs-s)/1.2 var(--mono); color: var(--ink); background: var(--paper); box-sizing: border-box; }
+.about-hint { margin: 8px 0 0; font: var(--fs-xs)/1.4 var(--mono); color: var(--mute); }
+.about-hint:empty { display: none; }
+.about-list { list-style: none; margin: 4px 0 0; padding: 0; }
+.about-list:empty { display: none; }
+.about-opt { display: block; width: 100%; min-height: 40px; padding: 8px; margin: 0; border: 0; background: none; color: var(--ink); text-align: left;
+  font: 13px/1.3 var(--mono); overflow-wrap: anywhere; cursor: pointer; }
+.about-opt:hover, .about-opt:focus-visible { background: var(--grey); }
+.about-opt[aria-pressed="true"] { font-weight: 600; }
+/* a row's chooser: on its own line at the top of the open thread, above the box */
+.thread-box > .about-row { display: flex; width: fit-content; margin: 0 0 8px; }
+.posts .items { margin-bottom: 0; }
+@media (max-width: 680px) {
+  .compose { border-left: 0; border-right: 0; margin-bottom: 12px; }
+  .compose-open, .compose-box { padding-left: 12px; padding-right: 12px; }
+  /* open at 390: the chooser and the "posting…" line on one line, the counter and "post" on the next */
+  .compose-to, .compose-go { flex: 1 1 100%; }
+  .compose-go { justify-content: space-between; margin-left: 0; }
+}
+/* at a phone's width the side boxes (facts, top users, a profile's summary) take the rows' width: the column they sit in
+   is a flex column that starts its items at the left, so without this they shrank to their text */
+@media (max-width: 999px) {
+  .cols > .col-side, .cols > .top-users, .view.with-side > .side { align-self: stretch; width: 100%; max-width: var(--feed); margin-left: auto; margin-right: auto; box-sizing: border-box; }
+}

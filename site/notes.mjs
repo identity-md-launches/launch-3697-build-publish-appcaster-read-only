@@ -14,6 +14,8 @@ import { srcOf } from './actors.mjs';
 import { INTAKE } from './intake-ids.mjs';
 import { completedUri, readJobOf } from './deliveries.mjs';
 import { rpcCall, DEFAULT_RPC, SECOND_RPC } from './chain.mjs';
+import { matchApps } from './search.mjs';
+import { sitesList } from './sites-store.mjs';
 
 export const SIDENOTES = '0x6225e2eacdf209fa4c28c14e645135176b805898';
 export const DEPLOY_BLOCK = 26631398;
@@ -243,6 +245,7 @@ function checkAll(api, batch) {
     .then((got) => {
       let unread = false; try { unread = /skipped/.test(String(api.line([]) || '')); } catch { unread = true; }
       HL.state = unread ? 'unreadable' : 'read';
+      if (unread) { HL.unread = true; dropWaiting(); }
       // the lists' age is the age of this instance's first read; asking it about newer notes does not make them younger
       if (api !== HL.readApi) { HL.readApi = api; HL.readAt = Date.now(); }
       sayLists();
@@ -278,11 +281,20 @@ export function refreshLists(force = false) {
   doc.head.appendChild(s);
   return HL.refreshing;
 }
+/**
+ * The lists cannot be read: no answer still waiting from an earlier read may apply. Every waiting answer is dropped and
+ * every hidden note is queued to show (on the next explicit draw), as the footer's "hide lists could not be read" says.
+ */
+function dropWaiting() {
+  for (const [id, a] of [...HL.later]) if (a.action === 'hide') HL.later.delete(id);
+  for (const [id, a] of HL.answers) if (a.action === 'hide') HL.later.set(id, SHOW);
+  for (const snap of FRESH_KEYS.values()) for (const [id, a] of [...snap]) if (a.action === 'hide') snap.set(id, SHOW);
+}
 /** A read again failed: every hidden note is queued to show (it waits for the next explicit draw), the footer warns, retry in a minute. */
 function unreadable() {
   HL.readAt = Date.now() - HL.keep + 60000;
   HL.unread = true; HL.state = 'unreadable'; sayLists();
-  for (const [id, a] of HL.answers) if (a.action === 'hide') HL.later.set(id, SHOW);
+  dropWaiting();
   if (HL.later.size) changed();
 }
 const drawnIn = (doc, x) => Boolean(doc.querySelector(`[data-note="${x}"],[data-key="note:${x}"]`));
@@ -320,7 +332,7 @@ function* ancestors(n) { const seen = new Set([n.id]); let p = store.byId.get(n.
 /** A note under a hidden note, at any depth: not shown either. */
 function underHidden(n) { for (const p of ancestors(n)) if (listHidden(p)) return true; return false; }
 /** Whether a like, a hide or a note counts anywhere: not a hidden note, nor anything about one. */
-export function countable(n) { return Boolean(n) && !listHidden(n) && !underHidden(n); }
+export function countable(n) { return Boolean(n) && !listHidden(n) && !underHidden(n) && !(n.kind === 0 && aimedAtOther(n)); }
 /** The script's own line ("1 note hidden: spam") for the answers of the hidden notes; empty when none. */
 export function hiddenLine(list) {
   const as = list.map((n) => ansOf(n.id)).filter((a) => a && a.action === 'hide');
@@ -337,7 +349,32 @@ function hiddenByAuthor(n) {
   return notesNow().some((x) => x.kind === 2 && x.parent === n.id && x.author === n.author);
 }
 /** The one place that decides whether a note shows: a note (kind 0), not hidden by its own author, answered "show" by the hide lists, and not under a hidden note. */
-export function noteShows(n) { return Boolean(n) && n.kind === 0 && !hiddenByAuthor(n) && listShows(n) && !underHidden(n); }
+export function noteShows(n) { return Boolean(n) && n.kind === 0 && !aimedAtOther(n) && !hiddenByAuthor(n) && listShows(n) && !underHidden(n); }
+// ---------- posts ----------
+// A post is a note (kind 0) about a wallet, written by that wallet: target eip155:1:<its own address>. A note aimed at a
+// wallet that is neither an app nor its own author is never drawn, counted or written: nobody pins notes on other people.
+// A reply in a post's thread keeps the post's target (as every reply keeps its note's), so it belongs to that post.
+const isAppAddr = (a) => Boolean(a) && (a === SIDENOTES || Boolean(appsNow()[a]));
+/** A wallet's own post: kind 0, top level, its target the author's own address (not an app). */
+export function isPost(n) {
+  const m = n && n.kind === 0 ? RE_ADDR.exec(n.target) : null;
+  return Boolean(m && m[1] === n.author && !isAppAddr(m[1]) && (!n.parent || n.parent === ZERO_ID));
+}
+/** The post a note sits under (itself when it is one), else null: replies in a post's thread carry the post's target. */
+export function postOf(n) {
+  if (!n || !RE_ADDR.test(n.target)) return null;
+  if (isPost(n)) return n;
+  let root = null; for (const p of ancestors(n)) root = p;
+  return root && isPost(root) && root.target === n.target ? root : null;
+}
+/** A note about a wallet that is not an app and not a post (or a reply in one): someone else's wallet. */
+export function aimedAtOther(n) {
+  const m = n ? RE_ADDR.exec(n.target) : null;
+  if (!m || isAppAddr(m[1])) return false;
+  return !postOf(n);
+}
+/** Where a reply to `n` is written: a post's thread keeps the post's target; anything else, as a new note on it. */
+export function replyTarget(n) { return postOf(n) ? n.target : writeTarget(n.target); }
 /** Notes of a thread the hide lists keep out (the ones its line counts). */
 function hiddenIn(pick) { return notesNow().filter((n) => listHidden(n) && !hiddenByAuthor(n) && !underHidden(n) && pick(n)); }
 /** Likes of a thing (a kind-1 note with the thing as target and no parent), once per author. */
@@ -466,16 +503,22 @@ export function inScope(t, subject) {
 export function writeTarget(t) {
   const m = RE_TX.exec(t);
   if (m) { const g = txGroup(m[1]); return !g || (g.who === 'swarm' && !jobOfDelivery(g.tx, g.app)) ? null : parentsOf(t)[0] || null; }
-  return RE_ADDR.test(t) || RE_TOKEN.test(t) || RE_SITE.test(t) || RE_JOB.test(t) ? t : null;
+  const a = RE_ADDR.exec(t);
+  if (a) return isAppAddr(a[1]) ? t : null; // never a wallet: a post is written to the poster's own address by sendPost (self)
+  return RE_TOKEN.test(t) || RE_SITE.test(t) || RE_JOB.test(t) ? t : null;
 }
 /** "door 14" when the token's own name says so ("Swarmvent Calendar door 14 #99"), else null. */
 function tokenWords(app, c, id) {
   const name = String(S().media?.[`mint:${c}:${id}`]?.text || '').split('\n')[0]; const nm = `${appName(appsNow(), app)} `;
   const own = name.startsWith(nm) && name.endsWith(` #${id}`) ? name.slice(nm.length, -(id.length + 2)) : '';
   if (/^[a-z]+ \d+$/i.test(own)) return own.toLowerCase();
-  const took = (S().events || []).find((e) => e?.event === 'Taken' && e.args?.day != null && srcOf(e) === c && mintId(e) === id);
+  const took = (S().events || []).find((e) => e?.args?.day != null && srcOf(e) === c && mintId(e) === id);
   return took ? `door ${took.args.day}` : null;
 }
+/** A swarm job's title, from the build's table or its row; else its short id (never just "a swarm job"). */
+function jobTitle(id) { const r = swarmRowOf(id); return owners.jobs[id]?.[1] || cutTitle(r?.title || (r?.jt || [])[0] || '', 60) || `job ${id.slice(0, 8)}`; }
+/** The label of a box that writes a new note on `to`: "add a note on door 15 of …", "add a note on this swarm job: {title}". */
+export function boxLabel(to) { const m = RE_JOB.exec(to); return m ? `add a note on this swarm job: ${jobTitle(m[1])}` : `add a note on ${thingWords(to, true)}`; }
 /** What a target is, in words, for a label ("door 14", "a swarm job: painting door 13", "the site: x.imd.site"). */
 export function thingWords(t, withApp = true) {
   const apps = appsNow(); let m;
@@ -551,21 +594,26 @@ async function readCost(ask = call) {
 
 // ---------- posting ----------
 /** Asks window.ethereum for one transaction: post(text, target, parent, kind) to Sidenotes, no ether. */
-export async function sendPost(win, { text = '', target, parent = ZERO_ID, kind = 0, author = null }, say) {
+export async function sendPost(win, { text = '', target = null, parent = ZERO_ID, kind = 0, author = null, self = false, onSent = null }, say) {
   const eth = win.ethereum;
   if (!eth?.request) throw new Error('posting needs a browser wallet in this browser; reading works without one');
   // a new note or reply is about an app, a token, a site or a swarm job, never a transaction; a like or a hide names its note and keeps that note's target, so every reader finds it there
-  if (kind === 0 && writeTarget(target) !== target) throw new Error('appcaster writes notes about apps, tokens, sites and swarm jobs only');
+  // a post (self) has no target yet: it is the poster's own address, read when the wallet answers below
+  const pn = parent && parent !== ZERO_ID ? store.byId.get(lc(parent)) : null;
+  const okTarget = self || (pn && postOf(pn) ? target === pn.target : writeTarget(target) === target);
+  if (kind === 0 && !okTarget) throw new Error('appcaster writes notes about apps, tokens, sites, swarm jobs and your own profile only');
   if (bytesOf(text) > MAX_BYTES) throw new Error(`a note holds up to ${MAX_BYTES.toLocaleString('en-US')} bytes`);
   const accs = await eth.request({ method: 'eth_requestAccounts' });
   const from = lc(accs?.[0]);
   if (!from) throw new Error('the wallet gave no account');
   store.account = from;
   if (author && author !== from) throw new Error('only the author of a note can hide it');
+  if (self) target = `eip155:1:${from}`; // a post: the wallet that answered is the one it is about
   const chain = await eth.request({ method: 'eth_chainId' });
   if (parseInt(chain, 16) !== 1) await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
   say('confirm in your wallet');
   const hash = lc(await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: SIDENOTES, value: '0x0', data: encodePost(text, target, parent, kind) }] }));
+  onSent?.(hash);
   say('waiting for the transaction to confirm…');
   for (let i = 0; i < 120; i++) {
     const r = await call('eth_getTransactionReceipt', [hash]).catch(() => null);
@@ -721,7 +769,7 @@ function noteItem(doc, n, subject, kidsOf, tkey, onLabel, self = null, onAll = n
       kids && kids.length ? h(doc, 'ol', { class: 'note-replies' }, ...kids) : null);
   }
   const k = `act:${n.id}`;
-  const to = writeTarget(n.target);
+  const to = replyTarget(n);
   const nReplies = repliesOf(n.id).length;
   const who = walletLabel(n.author, names);
   const open = isReplying(tkey, n.id);
@@ -761,7 +809,7 @@ function noteItem(doc, n, subject, kidsOf, tkey, onLabel, self = null, onAll = n
   let after = like;
   // "all 3 notes on {thing}" when the thing has other notes and the link leads somewhere this thread is not
   const count = threadCount(n.target);
-  const go = count > 1 && onAll ? onAll(n.target) : null;
+  const go = count > 1 && onAll && !postOf(n) ? onAll(n.target) : null;
   if (go) {
     const th = h(doc, 'button', { type: 'button', class: 'q-btn all-notes', 'data-focus': `note:${n.id}:thing` }, `all ${count} notes on ${thingWords(n.target, true)}`);
     th.addEventListener?.('click', go);
@@ -775,7 +823,7 @@ function noteItem(doc, n, subject, kidsOf, tkey, onLabel, self = null, onAll = n
   const parent = store.byId.get(n.parent);
   if (parent && parent.kind === 0) { s.appendChild(doc.createTextNode(' replied to ')); s.appendChild(walletName(doc, parent.author, names)); }
   else s.appendChild(doc.createTextNode(' left a note'));
-  if (n.target !== subject) {
+  if (n.target !== subject && !postOf(n)) {
     const label = h(doc, 'button', { type: 'button', class: 'note-on' }, thingWords(n.target, false));
     label.addEventListener?.('click', () => onLabel(n.target));
     s.appendChild(doc.createTextNode(' on ')); s.appendChild(label);
@@ -848,7 +896,7 @@ export function repliesInPlace(doc, n, rowKey, onLabel, onEscape = null) {
   // a reply's "all 3 notes on {thing}" opens the thing's thread under the row
   const onAll = (t) => () => onLabel(t);
   const item = (x, owner = key) => (gone.has(x) ? goneItem(doc, x, owner) : noteItem(doc, x, n.target, (o) => (kidsOf.get(x.id) || []).map((y) => item(y, o)), owner, onLabel, null, onAll));
-  const to = writeTarget(n.target);
+  const to = replyTarget(n);
   const who = walletLabel(n.author, S().names || null);
   const hideOwn = store.account && store.account === n.author ? actButton(doc, n, 2, 'hide', key) : null;
   return h(doc, 'div', { class: 'thread-box replies-box' },
@@ -861,7 +909,7 @@ export function repliesInPlace(doc, n, rowKey, onLabel, onEscape = null) {
 }
 const VIEW = new Map(); // host key -> subject being shown after a label was pressed
 /** A thread in place (under a feed row): the thread, then the post box at its end. */
-export function threadInPlace(doc, subject, key, { self = null, onEscape = null } = {}) {
+export function threadInPlace(doc, subject, key, { self = null, onEscape = null, chooser = null } = {}) {
   const cur = VIEW.get(key) || subject;
   const to = writeTarget(cur);
   const back = cur !== subject ? h(doc, 'button', { type: 'button', class: 'q-btn note-back' }, `← back to ${thingWords(subject, true)}`) : null;
@@ -871,31 +919,51 @@ export function threadInPlace(doc, subject, key, { self = null, onEscape = null 
   // "all 3 notes on {thing}" on a note about something under this thread's subject shows that thing's notes here
   const onAll = (t) => (t === cur ? null : () => view(t));
   box = h(doc, 'div', { class: 'thread-box' },
+    chooser,
     cur !== subject ? h(doc, 'p', { class: 'note-meta' }, `notes on ${thingWords(cur, true)}`) : null, back,
     threadList(doc, cur, false, key, view, self, onAll),
     threadLine(doc, cur, false),
-    to ? postBox(doc, to, { label: `add a note on ${thingWords(to, true)}`, key: `box:${key}:${to}`, posted: () => { if (to !== cur) VIEW.set(key, to); }, onEscape, owner: key }) : null);
+    to ? postBox(doc, to, { label: boxLabel(to), key: `box:${key}:${to}`, posted: () => { if (to !== cur) VIEW.set(key, to); }, onEscape, owner: key }) : null);
   return box;
 }
 
 /** The thing a feed row is about: a minted token, a site row's site (an app's site too), a swarm work row's or delivery's job, else the app. */
-export function rowSubject(it, apps) {
-  if (it.kind === 'note') return it.subject;
+export function rowSubject(it, apps) { const c = rowChoices(it, apps); return c.thing || c.job; }
+/**
+ * What a row's note may be about: the thing (a token such as a door, else the app, else the site) and the swarm job
+ * that made it. A new note goes to the thing by default; the row's chooser offers the job too when there are both.
+ */
+export function rowChoices(it, apps) {
+  if (it.kind === 'note') return { thing: it.subject, job: null };
+  const appOf = (x) => { const a = x && apps?.[lc(x)] ? leadOf(apps, lc(x)) : null; return a ? appSubject(a) : null; };
   if (it.kind === 'swarmrow') {
-    if (it.host) return siteSubject(it.host);
-    if (it.job) return jobSubject(it.job);
-    const a = it.app && apps?.[lc(it.app)] ? leadOf(apps, lc(it.app)) : null;
-    return a ? appSubject(a) : null;
+    return { thing: it.host ? siteSubject(it.host) : appOf(it.app) || (isAddr(it.orderer) ? appOf(it.orderer) : null), job: it.job ? jobSubject(it.job) : null };
   }
-  // a swarm delivery is its job's row; until the job is known it has no subject (a note would go to the wrong thing)
-  if (it.who === 'swarm' && it.kind === 'tx') { const job = jobOfDelivery(it.tx, lc(it.app)); return job ? jobSubject(job) : null; }
+  // a swarm delivery: the job is known from the build's table or read live; the thing is there at once
+  const job = it.who === 'swarm' && it.kind === 'tx' ? jobOfDelivery(it.tx, lc(it.app)) : null;
+  return { thing: rowThing(it, apps), job: job ? jobSubject(job) : null };
+}
+/** A row's thing: a minted token, an issue, a painted door's first token, else its app. */
+function rowThing(it, apps) {
   const m = (it.mints || []).find((e) => (e.tokenId ?? e.args?.tokenId ?? e.args?.id) != null);
   if (m) return tokenSubject(lc(m.contract || m.app), String(m.tokenId ?? m.args?.tokenId ?? m.args?.id));
   // an issue published by the app that holds its tokens (IMD Daily's IssuePublished: issue id 53 is token 53, printed #54)
   const pub = (it.events || []).find((e) => e?.event === 'IssuePublished' && /^\d+$/.test(String(e.args?.issueId ?? '')) && isAddr(srcOf(e)));
   if (pub) return tokenSubject(srcOf(pub), String(pub.args.issueId));
+  const door = (it.events || []).find((e) => e?.args?.day != null && /^\d+$/.test(String(e.args.day)) && isAddr(srcOf(e)));
+  const dt = door ? doorToken(srcOf(door), String(door.args.day)) : null;
+  if (dt) return dt;
   const a = it.app && apps?.[lc(it.app)] ? leadOf(apps, lc(it.app)) : lc(it.app);
   return /^0x[0-9a-f]{40}$/.test(a || '') ? appSubject(a) : null;
+}
+/** A door's token: the lowest token id the loaded events or cached pictures give that door ("door 15"), else null. */
+export function doorToken(c, day) {
+  let best = null;
+  const take = (id) => { if (/^\d+$/.test(String(id ?? '')) && (best == null || Number(id) < best)) best = Number(id); };
+  for (const e of S().events || []) if (e?.args?.day != null && String(e.args.day) === day && srcOf(e) === c) take(mintId(e));
+  const nm = `${appName(appsNow(), appOfAddr(c) || c)} door ${day} #`;
+  for (const [k, v] of Object.entries(S().media || {})) if (k.startsWith(`mint:${c}:`) && String(v?.text || '').startsWith(nm)) take(k.slice(c.length + 6));
+  return best == null ? null : tokenSubject(c, String(best));
 }
 /** Drops the messages of a panel that closes (its boxes, and the notes and likes shown in it). */
 function dropFlash(key, ids = []) {
@@ -977,6 +1045,7 @@ function keepRow(doc, row, top0) {
   }
 }
 /** Fills a row's bar: the bubble opens the thing's thread with its note box, the heart likes the thing. */
+const CHOICE = new Map(); // row key -> 'job' when the visitor chose "the swarm job that made it"
 function rowBar(doc, li, it, apps) {
   const subject = rowSubject(it, apps);
   const key0 = `row:${li?.getAttribute?.('data-key') || subject}`;
@@ -988,7 +1057,7 @@ function rowBarNow(doc, li, it, apps, subject) {
   const key = `row:${li.getAttribute?.('data-key') || subject}`;
   const n = threadCount(subject);
   const open = OPEN.has(key);
-  const close = () => { OPEN.delete(key); dropFlash(key, [subject]); local(li); focusSoon(`${key}:notes`); };
+  const close = () => { OPEN.delete(key); CHOICE.delete(key); dropFlash(key, [subject]); local(li); focusSoon(`${key}:notes`); };
   const talk = actButtonOf(doc, 'talk', n, { 'aria-expanded': String(open), 'data-focus': `${key}:notes`, 'data-slot': 'talk', 'aria-label': n ? `${n} ${n === 1 ? 'note' : 'notes'} on ${thingWords(subject, true)}` : `add a note on ${thingWords(subject, true)}` });
   talk.addEventListener?.('click', () => { if (OPEN.has(key)) close(); else { OPEN.set(key, subject); local(li); } });
   // Escape while focus is still on the bubble closes the open, empty box
@@ -999,7 +1068,17 @@ function rowBarNow(doc, li, it, apps, subject) {
   // a repaint of this row: its own status line and thread go, the new ones come
   for (const k of Array.from(li.children || [])) if (k.classList?.contains('thread-box') || k.getAttribute?.('data-status') === `act:${subject}`) li.removeChild(k);
   li.insertBefore(status(doc, `act:${subject}`, `bar:${key}`), bar.nextSibling);
-  if (open) li.appendChild(threadInPlace(doc, subject, key, { onEscape: close }));
+  if (open) {
+    // "about: door 15 ▾": the thing (default) or the swarm job that made it; only when the row has both
+    const ch = rowChoices(it, apps);
+    const pick = ch.thing && ch.job && CHOICE.get(key) === 'job' ? ch.job : subject;
+    const chooser = ch.thing && ch.job ? aboutControl(doc, {
+      label: `about: ${pick === ch.job ? 'the swarm job' : shortThing(ch.thing)}`, focusKey: `${key}:about`, cls: 'about-row',
+      options: [[ch.thing, shortThing(ch.thing)], [ch.job, 'the swarm job that made it']], current: pick,
+      onPick: (t) => { if (t === ch.job) CHOICE.set(key, 'job'); else CHOICE.delete(key); VIEW.delete(key); local(li); },
+    }) : null;
+    li.appendChild(threadInPlace(doc, pick, key, { onEscape: close, chooser }));
+  }
   li.notesRepaint = () => { rowBar(doc, li, it, apps); return li; };
   li.freshKey = key;
   return li;
@@ -1021,11 +1100,13 @@ function noteRowNow(doc, it, apps, names, now, ctx = {}) {
   const n = it.note;
   const parent = store.byId.get(n.parent);
   const app = appOfTarget(n.target);
-  const thing = RE_ADDR.test(n.target) && app === RE_ADDR.exec(n.target)[1] ? null : thingWords(n.target, false);
+  const post = postOf(n); // a post ("{author} posted") or a reply in one: no thing, no "app ↗", no "all notes on"
+  const thing = post || (RE_ADDR.test(n.target) && app === RE_ADDR.exec(n.target)[1]) ? null : thingWords(n.target, false);
   // on the author's own profile the row starts with what it did, like the other rows there
   const own = lc(ctx?.view?.wallet) === n.author;
   const s = h(doc, 'p', { class: 'sentence' }, own ? null : walletName(doc, n.author, names));
-  if (parent && parent.kind === 0) { s.appendChild(doc.createTextNode(own ? 'replied to ' : ' replied to ')); s.appendChild(walletName(doc, parent.author, names)); s.appendChild(doc.createTextNode(' on ')); }
+  if (parent && parent.kind === 0) { s.appendChild(doc.createTextNode(own ? 'replied to ' : ' replied to ')); s.appendChild(walletName(doc, parent.author, names)); if (!post) s.appendChild(doc.createTextNode(' on ')); }
+  else if (post) s.appendChild(doc.createTextNode(own ? 'posted' : ' posted'));
   else s.appendChild(doc.createTextNode(own ? 'left a note on ' : ' left a note on '));
   // the app is named once: a transaction's sentence or a job's title often says it already
   const named = Boolean(thing && app && (RE_TX.test(n.target) || RE_JOB.test(n.target)) && thing.toLowerCase().includes(appName(apps, app).toLowerCase()));
@@ -1036,7 +1117,7 @@ function noteRowNow(doc, it, apps, names, now, ctx = {}) {
   const replies = repliesOf(n.id).length;
   const count = threadCount(n.target);
   const mode = OPEN.get(key) || null; // 'replies' | 'thing'
-  const others = count > 1 || mode === 'thing'; // an open thread stays open when a hide leaves one note
+  const others = !post && (count > 1 || mode === 'thing'); // an open thread stays open when a hide leaves one note
   let li = null; // this row; a toggle repaints only it
   const close = (m) => { OPEN.delete(key); VIEW.delete(key); dropFlash(key, [n.id, ...repliesOf(n.id).map((x) => x.id)]); local(li); focusSoon(`${key}:${m === 'thing' ? 'thing' : 'replies'}`); };
   const toggle = (m) => {
@@ -1056,7 +1137,7 @@ function noteRowNow(doc, it, apps, names, now, ctx = {}) {
   th?.addEventListener?.('click', () => toggle('thing'));
   th?.addEventListener?.('keydown', escClose('thing'));
   const onLabel = (t) => { OPEN.set(key, 'thing'); VIEW.set(key, t); local(li); };
-  const bar = rowBarOf(doc, { tx: n.tx, ...outOf(n.target, app, apps) });
+  const bar = rowBarOf(doc, { tx: n.tx, ...(post ? {} : outOf(n.target, app, apps)) });
   bar.replaceChild(rep, bar.querySelector('[data-slot="talk"]'));
   const like = heart(doc, { n }, `bar:${key}`);
   bar.replaceChild(like, bar.querySelector('[data-slot="like"]'));
@@ -1105,9 +1186,10 @@ function notesPanelNow(doc, subject, ownWord, onClose) {
   back?.addEventListener?.('click', () => { VIEW.delete(key); local(panel); });
   const view = (t) => { VIEW.set(key, t); local(panel); };
   // "all 3 notes on {app}" under "everything" shows the app's own notes ("just the app"); on a thing under it, that thing's notes
-  const onAll = (t) => (cur ? (t === cur ? null : () => view(t)) : t === subject ? (mode === 'all' ? () => { PANEL.set(subject, 'own'); local(panel); } : null) : () => view(t));
+  // never on a note about the tab's own thing: that list is the one being read
+  const onAll = (t) => (cur ? (t === cur ? null : () => view(t)) : t === subject ? null : () => view(t));
   panel = h(doc, 'div', { class: 'notes-panel' },
-    to ? postBox(doc, to, { label: `add a note on ${thingWords(to, true)}`, key: `box:${key}:${to}`, posted: () => { if (cur && to !== cur) VIEW.set(key, to); }, onEscape: onClose ? escPanel : null, owner: key }) : null,
+    to ? postBox(doc, to, { label: boxLabel(to), key: `box:${key}:${to}`, posted: () => { if (cur && to !== cur) VIEW.set(key, to); }, onEscape: onClose ? escPanel : null, owner: key }) : null,
     cur ? h(doc, 'p', { class: 'note-meta' }, `notes on ${thingWords(cur, true)} `, back) : h(doc, 'div', { class: 'chips', role: 'group', 'aria-label': 'which notes' }, chip('all', `everything · ${all}`), chip('own', `${ownWord} · ${own}`)),
     threadList(doc, cur || subject, cur ? false : mode === 'own', key, view, null, onAll),
     threadLine(doc, cur || subject, cur ? false : mode === 'own'));
@@ -1139,16 +1221,185 @@ export function notePeople(since = null) {
 /** One wallet's notes and replies as feed rows, and how many Note logs (likes and hides too) it wrote. */
 export function notesBy(addr) {
   const a = lc(addr);
-  return { rows: noteGroups().filter((g) => g.author === a), events: store.notes.filter((n) => n.author === a && countable(n)).length };
+  const mine = noteGroups().filter((g) => g.author === a);
+  // the wallet's own posts, newest first, for its profile's "posts" section; everything else it wrote is activity
+  return { rows: mine.filter((g) => !isPost(g.note)), posts: mine.filter((g) => isPost(g.note)), events: store.notes.filter((n) => n.author === a && countable(n)).length };
 }
+// ---------- the "about" chooser: one control for the top box and the rows ----------
+/** "door 15", "Swarmvent Calendar", "x.imd.site": a thing in a few words, for a chooser. */
+function shortThing(t) { const m = RE_SITE.exec(t); return m ? m[1] : thingWords(t, false); }
+const OPEN_ABOUT = { close: null };
+/**
+ * A button ("about… ▾", "about: door 15 ▾") that opens a small list under it, over the page (nothing moves). With
+ * `search`, the list starts with a field and shows what search(query) answers; else it shows `options` ([target, words]).
+ * Arrow keys move between the field and the options, Enter or a click picks, Escape closes and focus goes back.
+ */
+export function aboutControl(doc, { label, options = [], current = null, search = null, onPick, focusKey, cls = '' }) {
+  const id = `about-${++BOX_N}`;
+  const btn = h(doc, 'button', { type: 'button', class: 'about-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-controls': id, 'data-focus': focusKey },
+    h(doc, 'span', { class: 'about-lab' }, label), h(doc, 'span', { class: 'about-arrow', 'aria-hidden': 'true' }, ' ▾'));
+  const pop = h(doc, 'div', { class: 'about-pop', id, hidden: '' });
+  const wrap = h(doc, 'span', { class: `about ${cls}`.trim() }, btn, pop);
+  const list = h(doc, 'ul', { class: 'about-list', role: 'list' });
+  const field = search ? h(doc, 'input', { type: 'search', class: 'about-q', 'aria-label': 'search apps and sites by name', placeholder: 'app or site name', autocomplete: 'off' }) : null;
+  const hint = search ? h(doc, 'p', { class: 'about-hint', 'aria-live': 'polite' }) : null;
+  const fill = () => {
+    const rows = search ? search(field.value) : options;
+    list.replaceChildren(...rows.map(([t, words]) => {
+      const b = h(doc, 'button', { type: 'button', class: 'about-opt', 'aria-pressed': String(t === current), 'data-target': t }, words);
+      b.addEventListener('click', () => { close(false); onPick(t, words); });
+      return h(doc, 'li', null, b);
+    }));
+    if (hint) hint.textContent = !field.value.trim() ? 'type a name to find an app or site' : rows.length ? '' : `no app or site called "${field.value.trim()}"`;
+  };
+  if (field) { field.addEventListener('input', fill); pop.appendChild(field); pop.appendChild(hint); }
+  pop.appendChild(list);
+  const items = () => [...(field ? [field] : []), ...Array.from(list.querySelectorAll('button'))];
+  const outside = (e) => { if (!wrap.contains(e.target)) close(false); };
+  function close(back = true) {
+    if (pop.hidden) return;
+    pop.hidden = true; btn.setAttribute('aria-expanded', 'false');
+    doc.removeEventListener('pointerdown', outside, true);
+    if (OPEN_ABOUT.close === close) OPEN_ABOUT.close = null;
+    if (back) btn.focus({ preventScroll: true });
+  }
+  const open = () => {
+    OPEN_ABOUT.close?.(false);
+    fill(); pop.hidden = false; btn.setAttribute('aria-expanded', 'true'); OPEN_ABOUT.close = close;
+    doc.addEventListener('pointerdown', outside, true);
+    (items().find((x) => x.getAttribute?.('aria-pressed') === 'true') || items()[0])?.focus({ preventScroll: true });
+  };
+  btn.addEventListener('click', () => (pop.hidden ? open() : close()));
+  btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' && pop.hidden) { e.preventDefault(); open(); } });
+  pop.addEventListener('keydown', (e) => {
+    const all = items(); const i = all.indexOf(doc.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); all[Math.min(all.length - 1, i + 1)]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); all[Math.max(0, i - 1)]?.focus(); }
+    else if (e.key === 'Enter' && e.target === field) { e.preventDefault(); list.querySelector('button')?.click(); }
+  });
+  wrap.addEventListener('focusout', (e) => { if (!pop.hidden && e.relatedTarget && !wrap.contains(e.relatedTarget)) close(false); });
+  return wrap;
+}
+/** Apps and sites by name, as the header search knows them: [target, name], apps first. */
+export function aboutSearch(q, max = 8) {
+  const query = String(q || '').trim().toLowerCase();
+  if (!query) return [];
+  const out = matchApps(appsNow(), query, 6).map((m) => [appSubject(m.addr), m.name]);
+  const have = new Set(out.map((x) => x[1].toLowerCase()));
+  for (const s of sitesList()?.sites || []) {
+    if (out.length >= max) break;
+    const nm = String(s.name || s.host || ''); const host = lc(s.host);
+    if (!host || s.hide || have.has(nm.toLowerCase())) continue;
+    if (nm.toLowerCase().includes(query) || host.includes(query)) { out.push([siteSubject(host), nm === host ? host : `${nm} · ${host}`]); have.add(nm.toLowerCase()); }
+  }
+  return out.slice(0, max);
+}
+
+// ---------- the note box at the top of the feed ----------
+// One element for the visit: closed it is one line, "write a note"; open, the text area, "about… ▾", where the note
+// goes, the byte counter and "post", then the cost line. With nothing picked the note is a post: its target is the
+// poster's own address, read when the wallet answers. The wallet is asked only when "post" is pressed.
+const COMPOSE = { open: false, pick: null, el: null, key: 'compose:top', busy: false, status: null };
+export const _compose = COMPOSE; // tests
+export function composeBox(doc) {
+  if (COMPOSE.el && COMPOSE.el.ownerDocument === doc) return COMPOSE.el;
+  COMPOSE.el = h(doc, 'div', { class: 'compose', 'data-compose': '' });
+  paintCompose(doc, false);
+  return COMPOSE.el;
+}
+function paintCost() { const p = COMPOSE.el?.querySelector?.('.note-cost'); const t = costText || 'posting costs gas · public forever'; if (p && p.textContent !== t) p.textContent = t; }
+function paintCompose(doc, focus) {
+  const el = COMPOSE.el; const k = COMPOSE.key;
+  if (!COMPOSE.open) {
+    const b = h(doc, 'button', { type: 'button', class: 'compose-open', 'aria-expanded': 'false', 'data-focus': 'compose:open' }, 'write a note');
+    b.addEventListener('click', () => { COMPOSE.open = true; paintCompose(doc, true); });
+    el.replaceChildren(b);
+    if (focus) b.focus({ preventScroll: true });
+    return;
+  }
+  const ta = h(doc, 'textarea', { id: 'compose-text', class: 'note-input', rows: '3', placeholder: 'write a note', spellcheck: 'true', 'data-focus': 'compose:text' });
+  ta.value = DRAFTS.get(k) || '';
+  const count = h(doc, 'span', { class: 'note-count', 'aria-live': 'polite' });
+  const post = h(doc, 'button', { type: 'submit', class: 'btn primary note-post' }, COMPOSE.busy ? 'waiting for wallet' : 'post');
+  const where = h(doc, 'span', { class: 'compose-where' });
+  const say = h(doc, 'p', { class: 'note-status compose-status', role: 'status' });
+  const paintSay = () => {
+    const f = COMPOSE.status;
+    say.className = `note-status compose-status${f?.error ? ' err' : ''}`;
+    say.replaceChildren(...(f ? [doc.createTextNode(f.text)] : []));
+    const a = f ? txLink(doc, f.hash) : null;
+    if (a) { say.appendChild(doc.createTextNode(' · ')); say.appendChild(a); }
+  };
+  const paint = () => {
+    const n = bytesOf(ta.value);
+    count.textContent = `${n.toLocaleString('en-US')} / 4,000 bytes`; count.classList.toggle('over', n > MAX_BYTES);
+    post.disabled = COMPOSE.busy || n > MAX_BYTES || !ta.value.trim();
+    post.textContent = COMPOSE.busy === 'wallet' ? 'waiting for wallet' : 'post';
+    paintSay();
+  };
+  const paintWhere = () => {
+    const p = COMPOSE.pick;
+    where.replaceChildren(h(doc, 'span', { class: 'compose-where-t' }, p ? `posting on ${p.name}` : 'posting to your profile'));
+    if (p) {
+      const x = h(doc, 'button', { type: 'button', class: 'about-clear', 'aria-label': `clear: post to your profile instead of ${p.name}`, 'data-focus': 'compose:clear' }, '×');
+      x.addEventListener('click', () => { COMPOSE.pick = null; paintWhere(); about.querySelector('.about-btn')?.focus({ preventScroll: true }); });
+      where.appendChild(x);
+    }
+  };
+  const about = aboutControl(doc, {
+    label: 'about…', search: aboutSearch, focusKey: 'compose:about', cls: 'about-top', current: null,
+    onPick: (t, words) => { COMPOSE.pick = { target: t, name: words.split(' · ')[0] }; paintWhere(); ta.focus({ preventScroll: true }); },
+  });
+  ta.addEventListener('input', () => { DRAFTS.set(k, ta.value); if (COMPOSE.status?.error) COMPOSE.status = null; paint(); });
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !ta.value.trim() && !COMPOSE.busy) { e.preventDefault(); COMPOSE.open = false; COMPOSE.status = null; paintCompose(doc, true); }
+  });
+  if (!costText) readCost();
+  const form = h(doc, 'form', { class: 'note-box compose-box', 'data-box': k, 'aria-label': 'write a note' },
+    h(doc, 'label', { for: 'compose-text', class: 'sr-only' }, 'write a note'),
+    ta,
+    h(doc, 'div', { class: 'compose-row' },
+      h(doc, 'div', { class: 'compose-to' }, about, where),
+      h(doc, 'div', { class: 'compose-go' }, count, post)),
+    h(doc, 'p', { class: 'note-cost' }, costText || 'posting costs gas · public forever'),
+    say);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = ta.value;
+    if (COMPOSE.busy || !text.trim() || bytesOf(text) > MAX_BYTES) return;
+    if (!WIN.ethereum?.request) { COMPOSE.status = { text: 'not posted: this needs a browser wallet in this browser', error: true }; paint(); return; }
+    const pick = COMPOSE.pick;
+    COMPOSE.busy = 'wallet'; COMPOSE.status = null; paint();
+    sendPost(WIN, { text, target: pick ? pick.target : null, self: !pick, kind: 0, onSent: (hash) => {
+      // sent: the text leaves the box; the row appears at the top of the feed once the block has it
+      COMPOSE.busy = 'sent'; COMPOSE.status = { text: 'sent · waiting for the block', hash };
+      if ((DRAFTS.get(k) || '') === text) { DRAFTS.delete(k); ta.value = ''; }
+      paint();
+    } }, () => {}).then((r) => {
+      COMPOSE.busy = false; COMPOSE.status = { text: 'posted', hash: r.hash };
+      if (r.note) setFlash(`act:${r.note.id}`, `bar:row:note:${r.note.id}`, { text: 'posted', hash: r.hash });
+      paint(); changed();
+    }, (err) => {
+      COMPOSE.busy = false;
+      COMPOSE.status = { text: err?.code === 4001 ? 'not posted' : `not posted: ${err?.message || err}`, hash: err?.hash || null, error: true };
+      paint();
+    });
+  });
+  el.replaceChildren(form);
+  paintWhere(); paint();
+  if (focus) ta.focus({ preventScroll: true });
+}
+
 /** Fills the hooks and starts reading. Each change redraws the page (rows that did not change are kept). */
 export function install(win = globalThis, { built = 'file' } = {}) {
   WIN = win;
   Object.assign(NOTES, {
     ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut, accepted, acceptNotes, pendingActs,
     sig: () => `${store.version}`, empty: emptyWords, appSubject, siteSubject, sidenotes: SIDENOTES,
-    openPanel, panelCount, builtTo, events: () => store.notes.filter(countable).length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
+    openPanel, panelCount, builtTo, compose: composeBox, settleAll: () => settleLater(true), isPost, events: () => store.notes.filter(countable).length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
   });
+  listeners.add(() => paintCost());
   let t = null;
   listeners.add(() => { clearTimeout(t); t = setTimeout(() => { try { settleLater(); win.appcaster?.redraw?.(); } catch { /* next change */ } }, 30); });
   sayLists();
@@ -1167,7 +1418,7 @@ export function install(win = globalThis, { built = 'file' } = {}) {
     page = now;
     settleLater(true); // a note a list newly hides (or shows again) is left out (or drawn) on the next page
     refreshLists(); // lists read more than ten minutes ago are read again in the background
-    OPEN.clear(); VIEW.clear(); REPLYING.clear(); SHOWN.clear();
+    OPEN.clear(); VIEW.clear(); REPLYING.clear(); SHOWN.clear(); CHOICE.clear();
     // every message of the page left goes, a pending one too: PAGE_GEN keeps its late answer off the new page
     PAGE_GEN++; FLASH.clear();
   };
