@@ -474,7 +474,7 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   // tabs: "activity" and "notes · 12" (the app's notes and everything under it: tokens, site, swarm jobs, transactions)
   const subject = NOTES.ready ? NOTES.appSubject(addr) : null;
   const tab = subject && appTab.get(addr) === 'notes' ? 'notes' : 'activity';
-  const tabs = subject ? noteTabs(doc, [['activity', 'activity'], ['notes', `notes · ${NOTES.count(subject)}`]], tab, (k) => { if (tab === 'notes' && k !== 'notes') NOTES.closePanel?.(subject); appTab.set(addr, k); redrawSoon(); }) : h(doc, 'h2', { class: 'section-title' }, 'feed');
+  const tabs = subject ? noteTabs(doc, [['activity', 'activity'], ['notes', `notes · ${(NOTES.panelCount || NOTES.count)(subject)}`]], tab, (k) => { if (tab === 'notes' && k !== 'notes') NOTES.closePanel?.(subject); if (k === 'notes' && tab !== 'notes') NOTES.openPanel?.(subject); appTab.set(addr, k); redrawSoon(); }) : h(doc, 'h2', { class: 'section-title' }, 'feed');
   // the Sidenotes app's own activity is its notes
   const own = NOTES.ready && NOTES.isSidenotes(addr) ? NOTES.groups() : null;
   const main = tab === 'notes' ? h(doc, 'div', { class: 'col-main' }, tabs, NOTES.panel(doc, subject, 'just the app', () => { appTab.set(addr, 'activity'); redrawSoon(); }))

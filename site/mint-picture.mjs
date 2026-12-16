@@ -132,6 +132,9 @@ function toFailedFrame(fig, z, text, label) {
   setChildren(fig, [clampText(fig.ownerDocument, 'p', null, cleanCardText(text) || cleanCardText(label) || 'no picture')]);
 }
 
+/** The picture's metadata could not be read: the frame it reserved stays, at its size, with the mint's label in it. */
+export function failMint(fig, { label = '', app = null } = {}) { toFailedFrame(fig, storedSize(app), null, label); return fig; }
+
 export const GATEWAY_WAIT_MS = 8000;
 /** Kept for callers: a row used to wait this long before its empty box went away. */
 export const PICTURE_WAIT_MS = 5000;

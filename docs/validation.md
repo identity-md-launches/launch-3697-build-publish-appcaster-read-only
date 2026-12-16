@@ -269,3 +269,32 @@ Coverage: the six domains, without-a-browser checks on the changed source, plus 
 - UI: no reveal control, as the brief requires.
 
 Remaining limitations: the 404s above, the pre-existing uppercase side-box titles, and no check against a real wallet extension (a stub stood in).
+
+## Hide lists review round (16 dec)
+
+Five high findings and three advisory ones, each reproduced by reading the code and then checked in a browser after the fix. Commands run on this machine after the last source change:
+
+- `npm ci`: ok. `npm run typecheck` (`tsc --noEmit`): no errors.
+- `npm test`: 230 tests, 230 pass, 0 fail. New: `tests/hide-lists-review.test.mjs` (6 tests). They cover the footer warning when the build's read failed and the visit's read also fails; a 52-note chain whose root is hidden, which leaves no row, no profile row and no count, plus a looping chain that ends; a notes tab opened or switched after the background read, which uses the newest answers for its notes, "everything · N", "notes · N" and its line while the feed row stays; an answer that comes later, which waits for the panel's next explicit draw; a refresh by a fresh copy of the script after ten minutes; the missing-script fallback, where the build-hidden note shows and the footer warns; and a mismatched download, whose hash and size are written into the README before the build stops.
+- `npm run build`: ok. Chain read to block 26639138 (2026-12-15 23:57 UTC). `hidelists: pinned script ok`; lists general and trial; 1 hidden note (`0x7a6427f3…0ff9`, spam). 2745 files in dist. `sha256sum dist/hidelists.js` = `2fadb02b…8329531`.
+- Browser checks (`test/scratch/pw.mjs`, Playwright with Chromium headless shell installed in a temp directory; the export served from `dist/` through request routing) at 390×844 and 1280×844, with no wallet:
+  - Feed, "notes" filter, with the script's answers delayed 2.2 s and "writing from appcaster" newly hidden: the three note rows stay in place before and after. "all 2 notes on Sidenotes" on "hi", opened after the answer, shows no "writing from appcaster", the line "2 notes hidden: spam", and its label becomes "all 1 note on Sidenotes".
+  - Sidenotes app, notes tab opened before the answer: "notes · 2" with the note kept while it is read. After "just the app": "notes · 1", the note gone, "2 notes hidden: spam".
+  - `./hidelists.js` blocked: the trial note shows in the feed's notes filter and in the notes tab, the tab reads "notes · 3", there is no hide line, and the footer reads "· hide lists could not be read".
+  - `hidden.read` false in `data/home.json` and `data/notes.json` and api.imd.fun answering 503: the footer reads "· hide lists could not be read" from the first draw and after the read. The trial note shows.
+  - "all N notes" focus room: at 1280 the box is 192 px for 192 px of content, with 4 px to the right of the button, and the bar is 32 px. At 390 the box is 155 px and the label scrolls. The bar is 32 px.
+  - No page errors in any run.
+- Design probe (`taste.mjs --out test/scratch/taste`): 15 of 16 pass. `casing` fails on the same pre-existing uppercase side-box titles and the site name "IMD PICKS" as before, at 1440. The first screen at 390 is unchanged by this round.
+
+Not checked in a browser: the ten-minute refresh (the unit test drives it with a stand-in script; the browser runs used the real script with delays), and the metadata-failure frame (code path only: `mintMedia` calls `onFail` on an HTTP error or a thrown read, and the loader passes `{failed: true}` to `failMint`, which keeps the reserved frame).
+
+### Better Interface review of this round
+
+Coverage: the six domains on the changed source (`site/notes.mjs`, `site/style.css`, `site/mint-picture.mjs`, `site/home.mjs`, `site/live.mjs`), plus the rendered checks above.
+
+- Accessibility: `site/style.css` (360 px block after `.note .bar`): the "all N notes" focus outline now has its right-hand 4 px at 1280. The footer status (`#hl-state`, `role="status"`) is filled whenever the state differs from what it shows.
+- Layout: rows on screen never move when an answer arrives. Only a panel the visitor opens or switches is drawn with new answers (`site/notes.mjs` `local()`, `markFresh()`). A picture whose metadata fails keeps its frame (`site/mint-picture.mjs` `failMint`).
+- Writing, typography, colors: no new words beyond the brief's and the script's own line. No new sizes or colors.
+- UI: still no way to reveal a hidden note.
+
+Remaining limitations: the uppercase side-box titles (pre-existing), and no real wallet extension (none needed for these findings).

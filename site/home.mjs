@@ -2,7 +2,7 @@
 // Read-only. No wallet, no balances, no prices, no transactions.
 // All chain text is written with text nodes, never as HTML.
 
-import { mintImageSrc, fillMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
+import { mintImageSrc, fillMint, failMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle, isPlumbing, pictureCandidates } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
 export { looksLikeEnsName };
@@ -622,6 +622,7 @@ export function mintPicture(doc, ev, apps, media, ctx = {}) {
   if (ctx.picturesOnly) fig.setAttribute('hidden', '');
   if (loader && typeof loader.watch === 'function') {
     loader.watch(fig, app, id, (got) => {
+      if (got && got.failed === true) { if (!ctx.picturesOnly) failMint(fig, { label, app }); return; }
       if (ctx.picturesOnly) {
         if (got && typeof got === 'object' && got.src) { fig.removeAttribute('hidden'); fillMint(fig, got, { app, label }); }
         if (got && typeof got === 'object' && typeof ctx.onMedia === 'function') ctx.onMedia(key, got);
@@ -1984,8 +1985,11 @@ export async function start(root, win = globalThis) {
         const mod = await loadLive();
         if (!mod || typeof mod.mintMedia !== 'function') return null;
         const f = typeof mod.timedFetch === 'function' ? mod.timedFetch(win.fetch?.bind(win) || globalThis.fetch, 20000) : undefined;
-        const got = await mod.mintMedia(app, id, { fetch: f });
+        let failed = false;
+        const got = await mod.mintMedia(app, id, { fetch: f, onFail: () => { failed = true; } });
         const key = `mint:${String(app).toLowerCase()}:${id}`;
+        // a read that failed is not cached as "no picture": the row keeps its frame now and the next visit reads again
+        if (!got && failed) return { failed: true };
         if (got && typeof got === 'object') state.media[key] = got.src ? got : { ...got, resolved: true };
         else if (state.media[key] && typeof state.media[key] === 'object') state.media[key] = { ...state.media[key], resolved: true };
         else state.media[key] = { src: null, text: null, resolved: true };

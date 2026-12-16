@@ -293,8 +293,12 @@ async function readTokenUri(rpcUrl, fetchImpl, contract, tokenId) {
   return null;
 }
 
-/** One mint's picture: {src, text, remote, lazy} or null. Never throws. */
-export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl } = {}) {
+/**
+ * One mint's picture: {src, text, remote, lazy} or null. Never throws. `onFail` is called when the null is a failed
+ * read (the metadata or the token's address did not answer), not a token without a picture: its row keeps its frame.
+ */
+export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl, onFail = null } = {}) {
+  const fail = () => { try { onFail?.(); } catch { /* the caller's */ } return null; };
   try {
     const uri = await readTokenUri(rpcUrl, fetchImpl, app, tokenId);
     if (!uri) return null;
@@ -328,7 +332,7 @@ export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl }
           try { res = await fetchImpl(u, { headers: { accept: 'application/json,image/*' } }); } catch { res = null; }
           if (res && res.ok) break;
         }
-        if (!res || !res.ok) return null;
+        if (!res || !res.ok) return fail();
         const type = String((res.headers && res.headers.get && res.headers.get('content-type')) || '').toLowerCase();
         if (type.startsWith('image/')) {
           out = { src: url, text: '' };
@@ -349,7 +353,7 @@ export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl }
     if (out.video && out.src) media.video = out.video;
     return media;
   } catch {
-    return null;
+    return fail();
   }
 }
 

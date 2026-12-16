@@ -54,12 +54,30 @@ export async function pinnedScript({ root = ROOT, get = fetch } = {}) {
     console.log(`hidelists: download failed (${e.message}); using the pinned copy in site/hidelists.js`);
     buf = kept;
   }
-  checkPinned(buf);
+  try { checkPinned(buf); } catch (e) {
+    // a downloaded file that is not the pinned one: the README says so (what was fetched), the build stops, and the
+    // copy in site/ is left as it was
+    if (fromNet) await recordPin(root, `The file fetched for the last build did not match the pin: it had sha-256 ${sha256(buf)} (${buf.length.toLocaleString('en-US')} bytes), so the build stopped and that file was not shipped.`);
+    throw e;
+  }
+  if (fromNet) await recordPin(root, 'The file fetched for this build matched the pin.');
   if (fromNet) {
     const kept = await readFile(file).catch(() => null);
     if (!kept || !kept.equals(buf)) await writeFile(file, buf);
   }
   return buf;
+}
+
+/** The README's one sentence on the last download of the pinned script ("The file fetched for … build …."). */
+export async function recordPin(root, sentence) {
+  const file = path.join(root, 'README.md');
+  const md = await readFile(file, 'utf8').catch(() => null);
+  if (md == null) return false;
+  const re = /The file fetched for (?:this|the last) build [^\n]*?(?:matched the pin\.|was not shipped\.)/;
+  if (!re.test(md)) return false;
+  const nu = md.replace(re, sentence);
+  if (nu !== md) await writeFile(file, nu);
+  return true;
 }
 
 /** Runs the pinned script in a sandbox with the browser's fetch, crypto and timers; returns its `hidelists` API. */

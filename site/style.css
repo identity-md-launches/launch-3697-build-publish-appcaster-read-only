@@ -975,6 +975,15 @@ dialog.picture img { min-width: min(80vw, 480px); }
   .note .bar > .bar-gap { flex: 1 1 auto; min-width: 0; }
   .note .bar > .all-notes-wrap { flex: 1 1 0; min-width: 32px; }
 }
+/* "all N notes" takes the width of its label (not an equal share with the empty spacer), so the 4 px focus room is on
+   its right too; a label longer than the room left still shrinks and scrolls. The note row's bar stays one line. */
+@media (min-width: 360px) {
+  .bar .all-notes-wrap, .note .bar > .all-notes-wrap { flex: 0 1 auto; }
+  .item.note-item > .bar { flex-wrap: nowrap; }
+  .item.note-item > .bar > * { flex-shrink: 0; }
+  .item.note-item > .bar > .bar-gap { flex: 1 1 auto; min-width: 0; }
+  .item.note-item > .bar > .all-notes-wrap { flex: 0 1 auto; min-width: 48px; }
+}
 @media (max-width: 600px) { .note-replies .note-replies { padding-left: 0; border-left: 0; } }
 
 /* ---------- polish pass (15 dec): one row skeleton, a tidy top, small things ---------- */
