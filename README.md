@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26639138, 2026-12-15 23:57 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26639265, 2026-12-16 00:22 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -176,3 +176,13 @@ Notes that a public hide list marks as hidden are not shown. Nothing changes onc
 Checks for this pass are in [docs/validation.md](docs/validation.md#hide-lists-pass-16-dec), and for the review round after it in [docs/validation.md](docs/validation.md#hide-lists-review-round-16-dec).
 
 Not done here: the job page's "Hosted" row and the live address at appcaster.imd.site come from the publisher after this job. Nothing was published from this machine.
+
+## Hide lists review round 2 (16 dec)
+
+- **Feed filter change** (`NOTES.leave`, `site/notes.mjs`): a change of filter or page on the same route (`#/?filter=notes`) is an explicit redraw. Settled answers apply before the list is drawn again, so a newly hidden note no longer comes back. Rows on screen still stay while answers arrive.
+- **Failed refresh** (`refreshLists()` → `unreadable()`): when the fresh copy of `./hidelists.js` cannot load, the lists count as unreadable. The footer says "hide lists could not be read", and every hidden note is queued to show from the next explicit draw (`data-fallback="show"`). Notes that arrive meanwhile show. The retry runs a minute later.
+- **Refresh age** (`checkAll()`): the ten-minute age is set once, when a checker instance finishes its first list read. Checking newer notes with the same instance no longer pushes the refresh back.
+- **Reply threads** (`noteItem` `tail()`): an open reply thread has its own `hidelists.line()` line for its hidden replies, between its replies and its reply box. It closes with the thread.
+- **Malformed metadata** (`mintMedia`, `site/live.mjs`): a response marked as JSON that cannot be parsed is a failed read, so the picture keeps its square (`failMint`). Valid metadata without a picture is still a text card.
+
+Checks run: `npm run typecheck`, `npm test` (235 pass), `npm run build` (2,745 files, pinned script ok), Chromium at 390 and 1280 px, and the design probe (15 of 16; `casing` as before). Details are in [docs/validation.md](docs/validation.md#hide-lists-review-round-2-16-dec).

@@ -298,3 +298,29 @@ Coverage: the six domains on the changed source (`site/notes.mjs`, `site/style.c
 - UI: still no way to reveal a hidden note.
 
 Remaining limitations: the uppercase side-box titles (pre-existing), and no real wallet extension (none needed for these findings).
+
+## Hide lists review round 2 (16 dec)
+
+Three high findings and two advisory ones. Each was reproduced first as a failing test on the previous source (`tests/hide-lists-revision.test.mjs`, 4 tests, and one new test in `tests/live.test.mjs`). All five failed on the previous `site/notes.mjs` and `site/live.mjs` and pass on this source. Commands run on this machine after the last source change:
+
+- `npm ci`: ok. `npm run typecheck` (`tsc --noEmit`): no errors.
+- `npm test`: 235 tests, 235 pass, 0 fail.
+- `npm run build`: ok. Chain read to block 26639265 (2026-12-16 00:22 UTC, 0 new events). `hidelists: pinned script ok (2fadb02b0474…)`; lists general and trial; 1 hidden note. 2745 files in dist.
+- Browser checks (`test/scratch/browser.mjs`, Playwright with Chromium headless shell installed in a temp directory; `dist/` served through request routing; real list reads) at 390×844 and 1280×844, no wallet:
+  - Feed: the footer is empty after the read; no horizontal overflow. "notes" filter: 3 note rows, the trial note not drawn, no hide line in the feed. notes → onchain → notes: still 3 rows.
+  - Sidenotes → notes tab: "notes · 2", "1 note hidden: spam", the trial note not drawn; no overflow.
+  - Finding fb5916fe, run as the reviewer did: the browser clock is installed, the first `./hidelists.js` and the lists are read, the clock moves 11 minutes, and only the second `./hidelists.js` request is blocked. After navigating to Sidenotes → notes: 2 script requests, the footer reads "· hide lists could not be read", the tab reads "notes · 3", the trial note is drawn, and there is no hide line. Before the fix the same steps left "notes · 2", the line and an empty footer.
+  - Console: three 404s, all from outside IPFS gateway lookups (`imd-ipfs.xyz/…/home.json`, `owners.json`, a manifest) that fall back as before. No page errors.
+- Design probe (`taste.mjs --out test/scratch/taste`): 15 of 16 pass. `casing` fails on the same pre-existing uppercase side-box titles. The first screen is unchanged.
+
+Not run in a browser: the filter-change case with the lists delayed 2.2 s and a modified trial report, and the minute-nine new note. Both need a re-signed list report (manifest sha-256), so they are covered by the unit tests, which drive the same code paths with a stand-in checker. The malformed-metadata frame is also covered by a unit test only (`mintMedia` → `onFail` → `failMint`).
+
+### Better Interface review of this round
+
+Coverage: the six domains on the changed source (`site/notes.mjs`, `site/live.mjs`).
+
+- Layout: a feed filter change is an explicit redraw, so settled answers apply then. Rows already on screen still stay while answers arrive (`site/notes.mjs` `NOTES.leave`). A malformed JSON metadata response keeps the picture's reserved square (`site/live.mjs` `mintMedia`).
+- Writing: the line under an open reply thread is the script's own `hidelists.line()` text. There are no new words.
+- Accessibility, typography, colors and UI: no new elements besides the existing `.hl-line` paragraph, and no new sizes or colors.
+
+Remaining limitations: the same as the last round.

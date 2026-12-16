@@ -279,3 +279,19 @@ test('a chunk the RPC refuses as "invalid argument" is halved and read again; ot
   const stuck = async () => { throw new Error('eth_getLogs: invalid argument 0'); };
   await assert.rejects(readEventsChunked(stuck, { fromBlock: 1, toBlock: 1000, minChunk: 100 }), /invalid argument/);
 });
+
+test('metadata marked as JSON that cannot be parsed is a failed read: the caller keeps the picture frame', async () => {
+  const w = world({
+    tokenUris: { 104: 'https://meta.example/104', 105: 'https://meta.example/105' },
+    http: {
+      'https://meta.example/104': () => json('{"image": ', 200, 'application/json'),
+      'https://meta.example/105': () => json({ name: 'No picture' }),
+    },
+  });
+  let failed = 0;
+  assert.equal(await mintMedia(NFT, '104', { fetch: w.fetch, onFail: () => { failed++; } }), null);
+  assert.equal(failed, 1, 'onFail: the row keeps its reserved square (failMint)');
+  // valid metadata without an image is still a text card, not a failure
+  assert.deepEqual(await mintMedia(NFT, '105', { fetch: w.fetch, onFail: () => { failed++; } }), { src: null, text: 'No picture', remote: false, lazy: true });
+  assert.equal(failed, 1);
+});

@@ -165,7 +165,7 @@ const notesNow = () => (CUT == null ? store.notes : store.notes.filter(seen));
 // notes out; the script reads the lists again in the background. A note this visitor posted shows at once.
 export const HL_LISTS = ['b9c08bf8-dc01-4140-b2ce-554b816e095a', '88b52f3c-9b7d-4310-acd2-7534595882dc'];
 export const noteRef = (id) => `eip155:1:${SIDENOTES}/${lc(id)}`;
-const HL = { answers: new Map(), later: new Map(), asked: new Set(), builtHidden: new Map(), state: 'built', timer: null, wait: 1000, noScript: false, readAt: 0, refreshing: null, keep: 10 * 60 * 1000 };
+const HL = { answers: new Map(), later: new Map(), asked: new Set(), builtHidden: new Map(), state: 'built', timer: null, wait: 1000, noScript: false, readAt: 0, readApi: null, unread: false, refreshing: null, keep: 10 * 60 * 1000 };
 /** The note ids the lists hide, with their reasons (what is in force now). */
 export const HIDE_LIST = new Map();
 const SHOW = Object.freeze({ action: 'show', reason: '' });
@@ -223,6 +223,8 @@ function askLists() {
   if (!fresh.length) return;
   const api = hlApi();
   if (!api) { noScript(fresh); return; }
+  // the last read of the lists failed: a new note shows (data-fallback="show") until a read succeeds and asks it again
+  if (HL.unread) { for (const n of fresh) { HL.asked.add(n.id); if (!HL.answers.has(n.id)) setAnswer(n.id, SHOW); } store.version++; memo.clear(); return; }
   // a note the build already knows a list hides stays out while the script reads (no flash of it)
   for (const n of fresh) if (!HL.answers.has(n.id) && HL.builtHidden.has(n.id)) setAnswer(n.id, { action: 'hide', reason: HL.builtHidden.get(n.id) });
   // the lists are read in the background, after the first rows are drawn
@@ -240,7 +242,9 @@ function checkAll(api, batch) {
   return Promise.all(batch.map((n) => Promise.resolve().then(() => api.check(noteRef(n.id), n.author, n.block)).then((a) => decide(n.id, a), () => decide(n.id, SHOW))))
     .then((got) => {
       let unread = false; try { unread = /skipped/.test(String(api.line([]) || '')); } catch { unread = true; }
-      HL.state = unread ? 'unreadable' : 'read'; HL.readAt = Date.now();
+      HL.state = unread ? 'unreadable' : 'read';
+      // the lists' age is the age of this instance's first read; asking it about newer notes does not make them younger
+      if (api !== HL.readApi) { HL.readApi = api; HL.readAt = Date.now(); }
       sayLists();
       if (got.some(Boolean)) changed(); else if (settleLater() || HL.later.size) changed();
     });
@@ -260,16 +264,26 @@ export function refreshLists(force = false) {
   for (const a of ['data-lists', 'data-show', 'data-fallback']) s.setAttribute(a, tag?.getAttribute?.(a) || { 'data-lists': HL_LISTS.join(','), 'data-show': 'all', 'data-fallback': 'show' }[a]);
   HL.refreshing = new Promise((done) => {
     const end = () => { s.remove?.(); HL.refreshing = null; done(); };
+    const prev = hlApi();
     s.addEventListener('load', () => {
       const api = hlApi();
-      if (!api) { end(); return; }
+      if (!api || api === prev) { unreadable(); end(); return; }
+      HL.unread = false;
       checkAll(api, store.notes.filter((n) => n.kind === 0 && HL.asked.has(n.id))).finally(end);
     });
-    // the copy could not load again: the answers read before stay, and the next tick tries again
-    s.addEventListener('error', () => { HL.readAt = Date.now() - HL.keep + 60000; end(); });
+    // the copy could not load again: the lists cannot be read now. Notes show (data-fallback="show") from the next
+    // explicit draw on, the footer says so, and the next tick tries again in a minute
+    s.addEventListener('error', () => { unreadable(); end(); });
   });
   doc.head.appendChild(s);
   return HL.refreshing;
+}
+/** A read again failed: every hidden note is queued to show (it waits for the next explicit draw), the footer warns, retry in a minute. */
+function unreadable() {
+  HL.readAt = Date.now() - HL.keep + 60000;
+  HL.unread = true; HL.state = 'unreadable'; sayLists();
+  for (const [id, a] of HL.answers) if (a.action === 'hide') HL.later.set(id, SHOW);
+  if (HL.later.size) changed();
 }
 const drawnIn = (doc, x) => Boolean(doc.querySelector(`[data-note="${x}"],[data-key="note:${x}"]`));
 function onScreenAny() { const doc = WIN.document; return Boolean(doc?.querySelector?.('[data-note],[data-key^="note:"]')); }
@@ -715,7 +729,10 @@ function noteItem(doc, n, subject, kidsOf, tkey, onLabel, self = null, onAll = n
   let talk = null;
   const tail = () => {
     const kids = isReplying(tkey, n.id) ? kidsOf(rkey) : [];
-    return [kids.length ? h(doc, 'ol', { class: 'note-replies', 'data-tail': '' }, ...kids) : null,
+    // the open reply thread's own hidden notes: the script's line right under its replies, closing with them
+    const line = isReplying(tkey, n.id) ? hlLine(doc, hiddenIn((x) => answers(x, n.id))) : null;
+    line?.setAttribute?.('data-tail', '');
+    return [kids.length ? h(doc, 'ol', { class: 'note-replies', 'data-tail': '' }, ...kids) : null, line,
       to && isReplying(tkey, n.id) ? postBox(doc, to, { parent: n, label: `reply to ${who}`, key: replyKey(n.id, rkey), onEscape: closeReply, owner: rkey }) : null].filter(Boolean);
   };
   const retail = () => {
@@ -1139,9 +1156,15 @@ export function install(win = globalThis, { built = 'file' } = {}) {
   // opened threads, boxes and messages belong to their page: a new page starts with all of them closed
   const pageOf = () => String(win.location?.hash || '').split('?')[0].replace(/^#?\/?/, '');
   let page = pageOf();
+  let addr = String(win.location?.hash || '');
   // called by home.mjs first thing on every hashchange, before the new page is drawn
   NOTES.leave = () => {
-    const now = pageOf(); if (now === page) return; page = now;
+    const full = String(win.location?.hash || ''); const moved = full !== addr; addr = full;
+    const now = pageOf();
+    // the same page with another filter ("#/?filter=notes"): the list is drawn again on purpose, so every settled
+    // answer applies to it (a note a list newly hides is left out); its open threads stay as they are
+    if (now === page) { if (moved) { settleLater(true); refreshLists(); } return; }
+    page = now;
     settleLater(true); // a note a list newly hides (or shows again) is left out (or drawn) on the next page
     refreshLists(); // lists read more than ten minutes ago are read again in the background
     OPEN.clear(); VIEW.clear(); REPLYING.clear(); SHOWN.clear();

@@ -343,6 +343,8 @@ export async function mintMedia(app, tokenId, { rpcUrl = RPC, fetch: fetchImpl, 
           j = parseJsonLoose(body.trim());
           if (j) out = fromMetadata(j);
           else if (/^\s*<svg[\s>]/i.test(body)) out = { src: url, text: svgText(body) };
+          // metadata marked as JSON that cannot be parsed is a failed read, not a token without a picture: the frame stays
+          else if (/json/.test(type)) return fail();
           else if (type.startsWith('text/plain')) out = { src: null, text: cleanText(body) };
         }
       }
