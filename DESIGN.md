@@ -93,3 +93,10 @@ Taken from `site/style.css` (section "fix pass (15 dec)") and `rowBarOf` / `actI
 - **Rows**: the same control sits on its own line above the box (`.thread-box > .about-row`), offering the thing and "the swarm job that made it".
 - **Sent row**: a note row (`.note-item`) with "sent · view transaction" in its status line, its reply and like buttons disabled until the block.
 - **Responsive**: at 680 px and under, `.compose-to` and `.compose-go` each take a full line: the chooser and destination on one line, the counter and "post" (spread apart) on the next.
+
+## About chooser details (16 dec fix pass)
+
+- The top box's button names the pick: "about: {name} ▾", at most `min(100%, 26ch)` wide (`.about-top .about-btn`). The label (`.about-lab`) is `nowrap` with `text-overflow: ellipsis`, and the full name stays in `.compose-where-t` ("posting on {name} ×"). With nothing picked it reads "about… ▾".
+- The search field (`.about-q`) is 14 px mono (`--fs-s`), or 16 px (`--fs-m`) under 720 px wide so a phone does not zoom. It has `autocorrect`, `autocapitalize` and `spellcheck` off.
+- Options are drawn once per distinct answer list; a repeated search with the same targets keeps the same buttons, and one click listener on the list handles them.
+- Feed pictures: one row per picture shows it large (`.pic`), and only a row that draws it; the others show the 64 px `.pic-thumb` (`.has-thumb`). The choice is kept for the visit, so redraws do not swap sizes.

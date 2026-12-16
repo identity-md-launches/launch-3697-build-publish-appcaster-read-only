@@ -353,3 +353,16 @@ Better Interface review of the changed parts:
 - UI: one chooser control, as before. The destination cannot change while the wallet is asked.
 
 Not performed: the hide-list refresh after ten minutes, in a browser, for the Escape → Activity and own-post findings. These are covered by unit tests and by code reading.
+
+## Fix pass (16 dec): Better Interface review
+
+Coverage: the six domains were checked against the changed code (site/notes.mjs `aboutControl`, the compose box and the row chooser; site/feed.mjs `placePictures`; the site/home.mjs first-draw window; site/style.css `.about-q` and `.about-top .about-btn`), in Chromium at 1280 and 390 px.
+
+- Accessibility: after a keyboard or pointer pick in a row chooser, focus goes to the new text box instead of a detached option (site/notes.mjs, `onPick` in `rowBarNow`); fixed. Options stay real buttons with `aria-pressed`, and the list's keyboard handling is unchanged.
+- Layout: a long pick name could have widened the top button. It is capped at 26ch with an ellipsis (site/style.css `.about-top .about-btn`). Checked: the button stays inside the page at 390 and 1280. The row under the pointer keeps its place when rows merge in the first 3 s.
+- Writing: "about: {name} ▾" uses the same words as the row chooser, and no other wording changed.
+- Typography: the search field is 16 px (`--fs-m`) under 720 px, so iOS does not zoom, and 14 px (`--fs-s`) above. No new sizes; the probe reports 6.
+- Colors: unchanged; the probe's contrast check passes.
+- UI: one large picture per picture, on a row that draws it; modes are stable across redraws.
+
+Remaining: the probe's casing failure on the pre-existing uppercase side-box headings, left as is because this brief allows no layout changes. WebKit and wallet runs were not performed (see README).

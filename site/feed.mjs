@@ -454,22 +454,48 @@ export function picKeyOf(g, media) {
   // the image address the tokenURI names (m.img), so a cached .webp and the live address are one picture
   return m && typeof m === 'object' && (typeof m.img === 'string' && m.img ? canonImg(m.img) : typeof m.src === 'string' && m.src ? canonImg(m.src) : null) || null;
 }
-export function placePictures(page, all, media) {
+/**
+ * Whether a row really draws its picture when it is given the large one: a site or swarm work row with its picture, a
+ * row with a minted token, or a swarm delivery whose result picture is known. Only such a row is given it large.
+ */
+export function drawsPicture(g) {
+  if (!g) return false;
+  if (g.kind === 'swarmrow') return Boolean(g.thumb);
+  if (g.kind !== 'tx' || !g.said) return false;
+  if ((g.mints || []).some((x) => mintId(x) != null)) return true;
+  return g.who === 'swarm' && Boolean(resultPic(g.tx));
+}
+/**
+ * memo (optional, one per list kept for the visit): which row was given each picture large, so a row's picture mode
+ * is the same on the first draw and every later draw (a filter, "show more" or a live read redraws the list). A
+ * picture first given large stays on that row while it is on the page; any other row about it shows the thumbnail.
+ */
+export function placePictures(page, all, media, memo = null) {
   const keys = new Map();
   const key = (g) => { if (!keys.has(g)) keys.set(g, picKeyOf(g, media)); return keys.get(g); };
+  const swarm = (g) => g.who === 'swarm' || g.kind === 'swarmrow';
   const maker = new Map();
+  const silent = new Set(); // pictures whose swarm row draws none: the newest row about it keeps it large
   for (const g of all || []) {
     const k = key(g); if (!k) continue;
+    if (!drawsPicture(g)) { if (swarm(g)) silent.add(k); continue; }
     const c = maker.get(k);
     // the swarm's row wins; otherwise the oldest row that shows it (the feed is newest first)
-    if (!c || !(c.who === 'swarm' || c.kind === 'swarmrow')) maker.set(k, g);
+    if (!c || !swarm(c)) maker.set(k, g);
   }
-  const onPage = new Set(page);
+  const onPage = new Map((page || []).map((g) => [groupKey(g), g]));
   const big = new Map();
   for (const g of page || []) {
-    const k = key(g); if (!k) continue;
+    const k = key(g); if (!k || big.has(k)) continue;
+    const was = memo?.get(k);
+    if (was && onPage.has(was)) { big.set(k, onPage.get(was)); continue; }
     const c = maker.get(k);
-    if (c && onPage.has(c)) big.set(k, c); else if (!big.has(k)) big.set(k, g);
+    const pick = c && onPage.has(groupKey(c)) && !(silent.has(k) && !swarm(c)) ? onPage.get(groupKey(c))
+      : (page || []).find((x) => key(x) === k && drawsPicture(x)) || null;
+    if (!pick) continue;
+    big.set(k, pick);
+    // remembered once, when the row given it is on the page; a filtered page that leaves that row out does not move it
+    if (memo && !was) memo.set(k, groupKey(pick));
   }
   for (const g of page || []) { const k = key(g); g.picMode = !k ? null : big.get(k) === g ? 'big' : 'thumb'; }
   return page;

@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26639521, 2026-12-16 01:13 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26646062, 2026-12-16 23:05 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -209,3 +209,28 @@ Data: the build read the chain again, but only the header block number changed a
 Checks run (final export): `npm run typecheck` (clean), `npm test` (245 pass, 0 fail), `npm run build` (2,745 files, pinned `hidelists.js` sha-256 2fadb02b…9531 unchanged). Chromium headless shell, with Playwright installed outside the repository, ran 35 checks at 1280 and 390 px, with and without a stub wallet, and all passed. The design probe passed 15 of 16 checks: **casing** fails on the existing 1440 px side boxes, as before. Details are in [docs/validation.md](docs/validation.md#note-box-review-round-16-dec).
 
 Not checked in a browser: the 11-minute hide-list refresh behind the Escape and own-post findings. These are covered by unit tests and by the shared code path. Nothing was published from this machine; the "Hosted" row and the live address come from the publisher.
+
+## Fix pass (16 dec): phone pick, button label, row draft, picture modes, first draw
+
+Six points, nothing else changed (no layout, wording or data rules beyond these).
+
+1. **A pick in the top box is kept on a phone.** `aboutControl` (site/notes.mjs) has one click listener on the list that reads the tapped option's `data-target` (event delegation). `fill()` leaves the buttons alone when the answers are the same targets in the same order, and only updates their words if those changed. A phone's blur, which commits the keyboard's pending word and fires `input`, no longer replaces the button before its click arrives. The search field has `autocorrect="off" autocapitalize="off" spellcheck="false"` and is 16 px under 720 px wide, so iOS does not zoom (`.about-q` in site/style.css). The row chooser uses the same control and gets the same fix.
+2. **The top button shows the pick.** After a pick it reads "about: {name} ▾". A long name ends in "…" inside the button (at most 26ch wide), and the full name stays in "posting on {name} ×". It goes back to "about… ▾" when cleared.
+3. **Switching a row's target keeps the draft.** The typed words move to the newly chosen target's box, and focus goes into that text box. This also closes the last review's finding at site/notes.mjs:1086, where a keyboard pick dropped focus to the page.
+4. **Picture modes stay put.** `placePictures` (site/feed.mjs) gives the large picture only to a row that really draws it (`drawsPicture`). When the swarm's row draws none, the newest row about the picture keeps it large. The feed keeps a per-visit memo of which row showed each picture large, so a filter, "show more" or a live read never moves it. Cause found in Chromium: the swarm's result picture for door 15 is read live after the first draw. On the next redraw the swarm's row "won" the picture, while the row that had drawn it large dropped to a 64 px thumbnail.
+5. **A reload shows the newest rows at once.** Rows known at the first draw, and rows read in the first 3 s (`SETTLE_MS`), are accepted straight into the feed in time order, with no bar. The window closes early at the first wheel, touch move, scroll key, press, click or page change; scroll events are not counted, because a reload's scroll restore fires them. Known rows are merged before the first paint. Rows read later in the window are merged in one redraw, and the row under the pointer is put back at its place on screen. After the window, "N new · show" works as before.
+6. **Kept.** The note box, posts, both choosers and the hide lists are unchanged. `./hidelists.js` was not downloaded again; dist/hidelists.js and site/hidelists.js both have sha-256 2fadb02b047446ebe428879491d3c6fbd58869b74afd5212a8874b0d48329531. The wallet rules are unchanged: it is asked only on post, reply, like or hide, for a transaction to the sidenotes contract with no ether. There is no connect button, no approval and no message signing.
+
+### Checks run (16 dec, after the last source change)
+
+- `npm run build`: passed in 3 m 34 s. It read the chain to block 26646062 (2026-12-16 23:05 UTC); split gave 67,247 events and 3,784 wallets in 256 group files; 2,745 files in dist (limit 4,000).
+- `npm run typecheck` (`tsc --noEmit`): passed, no errors.
+- `npm test`: 253 passed, 0 failed. This includes the new tests/fix-seven.test.mjs: picture modes across a redraw that learns the swarm result; a swarm row that draws no picture; saved rows 23 h old plus 10 newer rows known at first draw (all 60 join, the newest of the 10 is first, nothing waits behind the bar); and source checks for points 1–3.
+- `tests/browser/fix-seven.check.mjs` on the served `dist/`, in Chromium headless shell (Playwright installed under `$TMPDIR`, missing system libraries unpacked there), 1280×900 and 390×900, no wallet: 19 of 19 passed. It covers: no "N new · show" at 0, 1 and 2.5 s; door 15 picture modes the same before and after "with pictures" → "everything"; field attributes, and 16 px at 390; an `input` event dispatched between `pointerdown` and `click` on "IMD Christmas Tree V3" still picks it ("posting on IMD Christmas Tree V3", button "about: IMD Christmas Tree V3"); the button stays inside the page; × restores "about…"; on "the swarm painted door 15", switching from the swarm job to door 15 keeps "kept words" with focus in the box; no page errors.
+- Design probe `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste`: render, layout, targets, contrast, tracking, eyebrows, type-sizes (6), type-faces, glyphs, slogans, repetition, copy-budget, chrome, motion and share all pass. Casing fails on the side boxes' uppercase headings ("most active this week", "new apps", "new sites"). Those were there before this pass and are left as they are, because this brief allows no layout changes.
+
+### Not done or not checked
+
+- WebKit was not run: Playwright's WebKit build needs GTK 4 and other system libraries this machine lacks. The iPhone case is checked by dispatching the same event order in Chromium, not on a real iPhone.
+- With a stub wallet (`window.ethereum`, no real transaction), `tests/browser/review-six.check.mjs` passed 14 of 14 at 1280 and 390. These steps of `tests/browser/note-box.check.mjs` failed on this export: "a site can be found by name", "after choosing the job, the label names it", "after the chooser changed, it writes to the job", "box is the cards' width" (390, 366 vs 366), and console errors from the browser's direct reads of rpc.mevblocker.io (CORS). The same steps fail in the same way on the previous export (HEAD's dist, run the same way), so they are not caused by this pass. The check's fixed rows and site names no longer match the current data, and the RPC errors depend on this machine. Its other 55 steps passed, including "the wallet is asked only for posts (no signing, no approvals)".
+- Hosting is done by the publisher after this job; this job does not publish, so the "Hosted" row and the live site at appcaster.imd.site could not be checked here.

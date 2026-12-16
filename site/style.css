@@ -1094,12 +1094,16 @@ a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, 
 .about { position: relative; display: inline-flex; min-width: 0; max-width: 100%; flex: none; }
 .about-btn { display: inline-flex; align-items: center; height: 32px; min-width: 0; max-width: 100%; padding: 0 10px; margin: 0; border: 1px solid var(--ink);
   background: var(--paper); color: var(--ink); font: 13px/1 var(--mono); white-space: nowrap; cursor: pointer; box-sizing: border-box; }
-.about-lab { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.about-lab { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the top box's button names the pick ("about: {name} ▾"): a long name ends in "…" inside the button */
+.about-top .about-btn { max-width: min(100%, 26ch); }
 .about-btn:hover, .about-btn[aria-expanded="true"] { background: var(--ink); color: var(--paper); }
 .about-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 25; width: max-content; min-width: 240px; max-width: min(360px, calc(100vw - 24px));
   padding: 8px; background: var(--paper); border: 1px solid var(--ink); box-shadow: 0 6px 16px rgb(0 0 0 / .2); }
 .about-pop[hidden] { display: none; }
 .about-q { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--ink); font: var(--fs-s)/1.2 var(--mono); color: var(--ink); background: var(--paper); box-sizing: border-box; }
+/* a phone zooms the page into a field under 16 px: the chooser's search field is 16 px there */
+@media (max-width: 719px) { .about-q { font-size: var(--fs-m); } }
 .about-hint { margin: 8px 0 0; font: var(--fs-xs)/1.4 var(--mono); color: var(--mute); }
 .about-hint:empty { display: none; }
 .about-list { list-style: none; margin: 4px 0 0; padding: 0; }

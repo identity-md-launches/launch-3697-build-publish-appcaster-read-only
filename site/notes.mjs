@@ -1083,7 +1083,19 @@ function rowBarNow(doc, li, it, apps, subject) {
     const chooser = ch.thing && ch.job ? aboutControl(doc, {
       label: `about: ${pick === ch.job ? 'the swarm job' : shortThing(ch.thing)}`, focusKey: `${key}:about`, cls: 'about-row',
       options: [[ch.thing, shortThing(ch.thing)], [ch.job, 'the swarm job that made it']], current: pick,
-      onPick: (t) => { if (t === ch.job) CHOICE.set(key, 'job'); else CHOICE.delete(key); VIEW.delete(key); local(li); },
+      onPick: (t) => {
+        // the words typed so far go with the switch to the newly chosen target's box, and focus goes into that box
+        const boxes = () => Array.from(li.querySelectorAll?.('.thread-box > form.note-box') || []);
+        const box0 = boxes().find((f) => String(f.getAttribute('data-box') || '').startsWith(`box:${key}:`));
+        const typed = box0?.querySelector?.('textarea')?.value || '';
+        const old = box0?.getAttribute?.('data-box') || null;
+        if (t === ch.job) CHOICE.set(key, 'job'); else CHOICE.delete(key); VIEW.delete(key);
+        const to = writeTarget(t); const nk = to ? `box:${key}:${to}` : null;
+        if (typed.trim() && nk && nk !== old && !BUSY.has(old)) { DRAFTS.set(nk, typed); if (old) DRAFTS.delete(old); }
+        local(li);
+        const ta = nk ? boxes().find((f) => f.getAttribute('data-box') === nk)?.querySelector?.('textarea') : null;
+        (ta || li.querySelector?.(`[data-focus="${key}:about"]`))?.focus?.({ preventScroll: true });
+      },
     }) : null;
     li.appendChild(threadInPlace(doc, pick, key, { onEscape: close, chooser }));
   }
@@ -1263,23 +1275,42 @@ export function aboutControl(doc, { label, options = [], current = null, search 
   const pop = h(doc, 'div', { class: 'about-pop', id, hidden: '' });
   const wrap = h(doc, 'span', { class: `about ${cls}`.trim() }, btn, pop);
   const list = h(doc, 'ul', { class: 'about-list', role: 'list' });
-  const field = search ? h(doc, 'input', { type: 'search', class: 'about-q', 'aria-label': 'search apps and sites by name', placeholder: 'app or site name', autocomplete: 'off' }) : null;
+  // no autocorrect or capitals on a phone (a pending word committed on blur would search again), and 16 px in style.css
+  const field = search ? h(doc, 'input', { type: 'search', class: 'about-q', 'aria-label': 'search apps and sites by name', placeholder: 'app or site name', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false' }) : null;
   const hint = search ? h(doc, 'p', { class: 'about-hint', 'aria-live': 'polite' }) : null;
+  // the answers drawn now, by target: one click listener on the list reads the tapped option's data-target
+  let shown = null; const byTarget = new Map();
   const fill = () => {
     const rows = search ? search(field.value) : options;
-    // results can arrive while an option has focus (the sites list loads): keep focus on the same target, else the field
-    const had = list.contains(doc.activeElement) ? doc.activeElement.getAttribute('data-target') : null;
-    list.replaceChildren(...rows.map(([t, words, name]) => {
-      const b = h(doc, 'button', { type: 'button', class: 'about-opt', 'aria-pressed': String(t === current), 'data-target': t }, words);
-      b.addEventListener('click', () => { close(false); onPick(t, words, name || words); });
-      return h(doc, 'li', null, b);
-    }));
-    if (had != null && !pop.hidden) {
-      const again = Array.from(list.querySelectorAll('button')).find((b) => b.getAttribute('data-target') === had);
-      (again || field || btn).focus({ preventScroll: true });
+    byTarget.clear(); for (const r of rows) byTarget.set(r[0], r);
+    // the same targets in the same order: the buttons stay (on a phone, tapping an option blurs the field, which can
+    // fire "input" between the touch and its click; a replaced button would never get the click)
+    const same = shown != null && rows.length === shown.length && rows.every((r, i) => r[0] === shown[i]);
+    if (same) {
+      const bs = Array.from(list.querySelectorAll('button'));
+      rows.forEach(([, words], i) => { if (bs[i] && bs[i].textContent !== words) bs[i].textContent = words; });
+    } else {
+      // results can arrive while an option has focus (the sites list loads): keep focus on the same target, else the field
+      const had = list.contains(doc.activeElement) ? doc.activeElement.getAttribute('data-target') : null;
+      shown = rows.map((r) => r[0]);
+      list.replaceChildren(...rows.map(([t, words]) => h(doc, 'li', null,
+        h(doc, 'button', { type: 'button', class: 'about-opt', 'aria-pressed': String(t === current), 'data-target': t }, words))));
+      if (had != null && !pop.hidden) {
+        const again = Array.from(list.querySelectorAll('button')).find((x) => x.getAttribute('data-target') === had);
+        (again || field || btn).focus({ preventScroll: true });
+      }
     }
     if (hint) hint.textContent = !field.value.trim() ? 'type a name to find an app or site' : rows.length ? '' : search.loading?.() ? 'reading the sites list…' : `no app or site called "${field.value.trim()}"`;
   };
+  // one listener on the list (event delegation): the tapped option's data-target names the pick
+  list.addEventListener('click', (e) => {
+    const b = e.target?.closest?.('button[data-target]');
+    if (!b || !list.contains(b)) return;
+    const r = byTarget.get(b.getAttribute('data-target'));
+    if (!r) return;
+    const [t, words, name] = r;
+    close(false); onPick(t, words, name || words);
+  });
   if (field) { field.addEventListener('input', fill); pop.appendChild(field); pop.appendChild(hint); }
   pop.appendChild(list);
   const items = () => [...(field ? [field] : []), ...Array.from(list.querySelectorAll('button'))];
@@ -1392,6 +1423,9 @@ function paintCompose(doc, focus) {
   const paintWhere = () => {
     const p = COMPOSE.pick;
     where.replaceChildren(h(doc, 'span', { class: 'compose-where-t' }, p ? `posting on ${p.name}` : 'posting to your profile'));
+    // the button shows the pick too ("about: {name} ▾"; a long name ends in "…" inside it, style.css), "about… ▾" when cleared
+    const lab = about?.querySelector?.('.about-lab'); const want = p ? `about: ${p.name}` : 'about…';
+    if (lab && lab.textContent !== want) lab.textContent = want;
     if (p) {
       const x = h(doc, 'button', { type: 'button', class: 'about-clear', 'aria-label': `clear: post to your profile instead of ${p.name}`, 'data-focus': 'compose:clear' }, '×');
       x.disabled = COMPOSE.busy === 'wallet';
@@ -1400,7 +1434,7 @@ function paintCompose(doc, focus) {
     }
   };
   const about = aboutControl(doc, {
-    label: 'about…', search: aboutSearch, focusKey: 'compose:about', cls: 'about-top', current: null,
+    label: COMPOSE.pick ? `about: ${COMPOSE.pick.name}` : 'about…', search: aboutSearch, focusKey: 'compose:about', cls: 'about-top', current: null,
     onPick: (t, words, name) => { COMPOSE.pick = { target: t, name: name || words }; paintWhere(); ta.focus({ preventScroll: true }); },
   });
   ta.addEventListener('input', () => { DRAFTS.set(k, ta.value); if (COMPOSE.status?.error) COMPOSE.status = null; paint(); });

@@ -807,6 +807,20 @@ export function feedId(x) {
  * "show" accepts exactly the items read so far (cut.ids), never a block or a time, so a batch read later (the gap back
  * to the snapshot comes in lower blocks than the head) waits for the next press.
  */
+/** How long after the first draw rows read live still join the feed directly (no "N new · show"). */
+export const SETTLE_MS = 3000;
+/**
+ * The cut with every row read so far accepted (by id): the feed's items, and the site and swarm rows (recorded in
+ * shown as they are now). Used by "N new · show" and by the first draw's settling window.
+ */
+export function acceptCut(c, items, swarmRows, shown = null) {
+  const ids = new Set(c.ids || []);
+  for (const i of items || []) if (isNewer(i, c)) ids.add(feedId(i));
+  // the site rows read so far are accepted as they are now (a later live job folded into one waits for the next press)
+  for (const r of Array.isArray(swarmRows) ? swarmRows : []) if (r && r.id != null) { shown?.set?.(r.id, r); ids.add(`swarm:${r.id}`); }
+  ids.delete(null);
+  return { ...c, ids };
+}
 export function isNewer(x, cut) {
   if (!cut) return false;
   const b = num(x?.block); const t = num(x?.time ?? x?.t);
@@ -888,7 +902,8 @@ export function renderHome(root, opts = {}) {
   // A legacy "#/?page=N" link starts at the group that held that old page's first row.
   const start = legacyStart(items, feed, opts.startPage);
   // the page as shown (a legacy "#/?page=N" slice too) keeps upkeep below its first three rows
-  const placed = placePictures(feed.slice(start, start + shown), feed, media);
+  // which row shows each picture large is kept for the visit (opts.picMemo), so a redraw never moves it
+  const placed = placePictures(feed.slice(start, start + shown), feed, media, opts.picMemo || null);
   const list = withHolds(filter === 'all' ? upkeepBelowHead(placed) : placed, start || cut ? null : opts.wait, opts.waitText, num(opts.snapTime));
   let sec = h(doc, 'section', { class: 'feed', 'aria-labelledby': 'feed-title' });
   const bar = statusBar(doc, opts.status, opts.onRetry);
@@ -1619,17 +1634,33 @@ export async function start(root, win = globalThis) {
   const notesBoot = NOTES.boot || Promise.resolve();
   // "N new · show": everything up to the newest block or time read so far joins the list: activity, launches
   // (a new app with no event logs of its own too) and notes
-  const showNew = () => {
+  const acceptKnown = () => {
     // everything read so far joins by its id (activity, launches, site and swarm rows, notes); the cut's block and time
     // stay the build's, so a batch read after this press (a lower block of the gap too) waits for the next press
     const c = state.cut || { block: num(state.snapTo) ?? 0, time: asOf || clock(), swarmTime: state.swarmTop ?? null };
-    const ids = new Set(c.ids || []);
-    for (const i of buildFeed(state.apps, state.events)) if (isNewer(i, c)) ids.add(feedId(i));
-    // the site rows read so far are accepted as they are now (a later live job folded into one waits for the next press)
-    for (const r of Array.isArray(state.swarmRows) ? state.swarmRows : []) if (r && r.id != null) { state.swarmShown.set(r.id, r); ids.add(`swarm:${r.id}`); }
-    ids.delete(null);
+    state.cut = acceptCut(c, buildFeed(state.apps, state.events), state.swarmRows, state.swarmShown);
     try { NOTES.acceptNotes?.(); } catch { /* notes stay as they were */ }
-    state.cut = { ...c, ids };
+  };
+  // The first draw is not "new": rows known when the feed is first drawn, or read in its first SETTLE_MS before the
+  // visitor scrolls or opens anything, go straight into the feed in time order (no "N new · show"). The window closes
+  // after SETTLE_MS or at the first wheel, touch move, scroll key, press or page change; later rows wait behind the bar.
+  let settleFrom = null; let settleDone = false; let hoverKey = null;
+  const settling = () => {
+    if (settleDone) return false;
+    const t = Date.now();
+    if (settleFrom == null) settleFrom = t;
+    if (t - settleFrom >= SETTLE_MS) { settleDone = true; return false; }
+    return true;
+  };
+  const endSettle = () => { settleDone = true; };
+  for (const ev of ['wheel', 'touchmove', 'pointerdown', 'click', 'hashchange']) win.addEventListener?.(ev, endSettle, { once: true, passive: true, capture: true });
+  win.addEventListener?.('keydown', (e) => { if (/^(?:Arrow(?:Up|Down)|Page(?:Up|Down)|Home|End| |Spacebar|Enter|Tab)$/.test(String(e?.key))) endSettle(); }, { capture: true });
+  // the row the visitor points at keeps its place on screen when rows are merged in that window
+  root.addEventListener?.('pointerover', (e) => { const li = e?.target?.closest?.('li[data-key]'); hoverKey = li ? li.getAttribute('data-key') : null; }, { passive: true });
+  const rowByKey = (k) => (k ? Array.from(root.querySelectorAll?.('li[data-key]') || []).find((x) => x.getAttribute('data-key') === k) || null : null);
+  const picMemo = new Map(); // picture -> the row shown with it large, for the visit (placePictures)
+  const showNew = () => {
+    acceptKnown();
     draw();
     try { root.querySelector?.('ol.items > li[data-key] a, ol.items > li[data-key] button')?.focus?.({ preventScroll: true }); } catch { /* focus stays */ }
   };
@@ -1686,10 +1717,21 @@ export async function start(root, win = globalThis) {
       partial = { activity: weekCounts(state) || previewActivity({ activity: pre.home.activity || {} }, newerEvents, state.now, state.apps), feedItems: items,
         hasOlder: nextHomePage() != null };
     }
-    renderHome(root, { ...state, ...partial, state, onShowNew: showNew, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },
+    // merged in one step before the draw; the pointed row is put back where it was on screen after it
+    let anchor = null;
+    if (state.cut && settling()) {
+      acceptKnown();
+      const li = rowByKey(hoverKey); const top = li?.getBoundingClientRect?.().top;
+      if (li && Number.isFinite(top)) anchor = { key: hoverKey, top };
+    }
+    renderHome(root, { ...state, ...partial, state, picMemo, onShowNew: showNew, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },
       shown: homeShown, startPage: homePage(), onRetry: refresh,
       onMore: () => { homeShown += STEP; if (homeCount - homeShown < 2 * STEP) loadNextPage(); draw(); },
       onOlder: () => { const f = win.fetch?.bind(win) || globalThis.fetch; Promise.all([loadNextPage(), loadOlderSwarm(state, f)]).then(() => { homeShown += STEP; draw(); }); } });
+    if (anchor) {
+      const li = rowByKey(anchor.key); const d = li ? li.getBoundingClientRect().top - anchor.top : 0;
+      if (Math.abs(d) >= 0.5 && typeof win.scrollBy === 'function') win.scrollBy(0, d);
+    }
   };
 
   // ENS names for every wallet shown on the page being viewed (checked both ways, ens.mjs).
