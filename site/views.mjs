@@ -14,7 +14,7 @@
 
 import { receivedSet } from './home.mjs';
 import { h, link, img, previewOf, statusBar, buildFeed, visibleEvents, appName, shortAddr, safeUrl, etherscanAddr, isAddress, isMint, num, replaceStatus, captureFocus, restoreFocus, STEP, appCard, timeText, txUrl, appIcon, cleanDesc, rankApps, filterChips, mintId, hasPicture, resultPic, swarmRequest, availableFilters, appGroups, leadOf, srcOf, MAKERS, isTradeEvent, countable, listedGroups, isListed, weekRows, weekCounts, weekPeople, previewSize } from './home.mjs';
-import { walletName, NOTES, withNotePeople } from './feed.mjs';
+import { walletName, NOTES, withNotePeople, swarmRowItem } from './feed.mjs';
 import { launchTitle } from './names.mjs';
 import { placePictures, sizedFigure } from './feed.mjs';
 import { groupFeed, groupPlanned, fillList, moreButton, isWallet, legacyStart, adoptRows, sigTag, groupsSig } from './feed.mjs';
@@ -480,13 +480,17 @@ export function renderApp(root, state, addr0, pageNo = 1, tx = null) {
   const tabs = subject ? noteTabs(doc, [['activity', 'activity'], ['notes', `notes · ${(NOTES.panelCount || NOTES.count)(subject)}`]], tab, toTab) : h(doc, 'h2', { class: 'section-title' }, 'feed');
   // the Sidenotes app's own activity is its notes
   const own = NOTES.ready && NOTES.isSidenotes(addr) ? NOTES.groups() : null;
+  // an app found live since the build: its activity read live (site/live-apps.mjs), newest first, under its feed
+  const liveAct = app.liveFound ? (c.state.swarmRows || []).filter((r) => r && lc(r.la) === addr && (r.k === 'act' || r.k === 'txs')).sort((x, y) => y.t - x.t) : [];
+  const liveList = liveAct.length ? h(doc, 'ol', { class: 'items live-acts' }, ...liveAct.map((r) => swarmRowItem(doc, r, c.names, c.now, c.apps))) : null;
   const main = tab === 'notes' ? h(doc, 'div', { class: 'col-main' }, tabs, NOTES.panel(doc, subject, 'just the app', () => toTab('activity')))
     : own ? h(doc, 'div', { class: 'col-main' }, tabs, own.length ? fillList(doc, h(doc, 'ol', { class: 'items' }), own, c.apps, c.media, c.names, c.now, { view: { app: addr } }) : h(doc, 'p', { class: 'empty' }, NOTES.empty()))
     : h(doc, 'div', { class: 'col-main' },
     tabs, chips,
+    liveList,
     ...itemsList(doc, d.feed, c, d.events ? 'nothing like that here yet' : 'no activity yet', `app:${addr}:${pageNo}:${filter}`, pageNo, `#/app/${addr}`, true, { app: addr }, filter).filter(Boolean),
     // an unused app says so, under its launch announcement
-    !d.events && d.feed.length ? h(doc, 'p', { class: 'empty' }, 'no activity yet') : null);
+    !d.events && d.feed.length && !liveList ? h(doc, 'p', { class: 'empty' }, 'no activity yet') : null);
   const side = h(doc, 'aside', { class: 'col-side', 'aria-label': `more about ${name}` });
   // the loaded events hold the whole week: counted from them (live ones too); else the build's counts
   const loadedWeek = d.feed.filter((e) => e.kind === 'event' && (num(e.time) ?? 0) >= c.now - WEEK_S && !isTradeEvent(e, c.apps)).length;

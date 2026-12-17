@@ -2,7 +2,7 @@
 // Read-only. No wallet, no balances, no prices, no transactions.
 // All chain text is written with text nodes, never as HTML.
 
-import { readLiveApps, withLiveApps, liveAppCount, liveFoundText } from './live-apps.mjs';
+import { readLiveApps, withLiveApps, liveAppCount, liveFoundText, readLiveActivity, liveActivity, withActivity, abiStore } from './live-apps.mjs';
 import { mintImageSrc, fillMint, failMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle, isPlumbing, pictureCandidates } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
@@ -1285,8 +1285,10 @@ export function filterFeed(groups, filter, apps, media) {
   if (filter === 'all' || !filter) return everythingFeed(groups, apps);
   if (filter === 'notes') return groups.filter((g) => g.kind === 'note');
   // every filter hides plain trades and folds an app's upkeep as "everything" does
-  if (filter === 'onchain') return everythingFeed(groups.filter((g) => g.kind !== 'swarmrow' && g.kind !== 'note'), apps);
-  if (filter === 'sites') return everythingFeed(groups.filter((g) => g.kind === 'swarmrow' || g.who === 'swarm' || g.lines?.some((l) => l.who === 'swarm')), apps);
+  // a live-found app's activity row (k "act" / "txs") is on chain, not a site row
+  const act = (g) => g.kind === 'swarmrow' && (g.k === 'act' || g.k === 'txs');
+  if (filter === 'onchain') return everythingFeed(groups.filter((g) => (g.kind !== 'swarmrow' || act(g)) && g.kind !== 'note'), apps);
+  if (filter === 'sites') return everythingFeed(groups.filter((g) => (g.kind === 'swarmrow' && !act(g)) || g.who === 'swarm' || g.lines?.some((l) => l.who === 'swarm')), apps);
   if (filter === 'pictures') return everythingFeed(groups.filter((g) => (g.kind === 'swarmrow' && g.thumb) || hasPicture(g, media) || (g.kind === 'launch' && previewOf(g.app, apps?.[g.app], media))), apps);
   return everythingFeed(groups, apps);
 }
@@ -1816,6 +1818,8 @@ export async function start(root, win = globalThis) {
     state.now = clock();
     // apps found live since the build join the apps (feed row, "new apps", the apps list, their page)
     if (liveAppCount()) state.apps = withLiveApps(state.apps);
+    // their activity rows (ids "la:…") stay among the site rows whenever those are read again
+    { const act = liveActivity(); if (act.length && !act.every((r) => (state.swarmRows || []).includes(r))) state.swarmRows = withActivity(state.swarmRows, act); }
     liveFoot();
     // the feed's rows show notes up to the cut the visitor accepted ("N new · show" moves it); other pages show every note
     try { NOTES.setCut?.(isHome() && num(state.cut?.block) != null ? Math.max(num(state.cut.block), num(NOTES.builtTo?.()) ?? 0) : null); } catch { /* notes show uncut */ }
@@ -2390,7 +2394,15 @@ export async function start(root, win = globalThis) {
   // sites and other swarm work: after the first items are on screen, before the chain catch-up
   loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch).catch(() => {}).then(() => sourceAnswered('sites'));
   // new apps launched since the build: one read of the public launches list, after the first rows
-  readLiveApps(state.apps, win.fetch?.bind(win) || globalThis.fetch).then((n) => { if (n > 0) draw(); }).catch(() => {});
+  // then their activity: the event format from Sourcify (kept in IndexedDB), the logs and senders from the node
+  readLiveApps(state.apps, win.fetch?.bind(win) || globalThis.fetch).then(async (n) => {
+    if (!(n > 0)) return;
+    draw();
+    const f = win.fetch?.bind(win) || globalThis.fetch;
+    const [{ rpcCall, DEFAULT_RPC }, { eventTopic }] = await Promise.all([import('./chain.mjs'), import('./codec/abi.mjs')]);
+    const act = await readLiveActivity({ fetch: f, rpc: (m, p) => rpcCall(DEFAULT_RPC, m, p, f), store: abiStore(win), topicOf: eventTopic, now: clock() });
+    if (act.length) draw();
+  }).catch(() => {});
   picOpeners(root, win);
   // sidenotes: their own chunk, read from the chain after the first items are drawn
   notesBoot.then(() => NOTES.first).catch(() => {});

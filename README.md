@@ -2,7 +2,9 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26652855, 2026-12-17 21:49 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26652919, 2026-12-17 22:01 UTC<!-- /snapshot -->. The build rewrites this line.
+
+Sites read: <!-- sites -->2026-12-17 22:19 UTC, block 26653008<!-- /sites -->. The build rewrites this line too: the real time of the site read and the newest chain block when it finished.
 
 ## Commands
 
@@ -344,3 +346,22 @@ Four points, all done. Nothing else changed.
 - A picture read that fails is not asked again until the next visit, as in the feed.
 - WebKit and a real phone were not run.
 - The "Hosted" row and the live address come from the publisher after this job, so they were not checked.
+
+## 17 dec pass: live sites, live apps, the "N new" bar, the loading tile
+
+All four points were done; the live-app activity was added in this pass's review round (below). Nothing else changed.
+
+3. **The "N new" bar.** The first catch-up ends only on real scrolling (scrollY changed, not counting the page's own scrolling), opening a thread or typing (`settleWatch`, `opensThread`, `catchUp` in `site/home.mjs`). Clicking the already-chosen "everything" chip or wheeling up at the top leaves it open. The bar counts only rows that will be added (`splitFresh`, `newRowCount`): an event that folds into a row already on the page updates that row in place and never counts, and when "show" would add nothing there is no bar. Tests: `tests/live-pass.test.mjs`.
+4. **The loading tile.** While a collected piece's picture and name load, its tile is empty at the right size with no label; then the name. The raw id is shown only for a piece whose read ended with no name (`tileOf`, `site/views-profile.mjs`).
+1. **New sites, live.** Every build reads the sites again (`scripts/sites-step.mjs`, run by `vite.config.ts` after the chain read). It writes the read's real time (`readAt`) and the chain's newest block when the read finished (`readBlock`, `eth_blockNumber`) into `site/sites.json` and the "Sites read" line at the top of this file. The build stops when the read is older than the chain snapshot, by time or by block. In the browser the `https://api.imd.fun/sites` call that feeds the update rows also feeds "new sites", the sites list and a site's page (`site/sites-store.mjs`), newest first. A new site's picture is imd's own screenshot (`https://api.imd.fun/artifacts/{previewHash}`), else its favicon, else a letter tile. An app's site is still not listed a second time.
+2. **New apps, live** (`site/live-apps.mjs`). After the first rows, one read of `https://api.imd.fun/launches?limit=50`. Launches newer than the build's newest, of the build's kinds, on chain 1 and with status "live" (at most 20, newest first) appear in "new apps", the apps list, their own page (name, contract, source, launch number, date) and as one feed row "new app: {name}". They have no description and no maker. A failed read is skipped and tried again on the next visit. The footer says "apps and sites found since the last build: N".
+   - **Activity** (`readLiveActivity`, `activityRows`, `contractEvents`; rows drawn by `liveActItem` in `site/feed.mjs`). For each live-found app, its event format comes from `https://sourcify.dev/server/v2/contract/1/{address}?fields=abi`. Only the address is sent. The answer is kept in IndexedDB (`appcaster-abi` / `abi`, events only). A 404 is kept for a day, and a failed read is not kept. Then the node is asked for the apps' logs from their launch block (at most about a week, in 5,000-block ranges) and for the sender of each transaction (at most 60).
+   - **With a format:** "{who} · ornament hung · {app}", built from the event's own name split into lowercase words. The who is the transaction's sender, by ens name or short address. The row has "tx ↗" and "app ↗" (the app's page here; a live launch has no site address). The same event by the same wallet on the same UTC day folds into one row with "×3". No event argument is ever shown, so no amounts, prices or balances.
+   - **Without a format (404):** one quiet row per day, "{app} · 4 transactions today". It counts the transactions that logged something on the contract.
+   - The rows join the site rows (ids `la:…`), so a fold that grows updates its row in place and never counts in "N new". They show in the feed (on-chain, not under "sites") and on the app's page, above its launch row. An app the build knows is never live-found, so a later build replaces all of this with its normal rows. Tests: `tests/live-activity.test.mjs`.
+
+### Review round of the 17 dec pass (revision)
+
+- **Live-app activity** was missing; it is the "Activity" part above.
+- **hidelists.imd.site** was folded into sidenotestest.imd.site, because the explorer lists both under one project. Now a host whose newest row in `GET /sites` is replaced by nothing stays a site of its own. It keeps the versions up to its own publication, and the newer site keeps only the later ones (`foldProjects`, `scripts/site-fold.mjs`). Versions kept from an earlier `site/sites.json` are not added back to a site this run filed elsewhere. hidelists.imd.site now has its 4 versions and sidenotestest.imd.site has its 1. Test: `tests/site-fold.test.mjs`.
+- **The site read's block** is now the chain head when the read finished, not the chain snapshot's block, so the block check can fail. The README has the "Sites read" line the build writes.

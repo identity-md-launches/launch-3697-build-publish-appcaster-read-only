@@ -22,6 +22,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { orderNames, replacedHosts } from '../site/site-link.mjs';
+import { foldProjects, ownTest } from './site-fold.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const EXPLORER = 'https://explorer.imd.fun';
@@ -228,17 +229,10 @@ await pool([...listed.entries()], 6, async ([h, r]) => {
     walked: Boolean(latest && latest.versions.length) });
 });
 // a host whose newest named row in GET /sites is replaced by nothing is a current site of its own
-const stillOwn = (h) => {
-  const rs = apiRows.filter((r) => host(r.url) === h).sort((a, b) => (Number(b.blockNumber) || 0) - (Number(a.blockNumber) || 0));
-  return rs.length > 0 && !rs[0].supersededBy;
-};
+const stillOwn = ownTest(apiRows);
 // one site per project: a host the project left (x.identitymd.eth.limo before x.imd.site) is a version of the
-// newer host, not a second site
-{
-  const owner = new Map();
-  for (const s of [...siteRecs].sort((x, y) => (y.at ?? 0) - (x.at ?? 0))) for (const v of s.versions) if (!owner.has(v.job)) owner.set(v.job, s);
-  for (let i = siteRecs.length - 1; i >= 0; i--) { const o = owner.get(siteRecs[i].job); if (o && o !== siteRecs[i]) { if (o.app == null) o.app = siteRecs[i].app; siteRecs.splice(i, 1); } }
-}
+// newer host, not a second site; a current site of its own keeps its versions (scripts/site-fold.mjs)
+foldProjects(siteRecs, stillOwn);
 // a site whose order names an existing site's address, ordered by the same wallet or by one the lists do not
 // know, is a new version of that site at a new address: one entry holding all versions, under the newest address
 {
@@ -423,11 +417,13 @@ await pool([...new Set(want)], 6, async (hash) => {
 // maker and versions, the work rows and the published kinds, from the site/sites.json it replaces
 if (prev) {
   const old = new Map((prev.sites || []).map((s) => [s.host, s]));
+  // a version this run files under another site (hidelists.imd.site's, once kept under sidenotestest.imd.site) stays there
+  const filed = new Map(); for (const r of siteRecs) for (const v of r.versions || []) filed.set(v.job, r.host);
   for (const s of sites) {
     const o = old.get(s.host); if (!o) continue;
     if (!s.maker && o.maker) s.maker = o.maker;
     const have = new Set(s.versions.map((v) => v.job));
-    for (const v of o.versions || []) if (!have.has(v.job)) s.versions.push(v);
+    for (const v of o.versions || []) if (!have.has(v.job) && (filed.get(v.job) ?? s.host) === s.host) s.versions.push(v);
     for (const v of s.versions) { const ov = (o.versions || []).find((x) => x.job === v.job); if (ov) { v.by ??= ov.by; v.shot ??= ov.shot; } }
     s.versions.sort((x, y) => (x.at ?? 0) - (y.at ?? 0));
   }

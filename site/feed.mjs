@@ -12,6 +12,7 @@ import { clampText, mintImageSrc, hideIfSlow } from './mint-picture.mjs';
 import { avatar, launchTitle, pictureCandidates } from './names.mjs';
 import { CONTRACTS } from './contracts.mjs';
 import { CODE, SENDERS, realActor, srcOf } from './actors.mjs';
+import { txsWords } from './live-apps.mjs';
 import TABLES from './feed-tables.json' with { type: 'json' };
 
 const lc = (a) => String(a ?? '').toLowerCase();
@@ -942,6 +943,9 @@ export function readsAlone(s) {
   return Boolean(t) && !/^[#>*\-]/.test(t) && !OPEN_END.test(t) && !ADJ_END.test(t);
 }
 export function swarmRowText(r, now) {
+  // a live-found app's activity: "{who} · ornament hung · {app}" (×3), or "{app} · 4 transactions today"
+  if (r.k === 'act') return { lead: r.who, text: ` · ${r.what} · `, tail: r.n > 1 ? ` ×${r.n}` : '' };
+  if (r.k === 'txs') return { lead: null, text: txsWords(r.n, r.t, num(now) ?? undefined) };
   const day = r.n > 1 ? dayWords(r.t, now) : '';
   if (r.k === 'new') return { lead: r.maker || null, text: r.maker ? ' published a new site: ' : 'a new site was published: ' };
   // n: 0 = the day of the update is known, the number of updates that day is not
@@ -975,6 +979,7 @@ const SHOT_W = '320'; const SHOT_H = '200';
  */
 export function swarmRowItem(doc, r, names, now, apps = null) {
   const t = swarmRowText(r, num(now) ?? undefined);
+  if (r.k === 'act' || r.k === 'txs') return liveActItem(doc, r, t, names, now, apps);
   const when = num(r.t) != null ? h(doc, 'span', { class: 'when', 'data-time': num(r.t) }, timeText(r.t, now)) : doc.createTextNode('');
   if (r.host || r.app) {
     // a site that belongs to an app reads as the app's: its name, its mark, its page
@@ -1032,6 +1037,28 @@ export function swarmRowItem(doc, r, names, now, apps = null) {
     h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, h(doc, 'p', { class: 'sub' }, when)), th),
     pic,
     rowBarOf(doc, { site: o && apps?.[o] ? safeUrl(apps[o].siteUrl) : null, siteWord: 'app', extra: [r.job ? link(doc, `https://explorer.imd.fun/jobs/${r.job}`, 'job ↗', 'q', true) : null] }));
+}
+
+/**
+ * A live-found app's activity row: plain text from the event's own name, the sender's name (ens) or short address,
+ * the app's name and mark; "tx ↗" (the newest transaction of the fold) and "app ↗" (its page here). The quiet
+ * per-day row of an app with no event format has no bar.
+ */
+export function liveActItem(doc, r, t, names, now, apps) {
+  const app = lc(r.la);
+  const name = apps?.[app] ? launchTitle(apps, app, num(apps[app].launchNumber)) : shortAddr(app);
+  const mark = apps?.[app] ? appNameMark(doc, apps, app, name, 'app-link') : h(doc, 'a', { href: `#/app/${app}`, class: 'app-link' }, name);
+  const when = num(r.t) != null ? h(doc, 'p', { class: 'sub' }, h(doc, 'span', { class: 'when', 'data-time': num(r.t) }, timeText(r.t, now))) : null;
+  if (r.k === 'txs') {
+    return h(doc, 'li', { class: 'item upkeep-line live-act quiet-act', 'data-key': `swarmrow:${r.id}`, 'data-app': app },
+      h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, h(doc, 'p', { class: 'sentence' }, mark, t.text), when)));
+  }
+  const p = h(doc, 'p', { class: 'sentence' }, walletName(doc, t.lead, names), t.text, mark, t.tail || null);
+  const to = link(doc, `#/app/${app}`, 'app ↗', 'out-btn');
+  to.setAttribute('aria-label', `${name} on appcaster`);
+  return h(doc, 'li', { class: 'item live-act', 'data-key': `swarmrow:${r.id}`, 'data-app': app },
+    h(doc, 'div', { class: 'row' }, h(doc, 'div', { class: 'body' }, p, when)),
+    rowBarOf(doc, { tx: r.tx, extra: [to] }));
 }
 
 export const PICS_SHOWN = 4;
