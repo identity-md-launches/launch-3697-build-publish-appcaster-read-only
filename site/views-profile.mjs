@@ -1,9 +1,13 @@
 // appcaster: the profile page, its own chunk (loaded by views.mjs route() on the first visit to it).
 
-import { h, link, img, previewOf, buildFeed, appName, walletLabel, shortAddr, etherscanAddr, isMint, appIcon, cleanDesc, withNotes } from './home.mjs';
+import { h, link, img, previewOf, buildFeed, appName, walletLabel, shortAddr, etherscanAddr, isMint, appIcon, cleanDesc, withNotes, leadOf, safeUrl, weekRows, mintLoaderNow, fadeIn } from './home.mjs';
 
 import { groupFeed, fillList, isWallet, isKnownContract, NOTES } from './feed.mjs';
 import { avatar } from './names.mjs';
+import { mintLabel, actIcon } from './feed.mjs';
+import { threadInPlace, tokenSubject, doorToken } from './notes.mjs';
+import { mintImageSrc } from './mint-picture.mjs';
+import * as COL from './collected.mjs';
 
 import { GROUP_PAGE, GROUP_ROWS, ctx, pageSide, itemsList, jobsOf, lc, openGroups, ordersOf, page, pageOf, pager, place, plural, profileData, setTitle, orderedView } from './views.mjs';
 
@@ -53,13 +57,25 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
       h(doc, 'p', { class: 'label counts head-counts' }, facts),
       kind ? h(doc, 'p', { class: 'label-links' }, link(doc, etherscanAddr(addr), `${kind} on etherscan ↗`, 'q', true)) : null));
   const base = `#/profile/${addr}`;
+  const ordered = ordersOf(c, addr);
   // the right column: what the page already sums up (its counts, the apps used with their counts, the apps built)
   const used = groups.filter((g) => g.count);
   const appLine = (a, extra) => h(doc, 'li', { class: 'top-row' },
     h(doc, 'a', { href: `#/app/${a}`, class: 'name nm' }, appIcon(doc, c.apps, a), h(doc, 'span', null, appName(c.apps, a))), extra);
+  // what the wallet collected (every mint to it through an indexed app) and the days it did anything (UTC)
+  const col = collectedData(c, addr);
+  const act = activityOf(c, addr, did, col.list);
+  const nothing = !(total ?? did.length) && !did.length && !nb.events && !posts.length && !nb.rows.length && !made.length
+    && !col.list.length && !(ordered && ordered.length) && !jobsOf(c, addr).length;
+  const since = act.first != null ? COL.sinceWords(act.first, c.now) : null;
+  const sumLine = nothing ? 'nothing yet' : [facts, since ? `since ${since}` : null].filter(Boolean).join(' · ');
+  // the summary box: in the side column at a desktop width, directly under the header at a phone's (style.css)
+  const sumBox = (where) => h(doc, 'section', { class: `box box-sum sum-${where}`, 'aria-labelledby': `${where}-sum` },
+    h(doc, 'h2', { class: 'box-title', id: `${where}-sum` }, 'summary'),
+    h(doc, 'p', { class: 'label counts' }, sumLine),
+    activityStrip(doc, act.strip));
   const side = h(doc, 'aside', { class: 'side', 'aria-label': 'summary' },
-    h(doc, 'section', { class: 'box', 'aria-labelledby': 'side-sum' }, h(doc, 'h2', { class: 'box-title', id: 'side-sum' }, 'summary'),
-      h(doc, 'p', { class: 'label counts' }, facts)),
+    sumBox('side'),
     used.length ? h(doc, 'section', { class: 'box', 'aria-labelledby': 'side-used' }, h(doc, 'h2', { class: 'box-title', id: 'side-used' }, 'apps used'),
       h(doc, 'ul', { class: 'top-list' }, ...used.slice(0, 6).map((g) => appLine(g.app, h(doc, 'span', { class: 'count label' }, plural(g.count, 'event'))))),
       used.length > 6 ? link(doc, `${base}?view=apps`, `all ${used.length} apps →`, 'box-link') : null) : null,
@@ -70,7 +86,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const g1 = only ? groups.find((g) => g.app === only) : null;
   if (only) {
     const name = appName(c.apps, only);
-    const parts = [head,
+    const parts = [head, sumBox('top'),
       h(doc, 'div', { class: 'links pad' }, link(doc, `${base}?view=apps`, '← all apps', 'btn')),
       h(doc, 'h2', { class: 'section-title' }, link(doc, `#/app/${only}`, name, 'name'),
         g1 ? h(doc, 'span', { class: 'label' }, groupLabel(g1)) : null)];
@@ -83,13 +99,22 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
 
   // two views: everything newest first (default), or grouped by app
   const tab = (key, text, href) => h(doc, 'a', { href, class: `tab${view === key ? ' on' : ''}`, 'aria-current': view === key ? 'page' : null }, text);
-  const ordered = ordersOf(c, addr);
   const toggle = h(doc, 'nav', { class: 'tabs', 'aria-label': 'profile view' },
     // by app from the snapshot's counts too: a wallet whose group kept none of its events still has apps
-    tab('latest', 'latest', base), did.length || groups.some((g) => g.count) ? tab('apps', 'by app', `${base}?view=apps`) : null,
+    tab('latest', 'latest', base), tab('collected', `collected · ${COL.pieceCount(col.groups)}`, `${base}?view=collected`),
+    did.length || groups.some((g) => g.count) ? tab('apps', 'by app', `${base}?view=apps`) : null,
     (ordered && ordered.length) || made.length || jobsOf(c, addr).length ? tab('built', 'built', `${base}?view=built`) : null);
+  // a wallet with nothing on appcaster: the header, its summary and three ways to start, no tabs
+  if (nothing && NOTES.ready && kind === 'wallet') {
+    place(root, pageSide(doc, c, 'profile-view', label, side, head, sumBox('top'), startBox(doc, c)));
+    return { groups: 0, events: 0, made: 0, view: 'start', start: true };
+  }
+  if (view === 'collected') {
+    place(root, pageSide(doc, c, 'profile-view', label, side, head, sumBox('top'), toggle, ...collectedView(doc, c, addr, col.groups)));
+    return { groups: groups.length, events: did.length, made: made.length, view: 'collected', pieces: COL.pieceCount(col.groups), apps: col.groups.length };
+  }
   if (view === 'built') {
-    place(root, pageSide(doc, c, 'profile-view', label, side, head, toggle, ...orderedView(doc, c, addr, made, ordered)));
+    place(root, pageSide(doc, c, 'profile-view', label, side, head, sumBox('top'), toggle, ...orderedView(doc, c, addr, made, ordered)));
     return { groups: groups.length, events: did.length, made: made.length, view: 'built', orders: ordered ? ordered.length : null };
   }
   if (view !== 'apps') {
@@ -97,14 +122,14 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     const postsBox = posts.length ? h(doc, 'section', { class: 'posts', 'aria-labelledby': 'posts-h' },
       h(doc, 'h2', { class: 'section-title', id: 'posts-h' }, 'posts'),
       fillList(doc, h(doc, 'ol', { class: 'items' }), posts.slice().sort((x, y) => y.block - x.block || (y.note?.logIndex ?? 0) - (x.note?.logIndex ?? 0)), c.apps, c.media, c.names, c.now, { view: { wallet: addr } })) : null;
-    place(root, pageSide(doc, c, 'profile-view', label, side, head, toggle, postsBox,
+    place(root, pageSide(doc, c, 'profile-view', label, side, head, sumBox('top'), toggle, postsBox,
       posts.length ? h(doc, 'h2', { class: 'section-title' }, 'activity') : null,
       itemsList(doc, feed, c, 'nothing made or done in this snapshot', `profile:${addr}:latest`, 1, null, false, { wallet: addr })));
     return { groups: groups.length, events: did.length, made: made.length, view: 'latest', rows: feed.length, posts: posts.length };
   }
 
   // by app: each app with its newest rows and a link to the rest
-  const parts = [head, toggle];
+  const parts = [head, sumBox('top'), toggle];
   const pg = pageOf(groups.length, pageNo, GROUP_PAGE);
   if (!groups.length) parts.push(h(doc, 'p', { class: 'empty' }, 'nothing made or done in this snapshot'));
   const nav = pager(doc, pg, base, ['view=apps'], ['first', '← back', 'more apps →', 'last'], 'apps');
@@ -157,3 +182,158 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   return { groups: groups.length, events: did.length, made: made.length, page: pg.pageNo, pages: pg.pages, shown };
 }
 
+
+// ---------- collected, the activity strip, three ways to start ----------
+
+/** The wallet's collected pieces: its build-time list (data/wallet) and the mints to it the page has read since. */
+export function collectedData(c, addr) {
+  const who = lc(addr);
+  const entry = c.pre?.wallet?.[who] || null;
+  const media = { ...(entry?.media || {}), ...(c.media || {}) };
+  const list = COL.mergeCollected(entry?.collected, COL.collectedOf(c.events, who));
+  const groups = COL.collectedGroups(list, { media, leadOf: (a) => leadOf(c.apps, a) || a, label: (x) => mintLabel(c.apps, { app: x.app, contract: x.c }, x.id, media) });
+  return { list, groups, media };
+}
+
+/** The UTC days the wallet did anything appcaster shows (its events, mints to it, its notes, posts and likes). */
+export function activityOf(c, addr, did, collected) {
+  const entry = c.pre?.wallet?.[lc(addr)] || null;
+  const times = [...did.map((e) => Number(e.time)), ...collected.map((x) => x.t),
+    ...(typeof NOTES.times === 'function' ? NOTES.times(addr) : [])].filter((t) => Number.isFinite(t) && t > 0);
+  const days = new Set([...(entry?.activity?.days || []), ...times.map(COL.dayOf)]);
+  const firsts = [entry?.activity?.first, ...times].filter((t) => Number.isFinite(t) && t > 0);
+  return { days, first: firsts.length ? Math.min(...firsts) : null, strip: COL.stripDays(days, c.now) };
+}
+
+/** 30 squares, oldest left, today right: ink on an active day, light grey on another; the count under them. */
+export function activityStrip(doc, strip) {
+  const on = strip.filter((d) => d.on).length;
+  const words = `active on ${on} of the last ${strip.length} days`;
+  return h(doc, 'div', { class: 'act-wrap' },
+    h(doc, 'div', { class: 'act-strip', role: 'img', 'aria-label': `${words}, oldest day first` },
+      ...strip.map((d) => h(doc, 'span', { class: d.on ? 'sq on' : 'sq', title: new Date(d.day * 86400000).toISOString().slice(0, 10) }))),
+    h(doc, 'p', { class: 'act-count', 'aria-hidden': 'true' }, words));
+}
+
+// which tile's thread is open per card, and which cards show all their pieces, kept while the page is open
+const OPEN_TILE = new Map();
+const SHOW_ALL = new Set();
+
+function appHref(c, a) {
+  const site = safeUrl(c.apps?.[a]?.siteUrl);
+  return site || `#/app/${a}`;
+}
+
+/** The thread a piece opens: the one the feed opens for it (a door's first token, else the token itself). */
+function pieceSubject(p) {
+  if (p.kind === 'door' && p.d != null) return doorToken(p.c, String(p.d)) || tokenSubject(p.c, String(Math.min(...p.ids.map(Number))));
+  if (p.kind === 'door') { const m = /^door:0x[0-9a-f]{40}:(\d+)$/.exec(p.key); const t = m ? doorToken(p.c, m[1]) : null; if (t) return t; }
+  return tokenSubject(p.c, p.id);
+}
+
+function tileOf(doc, c, p, onPress) {
+  const subject = pieceSubject(p);
+  const notes = NOTES.ready && typeof NOTES.count === 'function' ? NOTES.count(subject) : 0;
+  const src = p.src ? mintImageSrc(p.src) : null;
+  const frame = h(doc, 'span', { class: src ? 'tile-pic' : 'tile-pic tile-plain' });
+  const put = (u, w, hh) => {
+    const im = fadeIn(h(doc, 'img', { src: u, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }));
+    if (w > 0 && hh > 0) { im.setAttribute('width', String(w)); im.setAttribute('height', String(hh)); frame.style?.setProperty?.('aspect-ratio', `${w} / ${hh}`); }
+    frame.className = 'tile-pic';
+    frame.replaceChildren(im);
+  };
+  if (src) put(src, p.w, p.h);
+  else {
+    frame.appendChild(h(doc, 'span', { class: 'tile-plain-name' }, p.name));
+    // a picture the snapshot does not hold is read from the token, as the feed reads it; none: the plain tile stays
+    const loader = mintLoaderNow();
+    if (loader && typeof loader.watch === 'function') loader.watch(frame, p.c, p.id, (got) => { const u = got && typeof got === 'object' ? mintImageSrc(got.src) : null; if (u) put(u, Number(got.w) || 0, Number(got.h) || 0); });
+  }
+  const btn = h(doc, 'button', { type: 'button', class: 'tile', 'aria-expanded': 'false', 'aria-label': `${p.name}${p.n > 1 ? `, ${p.n} copies` : ''}${notes ? `, ${plural(notes, 'note')}` : ''}: open its notes` },
+    frame,
+    h(doc, 'span', { class: 'tile-meta' },
+      h(doc, 'span', { class: 'tile-name' }, p.name),
+      p.n > 1 ? h(doc, 'span', { class: 'tile-copies' }, `×${p.n}`) : null,
+      notes ? h(doc, 'span', { class: 'tile-notes' }, actIcon(doc, 'talk'), h(doc, 'span', null, String(notes))) : null));
+  btn.addEventListener?.('click', () => onPress(p, subject, btn));
+  return btn;
+}
+
+function collectedCard(doc, c, addr, g) {
+  const name = appName(c.apps, g.app);
+  const cardKey = `${lc(addr)}:${g.app}`;
+  const all = SHOW_ALL.has(cardKey);
+  const shown = all ? g.pieces : g.pieces.slice(0, COL.SHOW_MAX);
+  const thread = h(doc, 'div', { class: 'col-thread' });
+  const grid = h(doc, 'ul', { class: 'col-grid' });
+  const tiles = new Map();
+  const close = () => { OPEN_TILE.delete(cardKey); thread.replaceChildren(); for (const b of tiles.values()) b.setAttribute('aria-expanded', 'false'); };
+  const open = (p, subject, btn) => {
+    if (OPEN_TILE.get(cardKey) === p.key) { close(); btn.focus?.({ preventScroll: true }); return; }
+    close();
+    OPEN_TILE.set(cardKey, p.key);
+    btn.setAttribute('aria-expanded', 'true');
+    thread.replaceChildren(h(doc, 'p', { class: 'note-meta col-thread-head' }, `notes on ${name} ${p.name}`),
+      threadInPlace(doc, subject, `collected:${lc(addr)}:${p.key}`, { onEscape: () => { close(); btn.focus?.({ preventScroll: true }); } }));
+  };
+  for (const p of shown) { const b = tileOf(doc, c, p, open); tiles.set(p.key, b); grid.appendChild(h(doc, 'li', null, b)); }
+  const was = OPEN_TILE.get(cardKey);
+  if (was && tiles.has(was)) { OPEN_TILE.delete(cardKey); const p = shown.find((x) => x.key === was); open(p, pieceSubject(p), tiles.get(was)); }
+  const card = h(doc, 'section', { class: 'col-card', 'aria-label': `${name}: ${g.count}` },
+    h(doc, 'div', { class: 'col-head' },
+      h(doc, 'a', { href: `#/app/${g.app}`, class: 'name nm' }, appIcon(doc, c.apps, g.app), h(doc, 'span', null, name)),
+      h(doc, 'span', { class: 'count label' }, g.count),
+      link(doc, appHref(c, g.app), 'app ↗', 'btn col-app', appHref(c, g.app).startsWith('https://'))),
+    grid);
+  if (g.pieces.length > COL.SHOW_MAX && !all) {
+    const more = h(doc, 'button', { type: 'button', class: 'q-btn col-more' }, `show all ${g.pieces.length}`);
+    more.addEventListener?.('click', () => { SHOW_ALL.add(cardKey); const next = collectedCard(doc, c, addr, g); card.replaceWith(next); next.querySelectorAll('.tile')[COL.SHOW_MAX]?.focus?.({ preventScroll: true }); });
+    card.appendChild(more);
+  }
+  card.appendChild(thread);
+  return card;
+}
+
+/** The "collected" tab: one card per app, newest piece first, then the one grey line saying what this is. */
+export function collectedView(doc, c, addr, groups) {
+  if (!groups.length) return [h(doc, 'p', { class: 'empty' }, 'nothing collected yet')];
+  return [h(doc, 'div', { class: 'col-cards' }, ...groups.map((g) => collectedCard(doc, c, addr, g))),
+    h(doc, 'p', { class: 'col-foot' }, 'collected through apps on appcaster: minted by or delivered to this wallet. it may have moved since.')];
+}
+
+/** The most active app of the last week (counted as the feed counts it), or null. */
+function weekTop(c) {
+  const rows = weekRows({ ...c, events: c.events || [] }) || [];
+  const n = new Map();
+  for (const r of rows) { const a = leadOf(c.apps, lc(r.app)) || lc(r.app); if (c.apps?.[a]) n.set(a, (n.get(a) || 0) + 1); }
+  return [...n.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : 1))[0]?.[0] ?? null;
+}
+
+/** Three ways to start, on a profile with nothing on it. */
+export function startBox(doc, c) {
+  const cal = Object.keys(c.apps || {}).find((a) => /swarmvent/i.test(String(c.apps[a]?.name || '')) && leadOf(c.apps, a) === a);
+  const door = cal ? COL.openDoor(c.now) : null;
+  let first;
+  if (cal && door != null) first = { title: "open today's door", line: `${appName(c.apps, cal)} · door ${door} is open now`, href: appHref(c, cal) };
+  else {
+    const top = weekTop(c);
+    first = top ? { title: `try ${appName(c.apps, top)}`, line: cleanDesc(c.apps[top]?.description, appName(c.apps, top), c.apps[top]?.name, c.apps[top]?.launchSlug) || 'the most active app this week', href: appHref(c, top) } : null;
+  }
+  const write = h(doc, 'button', { type: 'button', class: 'btn start-btn' }, 'write');
+  write.addEventListener?.('click', () => {
+    if (typeof NOTES.openCompose === 'function') NOTES.openCompose();
+    const win = doc.defaultView;
+    if (win) win.location.hash = '#/';
+  });
+  const row = (n, title, line, action) => h(doc, 'li', { class: 'start-row' },
+    h(doc, 'span', { class: 'start-n', 'aria-hidden': 'true' }, String(n)),
+    h(doc, 'span', { class: 'start-body' }, h(doc, 'span', { class: 'start-title' }, title), h(doc, 'span', { class: 'start-line' }, line)),
+    action);
+  const rows = [];
+  if (first) rows.push(row(rows.length + 1, first.title, first.line, link(doc, first.href, 'app ↗', 'btn start-btn', first.href.startsWith('https://'))));
+  rows.push(row(rows.length + 1, 'post a note', 'on any app, token or site, or on this profile', write));
+  rows.push(row(rows.length + 1, 'prompt an app', 'describe it and the swarm builds it', link(doc, 'https://explorer.imd.fun/launch', 'launch ↗', 'btn start-btn', true)));
+  return h(doc, 'section', { class: 'box start-box', 'aria-labelledby': 'start-h' },
+    h(doc, 'div', { class: 'start-head' }, h(doc, 'h2', { class: 'box-title', id: 'start-h' }, 'three ways to start'), h(doc, 'span', { class: 'start-note' }, 'each one shows up here')),
+    h(doc, 'ol', { class: 'start-list' }, ...rows));
+}

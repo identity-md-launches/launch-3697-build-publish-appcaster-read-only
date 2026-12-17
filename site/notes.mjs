@@ -1538,6 +1538,10 @@ export function install(win = globalThis, { built = 'file' } = {}) {
     ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut, accepted, acceptNotes, pendingActs,
     sig: () => `${store.version}`, empty: emptyWords, appSubject, siteSubject, sidenotes: SIDENOTES,
     openPanel, panelCount, builtTo, compose: composeBox, settleAll: () => settleLater(true), isPost, events: () => store.notes.filter(countable).length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
+    // the times of everything a wallet did on sidenotes (notes, replies, posts, likes, hides): its profile's activity strip
+    times: (a) => store.notes.filter((n) => n.author === lc(a) && countable(n)).map(noteTime).filter((t) => t != null),
+    // the feed's note box, opened before the feed is drawn ("write" on an empty profile)
+    openCompose: () => { COMPOSE.open = true; if (COMPOSE.el) paintCompose(COMPOSE.el.ownerDocument, false); },
   });
   listeners.add(() => paintCost());
   let t = null;

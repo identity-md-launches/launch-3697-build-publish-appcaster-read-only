@@ -1,0 +1,148 @@
+// appcaster: what a wallet collected through indexed apps, and the days it was active.
+// Pure functions, shared by the build (scripts/split.mjs writes each wallet's list into its data file) and the
+// profile page (site/views-profile.mjs adds what the live read found since). Only the events appcaster already
+// reads: a mint (Transfer or TransferSingle from the zero address) to this wallet, whoever sent it. No balance is
+// read and nothing is valued: a piece may have moved since.
+
+const ZERO = `0x${'0'.repeat(40)}`;
+const lc = (s) => String(s ?? '').toLowerCase();
+const ADDR = /^0x[0-9a-f]{40}$/;
+export const DAY = 86400;
+/** The UTC day number of a unix time (seconds), or null. */
+export const dayOf = (t) => (Number.isFinite(Number(t)) && t !== null && t !== '' ? Math.floor(Number(t) / DAY) : null);
+export const STRIP_DAYS = 30;
+export const SHOW_MAX = 30;
+
+/** The recipient of a mint event, or null when the event is not a mint. */
+export function mintTo(e) {
+  if (!e || (e.event !== 'Transfer' && e.event !== 'TransferSingle')) return null;
+  if (lc(e.args?.from) !== ZERO) return null;
+  const to = lc(e.args?.to);
+  return ADDR.test(to) && to !== ZERO ? to : null;
+}
+
+/**
+ * The mints to `wallet` among `events`, one compact entry each:
+ * { app, c: token contract, id, b: block, t: time, n: copies, tx, li: log index, d: door day (when the app's own
+ * event in the same transaction names the door of this token) }.
+ */
+export function collectedOf(events, wallet) {
+  const w = lc(wallet);
+  const list = Array.isArray(events) ? events : [];
+  // door days by transaction and token id ("Taken(day, wallet, tokenId)" and the like)
+  const doors = new Map();
+  for (const e of list) {
+    const day = e?.args?.day; const tid = e?.args?.tokenId ?? e?.tokenId;
+    if (day != null && /^\d+$/.test(String(day)) && tid != null && e.event !== 'Transfer') doors.set(`${lc(e.tx)}:${tid}`, Number(day));
+  }
+  const out = [];
+  for (const e of list) {
+    if (mintTo(e) !== w) continue;
+    const id = String(e.event === 'TransferSingle' ? (e.args?.id ?? e.tokenId) : (e.args?.tokenId ?? e.tokenId));
+    if (!/^\d+$/.test(id)) continue;
+    const v = e.event === 'TransferSingle' ? Number(e.args?.value ?? 1) : 1;
+    const x = { app: lc(e.app), c: lc(e.contract || e.app), id, b: Number(e.block) || 0, t: Number(e.time) || null, n: Number.isFinite(v) && v > 0 ? Math.min(v, 1e6) : 1, tx: lc(e.tx), li: Number(e.logIndex) || 0 };
+    const d = doors.get(`${x.tx}:${id}`);
+    if (d != null) x.d = d;
+    out.push(x);
+  }
+  return out;
+}
+
+/** Entries from the build and from the live read, each mint once (by transaction and log index). */
+export function mergeCollected(...lists) {
+  const seen = new Map();
+  for (const l of lists) for (const x of Array.isArray(l) ? l : []) {
+    if (!x || !x.c || x.id == null) continue;
+    const k = `${x.tx}:${x.li}:${x.c}:${x.id}`;
+    if (!seen.has(k)) seen.set(k, x);
+  }
+  return [...seen.values()];
+}
+
+const firstLine = (t) => (typeof t === 'string' ? t.split('\n')[0].trim() : '');
+const DOOR_RE = /\bdoor (\d{1,3})\b/i;
+const ISSUE_RE = /\bissue\s*#\s*(\d+)/i;
+const SET_RE = /\bof (\d{1,4}) doors\b/i;
+
+/**
+ * One piece's name and kind. `label(x)` may give the feed's own label for a token ("IMD Daily issue #48").
+ * door: "door 15"; issue: "issue #55"; else the token's own name ("Sworn #1"), else "#id".
+ */
+export function pieceName(x, media, label = null) {
+  const m = media?.[`mint:${x.c}:${x.id}`];
+  const text = firstLine(m?.text);
+  if (x.d != null) return { kind: 'door', key: `door:${x.c}:${x.d}`, name: `door ${x.d}` };
+  const dm = DOOR_RE.exec(text);
+  if (dm) return { kind: 'door', key: `door:${x.c}:${Number(dm[1])}`, name: `door ${Number(dm[1])}` };
+  const im = ISSUE_RE.exec(text) || ISSUE_RE.exec(typeof label === 'function' ? String(label(x) || '') : '');
+  if (im) return { kind: 'issue', key: `issue:${x.c}:${Number(im[1])}`, name: `issue #${Number(im[1])}` };
+  const own = text.length > 28 ? `${text.slice(0, 27).trimEnd()}…` : text;
+  return { kind: 'piece', key: `tok:${x.c}:${x.id}`, name: own || `#${x.id}` };
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The collected pieces grouped by app (`leadOf(app)` gives the app a token belongs to), apps with the newest piece
+ * first, pieces newest first. Copies of one piece (the same door, the same issue, the same token) are one piece
+ * with n copies. A piece's picture is the stored one (media "mint:{contract}:{id}"), of its newest copy that has one.
+ */
+export function collectedGroups(entries, { media = {}, leadOf = (a) => a, label = null } = {}) {
+  const byApp = new Map();
+  const sorted = [...(entries || [])].sort((x, y) => (y.b - x.b) || (y.li - x.li));
+  for (const x of sorted) {
+    const app = lc(leadOf(x.app) || x.app);
+    if (!byApp.has(app)) byApp.set(app, { app, latest: x.b, pieces: new Map(), kinds: new Set(), set: null });
+    const g = byApp.get(app);
+    const nm = pieceName(x, media, label);
+    g.kinds.add(nm.kind);
+    const m = media?.[`mint:${x.c}:${x.id}`];
+    const set = SET_RE.exec(String(m?.text || ''));
+    if (set && !g.set) g.set = Number(set[1]);
+    let p = g.pieces.get(nm.key);
+    if (!p) { p = { key: nm.key, kind: nm.kind, name: nm.name, c: x.c, id: x.id, ids: [], b: x.b, t: x.t, n: 0, src: null, w: null, h: null, d: x.d ?? null }; g.pieces.set(nm.key, p); }
+    p.n += x.n;
+    p.ids.push(x.id);
+    if (!p.src && m && typeof m.src === 'string' && m.src) { p.src = m.src; p.w = Number(m.w) || null; p.h = Number(m.h) || null; }
+  }
+  return [...byApp.values()].sort((x, y) => (y.latest - x.latest) || (x.app < y.app ? -1 : 1)).map((g) => {
+    const pieces = [...g.pieces.values()];
+    const kind = g.kinds.size === 1 ? [...g.kinds][0] : 'piece';
+    const count = kind === 'door' && g.set ? `${plural(pieces.length, 'door')} of ${g.set}`
+      : kind === 'door' ? plural(pieces.length, 'door') : kind === 'issue' ? plural(pieces.length, 'issue') : plural(pieces.length, 'piece');
+    return { app: g.app, latest: g.latest, kind, count, pieces };
+  });
+}
+
+/** The number of pieces over all apps (the tab's N). */
+export const pieceCount = (groups) => (groups || []).reduce((s, g) => s + g.pieces.length, 0);
+
+/**
+ * The last STRIP_DAYS UTC days, oldest first, ending today: [{ day, on }] where on is true when the wallet did
+ * anything that day. `days` is any iterable of UTC day numbers.
+ */
+export function stripDays(days, now) {
+  const set = new Set([...(days || [])].filter((d) => Number.isFinite(d)));
+  const today = dayOf(now);
+  const out = [];
+  for (let i = STRIP_DAYS - 1; i >= 0; i--) { const day = today - i; out.push({ day, on: set.has(day) }); }
+  return out;
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** "2 dec" (UTC), with the year when it is not the year of `now`. */
+export function sinceWords(t, now) {
+  if (!Number.isFinite(Number(t)) || t == null) return null;
+  const d = new Date(Number(t) * 1000); const n = new Date(Number(now) * 1000);
+  const s = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  return d.getUTCFullYear() === n.getUTCFullYear() ? s : `${s} ${d.getUTCFullYear()}`;
+}
+
+/** The door a day-numbered advent calendar has open on `now` (UTC): door N on N december, 1 to `doors`; else null. */
+export function openDoor(now, doors = 24) {
+  const d = new Date(Number(now) * 1000);
+  if (d.getUTCMonth() !== 11) return null;
+  const n = d.getUTCDate();
+  return n >= 1 && n <= doors ? n : null;
+}

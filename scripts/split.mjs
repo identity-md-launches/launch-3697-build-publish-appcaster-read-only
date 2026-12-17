@@ -41,6 +41,7 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     const A = await import('../site/actors.mjs');
     const O = await import('../site/orders.mjs');
     const F = await import('../site/feed.mjs');
+    const C = await import('../site/collected.mjs');
     const rd = async (f) => JSON.parse(await readFile(path.join(site, f), 'utf8'));
     // the swarm snapshot and the known contracts: data the page reads beside home.json (data/known.json)
     const [swarm0, contracts0] = await Promise.all([rd('swarm.json'), rd('contracts.json')]);
@@ -262,10 +263,38 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     const ordersBy = new Map();
     for (const o of ordersSnap.orders || []) { const w = lc(o?.payer); if (!ADDR.test(w)) continue; if (!ordersBy.has(w)) ordersBy.set(w, []); ordersBy.get(w).push(o); }
     for (const w of ordersBy.keys()) if (!byWho.has(w)) byWho.set(w, []);
+    // what each wallet collected (every mint to it, whoever sent it: site/collected.mjs) and the UTC days it was
+    // active, from all its events, not only the ones its entry keeps: the profile's "collected" tab and summary strip
+    const mintsTo = new Map();
+    folded.forEach((e, i) => { const to = C.mintTo(e); if (to) { if (!mintsTo.has(to)) mintsTo.set(to, []); mintsTo.get(to).push(i); } });
+    for (const w of mintsTo.keys()) if (!byWho.has(w)) byWho.set(w, []);
+    const dayEvs = new Map(); // transaction -> the app events in it that name a day (a door)
+    for (const e of folded) if (e?.args?.day != null) { const t = lc(e.tx); if (!dayEvs.has(t)) dayEvs.set(t, []); dayEvs.get(t).push(e); }
+    const colMemo = new Map(); const actMemo = new Map();
+    const collectedFor = (w) => {
+      if (colMemo.has(w)) return colMemo.get(w);
+      const evs = (mintsTo.get(w) || []).map((i) => folded[i]);
+      // the door a token opened is named by the app's own event in the same transaction
+      const near = [...new Set(evs.map((e) => lc(e.tx)))].flatMap((t) => dayEvs.get(t) || []);
+      const list = C.collectedOf([...evs, ...near], w);
+      const r = { list, media: mediaFor(list.map((x) => ({ contract: x.c, app: x.app, tokenId: x.id }))) };
+      colMemo.set(w, r);
+      return r;
+    };
+    const activityFor = (w, idx) => {
+      if (actMemo.has(w)) return actMemo.get(w);
+      const ts = [...idx, ...(mintsTo.get(w) || [])].map((i) => H.num(folded[i].time)).filter((t) => t != null);
+      const days = [...new Set(ts.map(C.dayOf))].sort((x, y) => x - y);
+      const r = { first: ts.length ? Math.min(...ts) : null, days };
+      actMemo.set(w, r);
+      return r;
+    };
     const walletEntry = (w, idx, n) => {
       const keep = idx.slice(0, n).map((i) => sorted[i]);
       const older = [...new Set(idx.slice(n).map((i) => pageOf.get(i)))].sort((x, y) => x - y);
-      return { ...meta, wallet: w, stats: statsOf.get(w), older, total: idx.length, orders: ordersBy.get(w) || [], events: keep, media: mediaFor(keep) };
+      const col = collectedFor(w);
+      return { ...meta, wallet: w, stats: statsOf.get(w), older, total: idx.length, orders: ordersBy.get(w) || [], events: keep,
+        media: { ...col.media, ...mediaFor(keep) }, collected: col.list, activity: activityFor(w, idx) };
     };
     const statsOf = new Map();
     const groups = new Map();

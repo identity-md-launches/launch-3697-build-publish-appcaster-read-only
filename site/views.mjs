@@ -52,7 +52,7 @@ export function parseRoute(hash) {
   if (m) {
     const r = { page: 'profile', addr: m[1].toLowerCase(), pageNo };
     if (ADDR_LC.test(lc(q.app))) r.app = lc(q.app);
-    r.view = q.view === 'apps' ? 'apps' : q.view === 'built' || q.view === 'ordered' ? 'built' : 'latest';
+    r.view = q.view === 'apps' ? 'apps' : q.view === 'collected' ? 'collected' : q.view === 'built' || q.view === 'ordered' ? 'built' : 'latest';
     return r;
   }
   m = s.match(/^\/site\/([a-z0-9][a-z0-9.-]{0,120})$/);

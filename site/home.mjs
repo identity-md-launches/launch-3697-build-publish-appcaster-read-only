@@ -591,6 +591,8 @@ export function mintId(ev) {
 // The loader start() sets up in the browser (live.mjs mintMedia, deduplicated, bounded).
 let defaultLoader = null;
 export function setMintLoader(l) { defaultLoader = l || null; }
+/** The page's mint picture loader (tokenURI read live for a picture not in the snapshot), or null. */
+export const mintLoaderNow = () => defaultLoader;
 
 // A mint's picture: the whole image (bundled, https or bounded data:image) or a square
 // plain-text card, also when the image fails. Only an NFT mint (with a token id) gets one.
