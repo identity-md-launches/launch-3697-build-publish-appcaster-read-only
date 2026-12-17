@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { placePictures, drawsPicture } from '../site/feed.mjs';
-import { acceptCut, isNewer, SETTLE_MS } from '../site/home.mjs';
+import { acceptCut, isNewer, CATCHUP_MS } from '../site/home.mjs';
 import { addResults } from '../site/actors.mjs';
 
 const read = (p) => readFileSync(new URL(`../site/${p}`, import.meta.url), 'utf8');
@@ -58,12 +58,12 @@ test('saved rows 23 hours old and 10 newer rows known at first draw: all join, t
   assert.equal(shown[0], newer[0], 'the first row is the newest of the 10');
   // a row read after the window still waits behind the bar
   assert.equal(isNewer({ kind: 'tx', tx: `0x${'ff'.repeat(32)}`, block: cutBlock + 20 }, c), true);
-  assert.equal(SETTLE_MS, 3000);
+  assert.equal(CATCHUP_MS, 15000);
 });
 
-test('the first draw accepts known rows in its settling window; the window ends on a wheel, touch move, opening click or page change', () => {
+test('a draw accepts known rows during the first catch-up; it ends on a wheel, touch move, opening click or page change', () => {
   const src = read('home.mjs');
-  assert.match(src, /if \(state\.cut && settling\(\)\) \{\n\s+acceptKnown\(\);/);
+  assert.match(src, /if \(state\.cut && catching\.open\(\)\) \{\n\s+acceptKnown\(\);\n\s+catching\.taken\(\);/);
   assert.match(src, /\['wheel', 'touchmove', 'hashchange'\]/);
   assert.match(src, /picMemo, onShowNew: showNew/);
 });

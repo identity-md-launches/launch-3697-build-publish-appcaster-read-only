@@ -392,3 +392,16 @@ Coverage: all six domains, checked against site/views-profile.mjs, site/collecte
 - UI: all four tabs are always shown (site/views-profile.mjs `toggle`). Fixed.
 
 Probe: 15 of 16 checks pass. `casing` fails on the pre-existing uppercase side-box headings, which are left as they are because the brief keeps the other boxes. WebKit and a real phone were not run.
+
+## Fix pass after the profile pass (17 dec): Better Interface review
+
+Coverage: all six domains, checked against the changed code: site/views-profile.mjs (`renderProfile`, `tileOf`, `putPicture`), site/collected.mjs (`pieceName`, `tileWords`), site/home.mjs (`catchUp`) and the tile styles in site/style.css. Rendered in Chromium headless shell at 1280 and 390 px; the probe also ran at 320 and 1440. Commands and results are in the README under "Fix pass after the profile pass (17 dec)".
+
+- Accessibility: a wish tile's button would have been named only "#6" (site/views-profile.mjs:341 `say`); its name now includes the wish's words. Fixed. The waiting and failed lines keep `role="status"`.
+- Layout: a picture read late could have resized its tile, and a name read late could have wrapped onto a second line. The frame keeps its ratio and the name stays on one line (site/style.css `.tile-late`, `.tile-name.one`). Measured: every tile's box is the same before and after. At 390 px no wish text is clipped.
+- Writing: "reading…", "app events could not be read." and "retry" are the brief's words. Labels in one card can be told apart.
+- Typography: no new sizes; the probe reports no failure.
+- Colors: unchanged; the probe's contrast check passes.
+- UI: "retry" was plain text beside the sentence. It now has the bordered button used for the other failed reads (`.btn.retry`, site/views-profile.mjs `retryButton`). Fixed.
+
+Probe: 15 of 16. `casing` fails on the pre-existing uppercase side-box headings, which the brief leaves as they are. Not performed: WebKit, a real phone, a screen reader, and rendered wish tiles at 320 px, where a long wish may make its tile taller than a square.

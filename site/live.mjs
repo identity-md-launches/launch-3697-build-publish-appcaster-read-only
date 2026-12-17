@@ -609,6 +609,12 @@ export async function live(state = {}, opts = {}) {
   if (failed) toBlock = Math.min(toBlock, failed.at);
   await whoActed(events);
   if (headFrom > fromBlock && typeof opts.onGap === 'function') { try { opts.onGap({ events, swarm, senders, fromBlock, toBlock, partial: failed ? String(failed.error.message || failed.error) : null }); } catch { /* drawn at the end */ } }
+  // every app event up to the newest block is read, with who acted and (when the list answers in time) the apps launched
+  // since the build: an empty-looking profile can be called empty now; pictures and deliveries still follow
+  if (typeof opts.onEvents === 'function') {
+    const made = await within(launches, opts.launchWaitMs ?? 4000);
+    try { opts.onEvents({ events, swarm, senders, apps: made || {}, partial: failed ? String(failed.error.message || failed.error) : null }); } catch { /* the page settles at the end */ }
+  }
   const apps = await launches;
   allApps = { ...known, ...apps };
 

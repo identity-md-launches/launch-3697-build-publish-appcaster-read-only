@@ -32,6 +32,8 @@ for (const width of [1280, 390]) {
     const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(BASE);
     await page.waitForSelector('.feed li.item[data-key]');
+    // the first catch-up is over (the chain, notes and sites have answered, or 15 s): no more rows join by themselves
+    await page.waitForFunction(() => globalThis.appcaster?.state?.status?.state === 'live', null, { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(3500);
     const m0 = await modes(page);
     const seen = [];

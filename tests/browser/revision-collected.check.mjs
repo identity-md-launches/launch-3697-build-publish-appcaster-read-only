@@ -56,7 +56,8 @@ async function page(w, opts = {}) {
       const b = parseInt(q.params[0].fromBlock, 16);
       return { jsonrpc: '2.0', id: q.id, result: opts.logs ? opts.logs(b) : [] };
     }
-    if (q.method === 'eth_getBlockByNumber') return { jsonrpc: '2.0', id: q.id, result: { timestamp: hex(Math.floor(Date.now() / 1000)), number: q.params[0] } };
+    if (q.method === 'eth_getLogs') return { jsonrpc: '2.0', id: q.id, result: [] }; // the app events and the orders: nothing new
+    if (q.method === 'eth_getBlockByNumber') return { jsonrpc: '2.0', id: q.id, result: { timestamp: hex(Math.floor(Date.now() / 1000)), number: /^0x/.test(q.params[0]) ? q.params[0] : hex(NEW + 1) } };
     return err;
   };
   await ctx.route(/^https:\/\/(rpc\.mevblocker\.io|ethereum-rpc\.publicnode\.com)/, async (r) => {
@@ -92,7 +93,7 @@ for (const w of [390, 1280]) {
     const end = await p.evaluate(() => ({ start: Boolean(document.querySelector('.start-box')), rows: document.querySelectorAll('.col-main .item, .col-main .posts li').length, head: Boolean(document.querySelector('.profile-head')) }));
     say(`${w}: newer note: the start box never renders while checking`, !seen.some((x) => x.s.startsWith('START')) && !end.start, seen.map((x) => `${x.t}ms ${x.s}`).join(' → '));
     say(`${w}: newer note: header shown and the note drawn`, end.head && end.rows > 0, JSON.stringify(end));
-    say(`${w}: newer note: "reading notes…" while checking`, seen.some((x) => /reading notes…/.test(x.s)));
+    say(`${w}: newer note: "reading…" while checking`, seen.some((x) => /reading…/.test(x.s)));
     say(`${w}: no page errors`, errs.length === 0, errs.slice(0, 2).join(' | '));
     await p.screenshot({ path: `${process.env.SHOTS || 'test/scratch'}/rev-newer-${w}.png` });
     await ctx.close();
@@ -131,7 +132,7 @@ for (const w of [390, 1280]) {
     const s = await p.evaluate(() => { const sum = [...document.querySelectorAll('.box-sum')].find((x) => x.offsetParent); const sq = [...sum.querySelectorAll('.sq')];
       return { line: sum.querySelector('.counts').textContent, n: sq.length, ink: sq.filter((x) => x.classList.contains('on')).length, last: sq[sq.length - 1].title, lastOn: sq[sq.length - 1].classList.contains('on'), cnt: sum.querySelector('.act-count').textContent }; });
     say(`${w}: order-only wallet: strip has ink, today on, count = ink`, s.n === 30 && s.ink > 0 && s.lastOn && s.last === '2026-12-17' && s.cnt === `active on ${s.ink} of the last 30 days`, JSON.stringify(s));
-    say(`${w}: order-only wallet: summary keeps "0 events" and ends with since`, /^0 events · since \d+ [a-z]{3}/.test(s.line), s.line);
+    say(`${w}: order-only wallet: summary has its jobs, no "0 events", and ends with since`, /^\d+ jobs? · since \d+ [a-z]{3}/.test(s.line), s.line);
     await ctx.close();
   }
 }

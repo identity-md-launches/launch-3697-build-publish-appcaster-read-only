@@ -1,15 +1,15 @@
 // appcaster: the profile page, its own chunk (loaded by views.mjs route() on the first visit to it).
 
-import { h, link, img, previewOf, buildFeed, appName, walletLabel, shortAddr, etherscanAddr, isMint, appIcon, cleanDesc, withNotes, leadOf, safeUrl, weekRows, fadeIn } from './home.mjs';
+import { h, link, img, previewOf, buildFeed, appName, walletLabel, shortAddr, etherscanAddr, isMint, appIcon, cleanDesc, withNotes, leadOf, safeUrl, weekRows, fadeIn, mintLoaderNow } from './home.mjs';
 
 import { groupFeed, fillList, isWallet, isKnownContract, NOTES } from './feed.mjs';
-import { avatar } from './names.mjs';
+import { avatar, pictureCandidates } from './names.mjs';
 import { mintLabel, actIcon } from './feed.mjs';
 import { threadInPlace, tokenSubject } from './notes.mjs';
-import { mintImageSrc } from './mint-picture.mjs';
+import { mintImageSrc, storedSize, GATEWAY_WAIT_MS } from './mint-picture.mjs';
 import * as COL from './collected.mjs';
 
-import { GROUP_PAGE, GROUP_ROWS, ctx, pageSide, itemsList, jobsOf, lc, openGroups, ordersOf, page, pageOf, pager, place, plural, profileData, setTitle, orderedView } from './views.mjs';
+import { GROUP_PAGE, GROUP_ROWS, builtJobs, ctx, pageSide, itemsList, jobsOf, lc, openGroups, ordersOf, page, pageOf, pager, place, plural, profileData, setTitle, orderedView } from './views.mjs';
 
 function groupLabel(g) {
   return [g.made ? 'made it' : null, plural(g.count, 'event')].filter(Boolean).join(' · ');
@@ -40,9 +40,13 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const contract = !isApp && !zero && isKnownContract(addr);
   const kind = isApp || contract ? 'contract' : zero ? null : 'wallet';
   const mints = preMints ?? did.filter(isMint).length;
+  const ordered = ordersOf(c, addr);
+  // the number the built tab shows above "jobs ordered" (orderedView)
+  const jobs = ordered || jobsOf(c, addr).length ? builtJobs(addr, ordered || [], jobsOf(c, addr)).length : 0;
   const facts = [
     made.length ? `made ${plural(made.length, 'app')}` : null,
-    plural(total ?? did.length, 'event'),
+    jobs ? plural(jobs, 'job') : null,
+    (total ?? did.length) ? plural(total ?? did.length, 'event') : null,
     mints ? plural(mints, 'mint') : null,
     groups.filter((g) => g.count).length ? `in ${plural(groups.filter((g) => g.count).length, 'app')}` : null,
   ].filter(Boolean).join(' · ');
@@ -54,10 +58,8 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
       isApp ? h(doc, 'p', { class: 'label' }, 'this address is the app ', link(doc, `#/app/${addr}`, appName(c.apps, addr), 'name')) : null,
       zero ? h(doc, 'p', { class: 'label' }, 'the zero address is not a wallet: it stands for "nobody" in mints and burns') : null,
       contract ? h(doc, 'p', { class: 'label' }, 'this address is a contract (a token or protocol), not a person') : null,
-      h(doc, 'p', { class: 'label counts head-counts' }, facts),
       kind ? h(doc, 'p', { class: 'label-links' }, link(doc, etherscanAddr(addr), `${kind} on etherscan ↗`, 'q', true)) : null));
   const base = `#/profile/${addr}`;
-  const ordered = ordersOf(c, addr);
   // the right column: what the page already sums up (its counts, the apps used with their counts, the apps built)
   const used = groups.filter((g) => g.count);
   const appLine = (a, extra) => h(doc, 'li', { class: 'top-row' },
@@ -67,12 +69,18 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const act = activityOf(c, addr, did, col.list, made, [...(ordered || []).map((o) => o?.time), ...jobsOf(c, addr).map((j) => j?.at)]);
   const nothing = !(total ?? did.length) && !did.length && !nb.events && !posts.length && !nb.rows.length && !made.length
     && !col.list.length && !(ordered && ordered.length) && !jobsOf(c, addr).length;
-  // "nothing" is only said once the wallet's notes are known (the build's notes read, or the contract's index):
-  // until then an empty-looking wallet may still have a note or a post
+  // "nothing" is only said once both first reads have answered: the app events up to the newest block (state.eventsRead,
+  // home.mjs; not set when a page is drawn without it) and the wallet's notes. The orders read since the build are part
+  // of the first. Until then an empty-looking wallet may still have a mint, an app, a note or a post
   const notesKnown = Boolean(NOTES.ready && typeof NOTES.resolved === 'function' && NOTES.resolved());
   const notesFailed = Boolean(NOTES.ready && typeof NOTES.failed === 'function' && NOTES.failed());
+  const events = c.state.eventsRead;
+  const eventsFailed = events === 'failed';
+  const eventsKnown = events === undefined || (events === 'done' && !(c.ordersStatus == null || /^(?:loading|reading)$/.test(c.ordersStatus)));
+  const known = notesKnown && eventsKnown;
+  const failed = [eventsFailed ? 'app events' : null, notesFailed ? 'notes' : null].filter(Boolean).join(' and ');
   const since = act.first != null ? COL.sinceWords(act.first, c.now) : null;
-  const sumLine = nothing ? (notesKnown ? 'nothing yet' : notesFailed ? 'notes could not be read' : 'reading notes…')
+  const sumLine = nothing ? (known ? 'nothing yet' : failed ? `${failed} could not be read` : 'reading…')
     : [facts, since ? `since ${since}` : null].filter(Boolean).join(' · ');
   // the summary box: in the side column at a desktop width, directly under the header at a phone's (style.css)
   const sumBox = (where) => h(doc, 'section', { class: `box box-sum sum-${where}`, 'aria-labelledby': `${where}-sum` },
@@ -108,17 +116,20 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     // by app from the snapshot's counts too: a wallet whose group kept none of its events still has apps
     tab('latest', 'latest', base), tab('collected', `collected · ${COL.pieceCount(col.groups)}`, `${base}?view=collected`),
     // all four on every profile with anything on it; a tab with no rows shows its own empty words
-    tab('apps', 'by app', `${base}?view=apps`), tab('built', 'built', `${base}?view=built`));
-  // a wallet with nothing on appcaster: the header, its summary and three ways to start, no tabs. The start box waits
-  // until the wallet's notes are known (a note-only profile is not empty); a failed read says so and offers a retry
-  if (nothing && kind === 'wallet' && NOTES.ready && !notesKnown) {
-    const status = notesFailed
-      ? h(doc, 'p', { class: 'empty', role: 'status' }, 'notes could not be read. ', retryButton(doc))
-      : h(doc, 'p', { class: 'empty', role: 'status' }, 'reading notes…');
-    place(root, pageSide(doc, c, 'profile-view', label, side, head, sumBox('top'), status));
-    return { groups: 0, events: 0, made: 0, view: notesFailed ? 'notes-failed' : 'checking', start: false };
+    tab('apps', 'by app', `${base}?view=apps`), tab('built', made.length ? `built · ${made.length}` : 'built', `${base}?view=built`));
+  // a wallet with nothing on appcaster: the header, its summary and three ways to start, no tabs. Until both first reads
+  // have answered only the header and one quiet line; a failed read says which and offers a retry
+  if (nothing && kind === 'wallet' && !known) {
+    const status = failed
+      ? h(doc, 'p', { class: 'empty', role: 'status' }, `${failed} could not be read. `, retryButton(doc, () => {
+        if (notesFailed && typeof NOTES.retry === 'function') NOTES.retry();
+        if (eventsFailed && typeof c.state.retryEvents === 'function') c.state.retryEvents();
+      }))
+      : h(doc, 'p', { class: 'empty', role: 'status' }, 'reading…');
+    place(root, pageSide(doc, c, 'profile-view', label, null, head, status));
+    return { groups: 0, events: 0, made: 0, view: failed ? 'read-failed' : 'checking', start: false };
   }
-  if (nothing && notesKnown && kind === 'wallet') {
+  if (nothing && kind === 'wallet') {
     place(root, pageSide(doc, c, 'profile-view', label, side, head, sumBox('top'), startBox(doc, c)));
     return { groups: 0, events: 0, made: 0, view: 'start', start: true };
   }
@@ -205,14 +216,23 @@ export function collectedData(c, addr) {
   const media = { ...(entry?.media || {}), ...(c.media || {}) };
   const list = COL.mergeCollected(entry?.collected, COL.collectedOf(c.events, who));
   const groups = COL.collectedGroups(list, { media, leadOf: (a) => leadOf(c.apps, a) || a, label: (x) => mintLabel(c.apps, { app: x.app, contract: x.c }, x.id, media),
+    namesOf: (x) => appNames(c, x.app),
     setOf: (a) => (a === calendarOf(c) ? COL.SWARMVENT.doors : null),
     kindOf: (a) => (a === calendarOf(c) ? 'door' : isDaily(c, a) ? 'issue' : null) });
+  // a piece the build stored no name for: the name read live keeps to one line (tileOf)
+  for (const g of groups) for (const p of g.pieces) { p.app = g.app; p.late = p.kind === 'piece' && !p.txt && !entry?.media?.[`mint:${p.c}:${p.id}`]?.text; }
   return { list, groups, media };
 }
 
-function retryButton(doc) {
-  const b = h(doc, 'button', { type: 'button', class: 'q-btn' }, 'try again');
-  b.addEventListener?.('click', () => { if (typeof NOTES.retry === 'function') NOTES.retry(); });
+/** Every name an app goes by (its contracts' names, its launch slug, the name appcaster shows): a token named so is unnamed. */
+function appNames(c, a) {
+  const lead = leadOf(c.apps, a) || a;
+  return [a, lead].flatMap((k) => [c.apps?.[k]?.name, c.apps?.[k]?.launchSlug, c.apps?.[k] ? appName(c.apps, k) : null]).filter(Boolean);
+}
+
+function retryButton(doc, onPress) {
+  const b = h(doc, 'button', { type: 'button', class: 'btn retry' }, 'retry');
+  b.addEventListener?.('click', onPress);
   return b;
 }
 
@@ -275,31 +295,79 @@ function pieceSubject(p) {
   return tokenSubject(p.c, String(p.id));
 }
 
+// pictures read live that this page has already loaded once: a redraw shows them at once, without the text first
+const LOADED = new Set();
+/**
+ * Puts a picture read live into a tile whose size is already set: the text stays until the image is loaded, then the
+ * image takes its place. Its addresses are tried in the feed's order (pictureCandidates), each but the last for 8 s.
+ */
+function putPicture(doc, frame, src) {
+  const list = [...new Set(pictureCandidates(src).map(mintImageSrc).filter(Boolean))];
+  if (!list.length) return;
+  const im = h(doc, 'img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' });
+  const show = () => { LOADED.add(src); frame.className = 'tile-pic tile-late'; frame.replaceChildren(im); };
+  if (LOADED.has(src)) { im.setAttribute('src', list[0]); show(); return; }
+  fadeIn(im);
+  let at = 0; let timer = null; let done = false;
+  const next = () => { if (timer) clearTimeout(timer); if (done || ++at >= list.length) { done = true; return; } ask(); };
+  const ask = () => { im.setAttribute('src', list[at]); timer = at < list.length - 1 ? setTimeout(next, GATEWAY_WAIT_MS) : null; };
+  im.addEventListener?.('load', () => { if (done) return; done = true; if (timer) clearTimeout(timer); show(); });
+  im.addEventListener?.('error', next);
+  ask();
+}
+
 function tileOf(doc, c, p, onPress) {
   const subject = pieceSubject(p);
   const notes = NOTES.ready && typeof NOTES.count === 'function' ? NOTES.count(subject) : 0;
   const src = p.src ? mintImageSrc(p.src) : null;
-  const frame = h(doc, 'span', { class: src ? 'tile-pic' : 'tile-pic tile-plain' });
-  // no picture, or one that does not load: the plain tile with the piece's name
+  const sized = p.w > 0 && p.h > 0 ? [p.w, p.h] : null;
+  // the tile has its size from the start: the stored picture's, else its contract's stored picture size, else square
+  const z = sized || storedSize(p.c);
+  const frame = h(doc, 'span', { class: src && sized ? 'tile-pic' : 'tile-pic tile-plain' });
+  if (z) frame.style?.setProperty?.('aspect-ratio', `${z[0]} / ${z[1]}`);
+  const w = p.words ? COL.tileWords(p.words) : null;
+  // no picture, or one that does not load: the plain tile with the piece's own words (a wish), else its name
   const plain = () => {
-    frame.className = 'tile-pic tile-plain';
-    frame.style?.removeProperty?.('aspect-ratio');
-    frame.replaceChildren(h(doc, 'span', { class: 'tile-plain-name' }, p.name));
+    frame.className = `tile-pic tile-plain${w ? ' tile-words' : ''}`;
+    frame.replaceChildren(h(doc, 'span', { class: `tile-plain-name${w?.cut ? ' cut' : ''}` }, w ? w.text : p.name));
   };
-  // only the picture the index already holds (the event-media cache): the tile never reads the token contract
-  if (src) {
+  if (src && sized) {
+    // the stored picture (the event-media cache)
     const im = fadeIn(h(doc, 'img', { src, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }));
-    if (p.w > 0 && p.h > 0) { im.setAttribute('width', String(p.w)); im.setAttribute('height', String(p.h)); frame.style?.setProperty?.('aspect-ratio', `${p.w} / ${p.h}`); }
+    im.setAttribute('width', String(p.w)); im.setAttribute('height', String(p.h));
     im.addEventListener?.('error', plain, { once: true });
     frame.appendChild(im);
-  } else plain();
-  const btn = h(doc, 'button', { type: 'button', class: 'tile', 'aria-expanded': 'false', 'aria-label': `${p.name}${p.n > 1 ? `, ${p.n} copies` : ''}${notes ? `, ${plural(notes, 'note')}` : ''}: open its notes` },
+  } else { plain(); if (src) putPicture(doc, frame, src); }
+  const say = () => `${p.name}${w ? `, ${w.text}${w.cut ? '…' : ''}` : ''}${p.n > 1 ? `, ${p.n} copies` : ''}${notes ? `, ${plural(notes, 'note')}` : ''}: open its notes`;
+  // a name that may still be read live keeps to one line, so reading it moves nothing
+  const nameEl = h(doc, 'span', { class: p.late ? 'tile-name one' : 'tile-name', title: p.late ? p.name : null }, p.name);
+  const btn = h(doc, 'button', { type: 'button', class: 'tile', 'aria-expanded': 'false', 'aria-label': say() },
     frame,
     h(doc, 'span', { class: 'tile-meta' },
-      h(doc, 'span', { class: 'tile-name' }, p.name),
+      nameEl,
       p.n > 1 ? h(doc, 'span', { class: 'tile-copies' }, `×${p.n}`) : null,
       notes ? h(doc, 'span', { class: 'tile-notes' }, actIcon(doc, 'talk'), h(doc, 'span', null, String(notes))) : null));
   btn.addEventListener?.('click', () => onPress(p, subject, btn));
+  // a piece with no stored picture (minted after the last build): its token's current tokenURI is read as the feed reads
+  // a new mint's, once the tile comes near the screen; an older copy is asked when the newest one does not answer
+  const loader = src ? null : mintLoaderNow();
+  if (loader && typeof loader.watch === 'function') {
+    const take = (got) => {
+      if (!got || typeof got !== 'object' || got.failed === true) return false;
+      const nm = p.late ? COL.pieceName({ c: p.c, id: p.id, txt: p.txt }, { [`mint:${p.c}:${p.id}`]: got }, null, () => appNames(c, p.app)).name : p.name;
+      if (nm !== p.name && nm !== `#${p.id}`) {
+        p.name = nm; nameEl.textContent = nm; nameEl.setAttribute('title', nm); btn.setAttribute('aria-label', say());
+        const t = frame.querySelector?.('.tile-plain-name'); if (t && !w) t.textContent = nm;
+      }
+      if (got.src && mintImageSrc(got.src)) putPicture(doc, frame, got.src);
+      return true;
+    };
+    const ids = [...new Set([String(p.id), ...(p.ids || []).map(String)])].slice(0, 3);
+    loader.watch(frame, p.c, ids[0], async (got) => {
+      if (take(got) || !got?.failed) return;
+      for (const id of ids.slice(1)) if (take(await loader.get(p.c, id))) return;
+    });
+  }
   return btn;
 }
 

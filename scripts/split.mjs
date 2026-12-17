@@ -269,7 +269,8 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     folded.forEach((e, i) => { const to = C.mintTo(e); if (to) { if (!mintsTo.has(to)) mintsTo.set(to, []); mintsTo.get(to).push(i); } });
     for (const w of mintsTo.keys()) if (!byWho.has(w)) byWho.set(w, []);
     const dayEvs = new Map(); // transaction -> the app events in it that name a day (a door)
-    for (const e of folded) if (e?.args?.day != null) { const t = lc(e.tx); if (!dayEvs.has(t)) dayEvs.set(t, []); dayEvs.get(t).push(e); }
+    // ... or that carry the wish a token was made with (the text its tile shows)
+    for (const e of folded) if (e?.args?.day != null || C.wishOf(e)) { const t = lc(e.tx); if (!dayEvs.has(t)) dayEvs.set(t, []); dayEvs.get(t).push(e); }
     const colMemo = new Map(); const actMemo = new Map();
     const collectedFor = (w) => {
       if (colMemo.has(w)) return colMemo.get(w);

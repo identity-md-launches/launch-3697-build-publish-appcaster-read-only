@@ -809,11 +809,32 @@ export function feedId(x) {
  * "show" accepts exactly the items read so far (cut.ids), never a block or a time, so a batch read later (the gap back
  * to the snapshot comes in lower blocks than the head) waits for the next press.
  */
-/** How long after the first draw rows read live still join the feed directly (no "N new · show"). */
-export const SETTLE_MS = 3000;
+/** How long the first catch-up may wait for a source (chain, notes, sites) that has not answered, from the page's opening. */
+export const CATCHUP_MS = 15000;
+/**
+ * The first catch-up of a visit. open(): whether a draw takes every row read so far straight into the feed; the first
+ * draw always does. answer(source): a source ('chain', 'sites') has answered once; `notes()` says whether the notes'
+ * index has. taken(): called after a draw took its rows; with every source answered the catch-up is over. end(): the
+ * visitor scrolled, opened something or typed (before the first draw there is nothing to scroll or open, so it keeps on).
+ * A source that has not answered CATCHUP_MS after the page opened is not waited for.
+ */
+export function catchUp({ notes = () => true, clock = Date.now } = {}) {
+  const openedAt = clock(); const answered = { chain: false, sites: false };
+  let drawn = false; let done = false;
+  return {
+    open() {
+      if (!drawn) { drawn = true; done = false; return true; }
+      if (!done && clock() - openedAt >= CATCHUP_MS) done = true;
+      return !done;
+    },
+    answer(k) { if (answered[k] !== false) return false; answered[k] = true; return !done; },
+    taken() { if (answered.chain && answered.sites && notes()) done = true; },
+    end() { if (drawn) done = true; },
+  };
+}
 /**
  * The cut with every row read so far accepted (by id): the feed's items, and the site and swarm rows (recorded in
- * shown as they are now). Used by "N new · show" and by the first draw's settling window.
+ * shown as they are now). Used by "N new · show" and by the first catch-up.
  */
 export function acceptCut(c, items, swarmRows, shown = null) {
   const ids = new Set(c.ids || []);
@@ -1563,7 +1584,7 @@ export async function start(root, win = globalThis) {
   const ns = (win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : (win.appcaster = {});
   const cur = () => ((win.appcaster && typeof win.appcaster === 'object') ? win.appcaster : ns);
   const state = { apps: {}, events: [], media: {}, names: { ...BUILD_NAMES }, historyReady: false,
-    loaded: false, limit: 50, status: { state: 'loading', text: 'reading…' }, swarmShown: new Map() };
+    loaded: false, limit: 50, eventsRead: 'reading', status: { state: 'loading', text: 'reading…' }, swarmShown: new Map() };
   let ready = false; let liveTried = false; let inflight = null;
   let catalogue = {}; let catalogueLoaded = false; let baseEvents = []; let newerEvents = []; let newerApps = {};
   let snapshot = null; let asOf = 0;
@@ -1644,21 +1665,16 @@ export async function start(root, win = globalThis) {
     state.cut = acceptCut(c, buildFeed(state.apps, state.events), state.swarmRows, state.swarmShown);
     try { NOTES.acceptNotes?.(); } catch { /* notes stay as they were */ }
   };
-  // The first draw is not "new": rows known when the feed is first drawn, or read in its first SETTLE_MS before the
-  // visitor scrolls or opens anything, go straight into the feed in time order (no "N new · show"). The window closes
-  // after SETTLE_MS or when the visitor scrolls (wheel, touch move, a scroll key, the scroll bar), opens something (a
-  // click on a link or button) or changes page; later rows wait behind the bar. The first feed draw takes every known
-  // row whatever happened before it, and a press or click on nothing (the page margin, a sentence) keeps the window open.
-  let settleFrom = null; let settleDone = false; let hoverKey = null;
-  const settling = () => {
-    const t = Date.now();
-    if (settleFrom == null) { settleFrom = t; settleDone = false; return true; }
-    if (settleDone) return false;
-    if (t - settleFrom >= SETTLE_MS) { settleDone = true; return false; }
-    return true;
-  };
-  // only once the feed is drawn: before it there is nothing to scroll or open
-  const endSettle = () => { if (settleFrom != null) settleDone = true; };
+  // The first catch-up is not "new": until every source has answered once (the chain's events, the notes' index, the
+  // live sites) rows go straight into the feed in time order, with no "N new · show", however slowly they were read.
+  // It ends when all three have answered (the draw that has the last answer still takes its rows), CATCHUP_MS after the
+  // page opened when one has not, or when the visitor scrolls (wheel, touch move, a scroll key, the scroll bar), opens
+  // something (a click on a link or button), types or changes page; later rows wait behind the bar. The first feed draw
+  // takes every known row whatever happened before it, and a press or click on nothing keeps the catch-up open.
+  let hoverKey = null;
+  const catching = catchUp({ notes: () => !NOTES.ready || typeof NOTES.resolved !== 'function' || NOTES.resolved() });
+  const sourceAnswered = (k) => { if (catching.answer(k) && ready) draw(); };
+  const endSettle = () => catching.end();
   const settleOpts = { passive: true, capture: true };
   for (const ev of ['wheel', 'touchmove', 'hashchange']) win.addEventListener?.(ev, endSettle, settleOpts);
   // a click that opens something: a link, a button or a picture's full view (a text field, a label or plain text does not)
@@ -1669,6 +1685,8 @@ export async function start(root, win = globalThis) {
     const w = win.document?.documentElement?.clientWidth; const hh = win.document?.documentElement?.clientHeight;
     if ((Number.isFinite(w) && e?.clientX >= w) || (Number.isFinite(hh) && e?.clientY >= hh)) endSettle();
   }, settleOpts);
+  // typing in any field (the note box, search) ends it
+  win.addEventListener?.('input', endSettle, settleOpts);
   // a key that scrolls the page ends it; in a text field keys type and do not scroll. Enter and Space on a link or
   // button arrive as its click (above); Tab only moves focus (the skip link) and does not
   win.addEventListener?.('keydown', (e) => {
@@ -1758,8 +1776,9 @@ export async function start(root, win = globalThis) {
     }
     // merged in one step before the draw; the pointed row is put back where it was on screen after it
     let anchor = null;
-    if (state.cut && settling()) {
+    if (state.cut && catching.open()) {
       acceptKnown();
+      catching.taken(); // once every source has answered, what they read is in: later rows are new
       let li = rowByKey(hoverKey);
       try { if (li && typeof li.matches === 'function' && !li.matches(':hover')) { li = null; hoverKey = null; } } catch { /* :hover not supported: keep it */ }
       const top = li?.getBoundingClientRect?.().top;
@@ -1997,6 +2016,14 @@ export async function start(root, win = globalThis) {
     });
     return inflight;
   }
+  // the first read of app events, for an empty-looking profile: 'reading', 'failed' (some or all of it), 'done' for good
+  const eventsAre = (s) => { if (state.eventsRead !== 'done') state.eventsRead = s; };
+  // "retry" on a profile whose app events could not be read: the live reader too, when its file did not load
+  state.retryEvents = async () => {
+    eventsAre('reading'); draw();
+    if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { eventsAre('failed'); draw(); return; } }
+    refresh();
+  };
   async function doRefresh() {
     if (!catalogueLoaded) {
       const cat = await getJson(['./data/catalogue.json']);
@@ -2005,10 +2032,11 @@ export async function start(root, win = globalThis) {
     }
     if (!state.loaded) { draw(); return; }
     const live = cur().live;
-    if (typeof live !== 'function') { state.wait = null; draw(); return; }
+    if (typeof live !== 'function') { state.wait = null; eventsAre('failed'); draw(); return; }
     liveTried = true;
     const readEpoch = epoch;
     liveStatus = { state: 'loading', text: readingWords() };
+    eventsAre('reading');
     updateStatus(); draw();
     try {
       // live.mjs writes its cursor/caches into its input. Commit its cursor only
@@ -2028,7 +2056,8 @@ export async function start(root, win = globalThis) {
         // every block is read: the page is up to date, whatever pictures, names and launches still take
         onHead: (r) => { if (readEpoch !== epoch) return; if (r.complete) current(); take(r); state.wait = r.complete ? null : 'gap'; draw(); },
         onRange: (r) => { if (readEpoch !== epoch) return; take(r); draw(); },
-        onGap: (r) => { if (readEpoch !== epoch) return; if (!r.partial) current(); take(r); state.wait = null; draw(); } });
+        onGap: (r) => { if (readEpoch !== epoch) return; if (!r.partial) current(); take(r); state.wait = null; draw(); },
+        onEvents: (r) => { if (readEpoch !== epoch || r.partial) return; if (r.apps && typeof r.apps === 'object') newerApps = { ...newerApps, ...r.apps }; take(r); eventsAre('done'); draw(); } });
       if (readEpoch !== epoch) { refreshNeeded = true; return; }
       if (fresh?.apps && typeof fresh.apps === 'object') newerApps = { ...newerApps, ...fresh.apps };
       const events = Array.isArray(fresh?.events) ? fresh.events.filter((ev) => ev &&
@@ -2053,6 +2082,7 @@ export async function start(root, win = globalThis) {
         ? { state: 'error', text: 'some of the last days could not be read' }
         : { state: 'live', text: '' };
       state.wait = null;
+      eventsAre(fresh?.partial ? 'failed' : 'done');
       if (!fresh?.partial) { state.freshAt = clock(); state.newestAt = clock(); }
       rebuild();
       // apps launched after the build: the live sites read before them are linked now
@@ -2061,6 +2091,7 @@ export async function start(root, win = globalThis) {
     } catch {
       if (readEpoch !== epoch) { refreshNeeded = true; return; }
       state.wait = null;
+      eventsAre('failed');
       liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` };
       rebuild();
     }
@@ -2190,7 +2221,7 @@ export async function start(root, win = globalThis) {
   win.addEventListener?.('focus', tick);
   setupSearch(win, () => state);
   setupPictures(win);
-  // Jobs ordered from the swarm (Intake contract): only the profile "ordered" view and the people
+  // Jobs ordered from the swarm (Intake contract): only the profile pages and the people
   // page's "builders" use them; they never enter the home feed.
   // The bundled snapshot is shown as soon as it loads; newer blocks are then read in consecutive
   // windows from the block after its cutoff. state.ordersTo is always a contiguous cutoff:
@@ -2229,8 +2260,9 @@ export async function start(root, win = globalThis) {
     await catchUpOrders();
   };
   state.ordersRetry = () => { loadOrders(); };
-  // only the built tab and the builders ranking show orders; the read starts once that page is drawn
-  const needsOrders = () => /^#\/(profile\/0x[0-9a-fA-F]{40}\?(?:.*&)?view=(built|ordered)|people\?(?:.*&)?who=builders)/.test(String(win.location?.hash || ''));
+  // a profile (its summary and its built tab give one number of jobs) and the builders ranking use orders; the read
+  // starts once that page is drawn
+  const needsOrders = () => /^#\/(profile\/0x[0-9a-fA-F]{40}|people\?(?:.*&)?who=builders)/.test(String(win.location?.hash || ''));
   if (needsOrders()) loadOrders();
   win.addEventListener?.('hashchange', () => { if (needsOrders() && !Array.isArray(state.ordersNew)) loadOrders(); });
   // Back returns to where you were: every history entry carries a key; its scroll place (the row at the top
@@ -2284,14 +2316,15 @@ export async function start(root, win = globalThis) {
   // continues from the last block read (IndexedDB), so only newer blocks are read.
   await new Promise((r) => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => (win.setTimeout || setTimeout)(r, 0)) : setTimeout(r, 0)));
   // sites and other swarm work: after the first items are on screen, before the chain catch-up
-  loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch);
+  loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch).catch(() => {}).then(() => sourceAnswered('sites'));
   picOpeners(root, win);
   // sidenotes: their own chunk, read from the chain after the first items are drawn
   notesBoot.then(() => NOTES.first).catch(() => {});
   // the live reader is its own chunk too, read after the first items are drawn
-  if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` }; updateStatus(); } }
+  if (typeof cur().live !== 'function') { try { await import('./live.mjs'); } catch { liveStatus = { state: 'error', text: `the newest rows could not be read · ${oldWords()}` }; eventsAre('failed'); updateStatus(); draw(); } }
   if (state.loaded && typeof cur().live === 'function') await refresh();
   else if (state.wait) { state.wait = null; draw(); }
+  sourceAnswered('chain');
   return state;
 }
 

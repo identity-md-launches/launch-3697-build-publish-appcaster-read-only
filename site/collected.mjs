@@ -28,7 +28,7 @@ const minterOf = (e) => { const p = lc(e?.person); return ADDR.test(p) && p !== 
 /**
  * The mints to `wallet`, and the mints attributed to it (it minted them), among `events`, one compact entry each:
  * { app, c: token contract, id, b: block, t: time, n: copies, tx, li: log index, d: door day (when the app's own
- * event in the same transaction names the door of this token) }.
+ * event in the same transaction names the door of this token), txt: the wish it was made with (one line) }.
  */
 export function collectedOf(events, wallet) {
   const w = lc(wallet);
@@ -38,6 +38,12 @@ export function collectedOf(events, wallet) {
   for (const e of list) {
     const day = e?.args?.day; const tid = e?.args?.tokenId ?? e?.tokenId;
     if (day != null && /^\d+$/.test(String(day)) && tid != null && e.event !== 'Transfer') doors.set(`${lc(e.tx)}:${tid}`, Number(day));
+  }
+  // the words a token was made with ("Contributed(round, tokenId, contributor, amount, wish)"), same key
+  const words = new Map();
+  for (const e of list) {
+    const tid = e?.args?.tokenId ?? e?.tokenId; const t = wishOf(e);
+    if (t && tid != null) words.set(`${lc(e.tx)}:${tid}`, t);
   }
   const out = [];
   const seen = new Set();
@@ -53,6 +59,8 @@ export function collectedOf(events, wallet) {
     const x = { app: lc(e.app), c: lc(e.contract || e.app), id, b: Number(e.block) || 0, t: Number(e.time) || null, n: Number.isFinite(v) && v > 0 ? Math.min(v, 1e6) : 1, tx: lc(e.tx), li: Number(e.logIndex) || 0 };
     const d = doors.get(`${x.tx}:${id}`);
     if (d != null) x.d = d;
+    const txt = words.get(`${x.tx}:${id}`);
+    if (txt) x.txt = txt;
     out.push(x);
   }
   return out;
@@ -69,6 +77,22 @@ export function mergeCollected(...lists) {
   return [...seen.values()];
 }
 
+/** The wish an app's event carries for a token ("wish", "text" or "message"), on one line, cut a little after TILE_CHARS; or null. */
+export const TILE_CHARS = 60;
+const oneLine = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+const charsOf = (t, n) => Array.from(t).slice(0, n).join('');
+export function wishOf(e) {
+  const a = e?.args; const t = a && [a.wish, a.text, a.message].find((v) => typeof v === 'string' && v.trim());
+  return t ? charsOf(oneLine(t), TILE_CHARS + 20) : null;
+}
+/** The text a tile shows: its first 60 characters, and whether there is more. */
+export function tileWords(t) {
+  const s = oneLine(t);
+  return { text: charsOf(s, TILE_CHARS), cut: Array.from(s).length > TILE_CHARS };
+}
+/** Two names compared by their letters and digits only ("changeme" and "Changeme" are one). */
+const bare = (s) => lc(s).replace(/[^\p{L}\p{N}]+/gu, '');
+
 const firstLine = (t) => (typeof t === 'string' ? t.split('\n')[0].trim() : '');
 const DOOR_RE = /\bdoor (\d{1,3})\b/i;
 const ISSUE_RE = /\bissue\s*#\s*(\d+)/i;
@@ -76,9 +100,11 @@ const SET_RE = /\bof (\d{1,4}) doors\b/i;
 
 /**
  * One piece's name and kind. `label(x)` may give the feed's own label for a token ("IMD Daily issue #48").
- * door: "door 15"; issue: "issue #55"; else the token's own name ("Sworn #1"), else "#id".
+ * door: "door 15"; issue: "issue #55"; else the token's own name ("Sworn #1"), else "#id". A name that is only the
+ * app's (`namesOf(x)` gives the app's names) says nothing: "#id". A piece without a picture that carries text (a wish,
+ * or the words under an app-only name) has those `words` for its tile, and "#id" under it.
  */
-export function pieceName(x, media, label = null) {
+export function pieceName(x, media, label = null, namesOf = null) {
   const m = media?.[`mint:${x.c}:${x.id}`];
   const text = firstLine(m?.text);
   if (x.d != null) return { kind: 'door', key: `door:${x.c}:${x.d}`, name: `door ${x.d}` };
@@ -86,7 +112,11 @@ export function pieceName(x, media, label = null) {
   if (dm) return { kind: 'door', key: `door:${x.c}:${Number(dm[1])}`, name: `door ${Number(dm[1])}` };
   const im = ISSUE_RE.exec(text) || ISSUE_RE.exec(typeof label === 'function' ? String(label(x) || '') : '');
   if (im) return { kind: 'issue', key: `issue:${x.c}:${Number(im[1])}`, name: `issue #${Number(im[1])}` };
-  return { kind: 'piece', key: `tok:${x.c}:${x.id}`, name: text || `#${x.id}` };
+  const key = `tok:${x.c}:${x.id}`;
+  const names = text && typeof namesOf === 'function' ? (namesOf(x) || []).map(bare).filter(Boolean) : [];
+  const own = text && !names.includes(bare(text)) ? text : '';
+  const words = m?.src ? '' : x.txt || (text && !own ? oneLine(String(m.text).slice(String(m.text).indexOf(text) + text.length)) : '');
+  return { kind: 'piece', key, name: (words ? '' : own) || `#${x.id}`, words };
 }
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -96,20 +126,20 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
  * first, pieces newest first. Copies of one piece (the same door, the same issue, the same token) are one piece
  * with n copies. `kindOf(app)` may name the app's own kind of piece ('door', 'issue'). A piece's picture is the stored one (media "mint:{contract}:{id}"), of its newest copy that has one.
  */
-export function collectedGroups(entries, { media = {}, leadOf = (a) => a, label = null, setOf = () => null, kindOf = () => null } = {}) {
+export function collectedGroups(entries, { media = {}, leadOf = (a) => a, label = null, setOf = () => null, kindOf = () => null, namesOf = null } = {}) {
   const byApp = new Map();
   const sorted = [...(entries || [])].sort((x, y) => (y.b - x.b) || (y.li - x.li));
   for (const x of sorted) {
     const app = lc(leadOf(x.app) || x.app);
     if (!byApp.has(app)) byApp.set(app, { app, latest: x.b, latestLi: x.li, pieces: new Map(), kinds: new Set(), set: null });
     const g = byApp.get(app);
-    const nm = pieceName(x, media, label);
+    const nm = pieceName(x, media, label, namesOf);
     g.kinds.add(nm.kind);
     const m = media?.[`mint:${x.c}:${x.id}`];
     const set = SET_RE.exec(String(m?.text || ''));
     if (set && !g.set) g.set = Number(set[1]);
     let p = g.pieces.get(nm.key);
-    if (!p) { p = { key: nm.key, kind: nm.kind, name: nm.name, c: x.c, id: x.id, ids: [], b: x.b, t: x.t, n: 0, src: null, w: null, h: null, d: x.d ?? null }; g.pieces.set(nm.key, p); }
+    if (!p) { p = { key: nm.key, kind: nm.kind, name: nm.name, words: nm.words || '', txt: x.txt || null, c: x.c, id: x.id, ids: [], b: x.b, t: x.t, n: 0, src: null, w: null, h: null, d: x.d ?? null }; g.pieces.set(nm.key, p); }
     p.n += x.n;
     p.ids.push(x.id);
     if (!p.src && m && typeof m.src === 'string' && m.src) { p.src = m.src; p.w = Number(m.w) || null; p.h = Number(m.h) || null; }

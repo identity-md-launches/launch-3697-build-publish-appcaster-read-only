@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26646826, 2026-12-17 01:39 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26651325, 2026-12-17 16:41 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -218,7 +218,7 @@ Six points, nothing else changed (no layout, wording or data rules beyond these)
 2. **The top button shows the pick.** After a pick it reads "about: {name} ▾". A long name ends in "…" inside the button (at most 26ch wide), and the full name stays in "posting on {name} ×". It goes back to "about… ▾" when cleared.
 3. **Switching a row's target keeps the draft.** The typed words move to the newly chosen target's box, and focus goes into that text box. This also closes the last review's finding at site/notes.mjs:1086, where a keyboard pick dropped focus to the page.
 4. **Picture modes stay put.** `placePictures` (site/feed.mjs) gives the large picture only to a row that really draws it (`drawsPicture`). When the swarm's row draws none, the newest row about the picture keeps it large. The feed keeps a per-visit memo of which row showed each picture large, so a filter, "show more" or a live read never moves it. Cause found in Chromium: the swarm's result picture for door 15 is read live after the first draw. On the next redraw the swarm's row "won" the picture, while the row that had drawn it large dropped to a 64 px thumbnail.
-5. **A reload shows the newest rows at once.** Rows known at the first draw, and rows read in the first 3 s (`SETTLE_MS`), are accepted straight into the feed in time order, with no bar. The window closes early at the first wheel, touch move, scroll key, press, click or page change; scroll events are not counted, because a reload's scroll restore fires them. Known rows are merged before the first paint. Rows read later in the window are merged in one redraw, and the row under the pointer is put back at its place on screen. After the window, "N new · show" works as before.
+5. **A reload shows the newest rows at once.** Rows known at the first draw, and rows read in the first 3 s, are accepted straight into the feed in time order, with no bar. The window closes early at the first wheel, touch move, scroll key, press, click or page change; scroll events are not counted, because a reload's scroll restore fires them. Known rows are merged before the first paint. Rows read later in the window are merged in one redraw, and the row under the pointer is put back at its place on screen. After the window, "N new · show" works as before. (Since 17 dec the window is the first catch-up, not 3 s: see "Fix pass after the profile pass".)
 6. **Kept.** The note box, posts, both choosers and the hide lists are unchanged. `./hidelists.js` was not downloaded again; dist/hidelists.js and site/hidelists.js both have sha-256 2fadb02b047446ebe428879491d3c6fbd58869b74afd5212a8874b0d48329531. The wallet rules are unchanged: it is asked only on post, reply, like or hide, for a transaction to the sidenotes contract with no ether. There is no connect button, no approval and no message signing.
 
 ### Checks run (16 dec, after the last source change)
@@ -268,11 +268,11 @@ Four findings from the review were reproduced or checked, then fixed. Nothing el
 
 What a profile shows (site/views-profile.mjs, site/collected.mjs; the build writes each wallet's `collected` and `activity` into `data/wallet/{xx}.json` in scripts/split.mjs):
 
-- **Tabs**: latest, collected · N, by app, built, all four on every profile that has anything on it. A tab with no rows shows its own empty words. Under 680 px the tabs are one line that scrolls sideways.
+- **Tabs**: latest, collected · N, by app, built · N (apps made, no number at 0), all four on every profile that has anything on it. A tab with no rows shows its own empty words. Under 680 px the tabs are one line that scrolls sideways.
 - **Collected**: every mint that appcaster already indexes (Transfer or TransferSingle from the zero address) that went to this wallet, or that appcaster attributes to it as minter (the event's `person`), deduplicated by transaction, log and contract. There are no contract calls, no balances and no values. One card per app, newest piece first (block, then log index, then address). The count uses the app's words: "16 doors of 24" (Swarmvent Calendar's fixed set of 24 comes from the app, not from one piece's metadata), "2 issues", "3 pieces". The noun follows the app: IMD Daily always counts issues, even when a token's title prints no issue number (that tile keeps its own title). A grid shows 5 across at 1280 and 3 at 390. Copies of one piece show "×N", and a notes bubble shows its count. More than 30 pieces gives "show all N". One grey line closes the tab.
-- **Tiles**: a tile shows only the picture the build cached (event media). A piece with no cached picture, or one whose picture fails to load, shows a plain tile with its name. Names are shown in full and wrap. A tile opens the thread of its newest copy's token, which is the same subject the feed's mint row for that copy opens. The thread is placed right after the tile's grid row (`aria-controls` names it). When the column count changes while it is open (a window resized, a phone turned), it moves to the end of that row again, keeping its contents and focus.
+- **Tiles**: a tile shows the picture the build cached (event media). A piece without one is a text tile whose token's current picture is read after the tab is drawn (see the fix pass below). Names stored by the build are shown in full and wrap. A tile opens the thread of its newest copy's token, which is the same subject the feed's mint row for that copy opens. The thread is placed right after the tile's grid row (`aria-controls` names it). When the column count changes while it is open (a window resized, a phone turned), it moves to the end of that row again, keeping its contents and focus.
 - **Summary strip**: 30 UTC days, ink or `#E4E4E1`, with "active on N of the last 30 days". Days and "since" come from events, collected mints, the launches of apps the wallet made, its sidenotes, and the dated requests its "built" tab lists (Intake orders and explorer jobs). The event totals do not count orders.
-- **Start box**: shown only on an empty wallet, and only once the browser's first walk of the Sidenotes index has reached the build's notes (or the contract's first note, when the build's file did not load). A note newer than the build is read before the profile can be called empty. Until then the header shows and the summary says "reading notes…". If the walk fails, the page says "notes could not be read" with a "try again" button, and the walk is also retried on its own. A profile with anything on it renders at once. "open today's door" appears only inside Swarmvent Calendar's one season (1–24 December 2026 UTC, per its own chain.mjs). At any other time the first row is the most active app this week.
+- **Start box**: shown only on an empty wallet, and only once both first reads have answered: the app events up to the newest block, and the Sidenotes index down to the build's notes (or the contract's first note, when the build's file did not load). Until then the header shows with one line, "reading…". If a read fails, the page names it ("app events could not be read.", "notes could not be read.") with a "retry" button; the notes walk is also retried on its own. A profile with anything on it renders at once. "open today's door" appears only inside Swarmvent Calendar's one season (1–24 December 2026 UTC, per its own chain.mjs). At any other time the first row is the most active app this week.
 
 Review round (9 findings and 3 advisories, all reproduced on the previous export; answers in `.imd-responses.json`): a minter-attributed mint is now collected; door tiles open the newest copy's token, as the feed row does; tiles make no tokenURI/uri calls; the start box waits for note data; the door is tied to the calendar's real season; app launches count in the strip and "since"; all four tabs are shown; the set of 24 comes from the app; same-block cards are ordered by log index; the thread sits under the tile's row; names wrap instead of being cut; a failed picture falls back to the named plain tile.
 
@@ -313,5 +313,34 @@ Checks run after the last source change:
 ### Not done or not checked
 
 - Offline, or with every RPC refusing, an empty wallet never shows the start box. It shows "notes could not be read" and a retry, because the brief forbids the start box on a profile that has a note, and that cannot be ruled out without reading the index.
-- Pieces whose pictures the build has not cached (for example the newest doors) show the named plain tile until a build caches them. Tiles no longer read the token for a picture, because the brief allows no new contract calls.
 - WebKit and a real phone were not run. Hosting is done by the publisher after this job, so the "Hosted" row and the live site were not checked here.
+
+## Fix pass after the profile pass (17 dec)
+
+Four points, all done. Nothing else changed.
+
+1. **The job count is back.** The summary reads "made 3 apps · 142 jobs · 40 events · 15 mints · in 5 apps · since 19 nov". The number is `builtJobs()`, the one the built tab shows above "jobs ordered" (`renderProfile`, `site/views-profile.mjs`). Orders made since the build are now read on every profile tab, so both places agree. A part whose number is 0 is left out, "0 events" too. The tab reads "built · 3", or "built" at 0. The header no longer repeats the summary at any width.
+2. **Collected tiles** (`tileOf`, `putPicture`, `site/views-profile.mjs`; `pieceName`, `site/collected.mjs`).
+   - A piece with no stored picture is drawn as a text tile. When it comes near the screen, its token's current tokenURI is read with the feed's own loader. The app's own image then replaces the text once it has loaded. The tile keeps its size: its contract's stored picture size, else a square.
+   - The label is the token's own name. If there is none, or it is only the app's name, the label is "#" and the id. A name read live stays on one line, so nothing moves.
+   - A wish tile shows the wish's first 60 characters as plain text, with "#" and the id under it. The wish comes from the app's own event (`wishOf`), else from the token's description.
+3. **The start box waits for both reads.** See "Start box" above. The live read reports as soon as every app event is read (`onEvents`, `site/live.mjs`), before pictures and deliveries. Orders made since the build are waited for too, so a wallet that just ordered a job does not see the box flash; a failed read of orders does not hold it back.
+4. **The "N new" bar is only for new rows.** `catchUp()` (`site/home.mjs`) replaces the 3-second rule. Until the chain, the notes' index and the live sites have each answered once, rows go straight into place in time order. It ends early when the visitor scrolls, opens something or types, and 15 seconds after the page opened (`CATCHUP_MS`) at the latest. A row the pointer is on still keeps its place.
+
+### Checks run (17 dec, on the final export)
+
+- `npm run build`: passed in 3 m 49 s. It read the chain to block 26651325 (2026-12-17 16:41 UTC); 2,745 files in dist (limit 4,000). `hidelists.js` was not downloaded again and has the pinned sha-256.
+- `npm run typecheck`: passed. `npm test`: 282 passed, 0 failed. `tests/profile-fix.test.mjs` is new and has the requested case: a source that answers at 8 seconds with two older rows puts them in place with no bar.
+- In Chromium headless shell at 1280 and 390 px, no wallet:
+  - `tests/browser/profile-fix.check.mjs` (new; chain, sites and pictures are answered by the script): 51 of 51. It times the 8-second case, the 15-second limit, a scroll and typing on the real page, compares every tile's box before and after a picture arrives, and records every state an empty-looking profile goes through.
+  - `collected` 46 of 46, `revision-collected` 22 of 22, `fix-seven` 19 of 19, `review-six` 14 of 14, `review-eight` 22 of 22.
+  - `review-seven`: 24 of 24 in five of six runs on this export. One 390 px run failed one check (a row's picture mode changed after a filter), because the check sampled the feed after a fixed 3.5 s while rows could still join. It now waits for the catch-up first; the last two of those runs use that version.
+- Against the real chain, pegzeus.eth's collected tab showed the pictures of door 16 and of issues #57 and #55 (minted after the last picture read), in place. One earlier run at 1280 px had no answer for the two issues within about 13 seconds and kept their text tiles. Six later loads all showed them, the four timed ones within 2 seconds.
+- Design probe `taste.mjs`: 15 of 16. `casing` fails on the side boxes' uppercase headings, as before; this brief allows no layout changes.
+
+### Not done or not checked
+
+- `tests/browser/note-box.check.mjs` fails 12 steps here (the sites list, the job choice and the 390 px box widths among them). The previous export fails 13 in the same environment, where that check's direct reads were refused. The note box was not changed.
+- A picture read that fails is not asked again until the next visit, as in the feed.
+- WebKit and a real phone were not run.
+- The "Hosted" row and the live address come from the publisher after this job, so they were not checked.

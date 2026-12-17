@@ -725,7 +725,6 @@ a.each-line:hover .each-what, a.each-line:focus-visible .each-what { text-decora
 .pic.placeholder.sized, .item .pic.placeholder.sized { max-height: none; }
 /* an app's folded upkeep: one quiet line */
 .item.upkeep-line .rawline { margin: 0; }
-@media (min-width: 1000px) { .profile-head .head-counts { display: none; } }
 
 /* ---------- one dark band: the header and the app strip, full window width ---------- */
 .home { padding-top: 0; }
@@ -1159,9 +1158,18 @@ a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, 
 .tile-pic { display: block; width: 100%; border: 1px solid var(--ink); background: var(--paper); }
 .tile-pic img { display: block; width: 100%; height: auto; }
 .tile-plain { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; padding: 6px; background: var(--grey); }
-.tile-plain-name { font: var(--fs-xs)/1.3 var(--mono); text-align: center; overflow-wrap: anywhere; }
+/* a tile's size is its ratio, whatever its text: a name clips, the first 60 characters of a wish may grow it */
+.tile-plain { overflow: hidden; }
+.tile-words { overflow: visible; align-items: flex-start; justify-content: flex-start; }
+.tile-plain-name { font: var(--fs-xs)/1.3 var(--mono); text-align: center; overflow-wrap: anywhere; min-width: 0; }
+.tile-words .tile-plain-name { text-align: left; }
+.tile-plain-name.cut::after { content: "…"; }
+/* a picture read after the tile was drawn: whole, inside the size the tile already has */
+.tile-late { position: relative; overflow: hidden; }
+.tile-late img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .tile-meta { display: flex; align-items: flex-start; gap: 4px; margin-top: 4px; min-height: 20px; font: var(--fs-xs)/1.3 var(--mono); }
 .tile-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.tile-name.one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile-copies { flex: none; color: var(--mute); }
 .tile-notes { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--ink); }
 .tile-notes .ico { width: 14px; height: 14px; }

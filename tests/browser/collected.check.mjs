@@ -24,7 +24,10 @@ async function pageAt(w) {
   // empty profile waits for that walk before its start box); every other chain call fails
   await ctx.route(/^https:\/\/(rpc\.mevblocker\.io|ethereum-rpc\.publicnode\.com)/, (r) => {
     let q; try { q = JSON.parse(r.request().postData() || 'null'); } catch { q = null; }
-    const one = (x) => (x?.method === 'eth_call' && x.params?.[0]?.data === '0x4313c30f' ? { jsonrpc: '2.0', id: x.id, result: `0x${'0'.repeat(64)}` } : { jsonrpc: '2.0', id: x?.id, error: { code: -32000, message: 'not in this check' } });
+    // app events and orders: nothing new (the start box waits for that read too)
+    const one = (x) => (x?.method === 'eth_getLogs' ? { jsonrpc: '2.0', id: x.id, result: [] }
+      : x?.method === 'eth_getBlockByNumber' ? { jsonrpc: '2.0', id: x.id, result: { number: /^0x/.test(x.params[0]) ? x.params[0] : '0x1a00000', timestamp: `0x${Math.floor(Date.now() / 1000).toString(16)}` } }
+      : x?.method === 'eth_call' && x.params?.[0]?.data === '0x4313c30f' ? { jsonrpc: '2.0', id: x.id, result: `0x${'0'.repeat(64)}` } : { jsonrpc: '2.0', id: x?.id, error: { code: -32000, message: 'not in this check' } });
     return q ? r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(Array.isArray(q) ? q.map(one) : one(q)) }) : r.abort();
   });
   const page = await ctx.newPage(); const errs = [];

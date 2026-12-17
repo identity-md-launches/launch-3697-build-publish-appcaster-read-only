@@ -3,13 +3,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { catchUp } from '../site/home.mjs';
 
 const read = (p) => readFileSync(new URL(`../site/${p}`, import.meta.url), 'utf8');
 
 test('the first feed draw takes every known row whatever happened before it', () => {
-  const src = read('home.mjs');
-  assert.match(src, /if \(settleFrom == null\) \{ settleFrom = t; settleDone = false; return true; \}/);
-  assert.match(src, /const endSettle = \(\) => \{ if \(settleFrom != null\) settleDone = true; \};/);
+  let t = 0; const c = catchUp({ clock: () => t });
+  c.end(); t = 60000; // a click on the skeleton, and a minute away from the feed
+  assert.equal(c.open(), true);
+  assert.equal(c.open(), false);
 });
 
 test('a press or a click on nothing keeps the window open; scrolling and opening a control end it', () => {

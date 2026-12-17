@@ -1,8 +1,8 @@
 {
  "fromBlock": 26130075,
- "toBlock": 26646826,
- "blockHash": "0x12bdc0385d72dcf2eb6e9cfddcbba64cfd89d89cd1cfc14bf6b5b1ae14e51d7a",
- "toTime": 1797471575,
+ "toBlock": 26651325,
+ "blockHash": "0x74bfbce812291a675c724adbe21737ed8173f4341d2a55a431a3efcc330087f9",
+ "toTime": 1797525719,
  "scanned": [
   "0x512c9c2f5705fa0f049df5f47192f38edc1afa54",
   "0x23356e4960e00314949049ecf4651bd284294639",
@@ -281,6 +281,436 @@
   "0x0629c60759a8b876de2b4596b58284b36510013c"
  ],
  "events": [
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26651267,
+   "logIndex": 116,
+   "tx": "0xc78e3084490306df535495634f1f91d49ea095a70ce0377924aae03e5b83d473",
+   "time": 1797525023,
+   "event": "Taken",
+   "args": {
+    "day": "17",
+    "wallet": "0xe5b1275fb926613d983da33fbfe1f331b7f64f2a",
+    "tokenId": "123"
+   },
+   "person": "0xe5b1275fb926613d983da33fbfe1f331b7f64f2a",
+   "tokenId": "123"
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26651267,
+   "logIndex": 115,
+   "tx": "0xc78e3084490306df535495634f1f91d49ea095a70ce0377924aae03e5b83d473",
+   "time": 1797525023,
+   "event": "Transfer",
+   "args": {
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0xe5b1275fb926613d983da33fbfe1f331b7f64f2a",
+    "tokenId": "123"
+   },
+   "person": "0xe5b1275fb926613d983da33fbfe1f331b7f64f2a",
+   "tokenId": "123"
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26651263,
+   "logIndex": 331,
+   "tx": "0xc34b868a88609cf4dc45584f0e2e52e280a0ec24f11a06223cdb41ba3e2a2869",
+   "time": 1797524975,
+   "event": "Taken",
+   "args": {
+    "day": "17",
+    "wallet": "0x84f4b7424e1b0464f9c749725c1f34bed9aa8ada",
+    "tokenId": "122"
+   },
+   "person": "0x84f4b7424e1b0464f9c749725c1f34bed9aa8ada",
+   "tokenId": "122"
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26651263,
+   "logIndex": 330,
+   "tx": "0xc34b868a88609cf4dc45584f0e2e52e280a0ec24f11a06223cdb41ba3e2a2869",
+   "time": 1797524975,
+   "event": "Transfer",
+   "args": {
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0x84f4b7424e1b0464f9c749725c1f34bed9aa8ada",
+    "tokenId": "122"
+   },
+   "person": "0x84f4b7424e1b0464f9c749725c1f34bed9aa8ada",
+   "tokenId": "122"
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26651162,
+   "logIndex": 83,
+   "tx": "0x30223e2d9555663c15201978ff8bc185c85f5d4a086543f8b8bd20c2ea20b6bc",
+   "time": 1797523751,
+   "event": "Taken",
+   "args": {
+    "day": "17",
+    "wallet": "0x887b86b6b6957f7bbea88b8cefd392f39236a88c",
+    "tokenId": "121"
+   },
+   "person": "0x887b86b6b6957f7bbea88b8cefd392f39236a88c",
+   "tokenId": "121"
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26651162,
+   "logIndex": 82,
+   "tx": "0x30223e2d9555663c15201978ff8bc185c85f5d4a086543f8b8bd20c2ea20b6bc",
+   "time": 1797523751,
+   "event": "Transfer",
+   "args": {
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0x887b86b6b6957f7bbea88b8cefd392f39236a88c",
+    "tokenId": "121"
+   },
+   "person": "0x887b86b6b6957f7bbea88b8cefd392f39236a88c",
+   "tokenId": "121"
+  },
+  {
+   "app": "0x1dceb78b36b5f18ac4a130f1ffc76eba0e73d183",
+   "block": 26650942,
+   "logIndex": 319,
+   "tx": "0xa9c34e7da55e72bb1a8366697acf0d1112aa7a31656b46c0adf467fb13738109",
+   "time": 1797521099,
+   "event": "RewardsPaid",
+   "args": {
+    "account": "0xaa90befc76b37f487eec5c1a593ea5b9826440be",
+    "amount": "8116875437493693183"
+   },
+   "person": "0xaa90befc76b37f487eec5c1a593ea5b9826440be",
+   "tokenId": null
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26648702,
+   "logIndex": 60,
+   "tx": "0xcfb238d6ec2668025f049049af4e9d4e2fbe82dea6ec58f81445a1824a2bde70",
+   "time": 1797494159,
+   "event": "Taken",
+   "args": {
+    "day": "17",
+    "wallet": "0x15ded7c6708b282441a99fada90b427ac3523375",
+    "tokenId": "120"
+   },
+   "person": "0x15ded7c6708b282441a99fada90b427ac3523375",
+   "tokenId": "120"
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26648702,
+   "logIndex": 59,
+   "tx": "0xcfb238d6ec2668025f049049af4e9d4e2fbe82dea6ec58f81445a1824a2bde70",
+   "time": 1797494159,
+   "event": "Transfer",
+   "args": {
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0x15ded7c6708b282441a99fada90b427ac3523375",
+    "tokenId": "120"
+   },
+   "person": "0x15ded7c6708b282441a99fada90b427ac3523375",
+   "tokenId": "120"
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26648658,
+   "logIndex": 988,
+   "tx": "0xb701e014fa30e42063a0c9fae673da3942205680afa57814d30e0c18d580719b",
+   "time": 1797493631,
+   "event": "DoorDelivered",
+   "args": {
+    "day": "17",
+    "requestId": "0x84b325ba0d88050050be405c08b704841ddf0e8993e89bf6377891e047b663e0",
+    "resultHash": "0xd7a7f5735f491c8f7ec0ce47ce495897abe14c529fa4133c2bd60d9791caf9cb",
+    "uri": "ipfs://bafybeid7ldtyqa6353qe5mdsffwcsdped6phx7nnspcpid5zbyyw6nlkci/result.json"
+   },
+   "person": "0xa6c835f3791bea91820267155e1291b752128376",
+   "tokenId": null
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26648641,
+   "logIndex": 67,
+   "tx": "0xd5c18e80ba0ff2bc574911b6830dba9f0ec0f5c205b6fae0defd73a10a9ab205",
+   "time": 1797493427,
+   "event": "DoorOrdered",
+   "args": {
+    "day": "17",
+    "requestId": "0x84b325ba0d88050050be405c08b704841ddf0e8993e89bf6377891e047b663e0",
+    "payer": "0x5b92d2b38ab372bff63f55113b98253adff62a74",
+    "price": "500000000000000000",
+    "attempt": "1"
+   },
+   "person": "0x5b92d2b38ab372bff63f55113b98253adff62a74",
+   "tokenId": null
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26648641,
+   "logIndex": 60,
+   "tx": "0xd5c18e80ba0ff2bc574911b6830dba9f0ec0f5c205b6fae0defd73a10a9ab205",
+   "time": 1797493427,
+   "event": "Elfed",
+   "args": {
+    "day": "17",
+    "slot": "1",
+    "wallet": "0x5b92d2b38ab372bff63f55113b98253adff62a74",
+    "tokenId": "119",
+    "word": "newdawn",
+    "paid": "500000000000000000"
+   },
+   "person": "0x5b92d2b38ab372bff63f55113b98253adff62a74",
+   "tokenId": "119"
+  },
+  {
+   "app": "0xa6c835f3791bea91820267155e1291b752128376",
+   "block": 26648641,
+   "logIndex": 59,
+   "tx": "0xd5c18e80ba0ff2bc574911b6830dba9f0ec0f5c205b6fae0defd73a10a9ab205",
+   "time": 1797493427,
+   "event": "Transfer",
+   "args": {
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0x5b92d2b38ab372bff63f55113b98253adff62a74",
+    "tokenId": "119"
+   },
+   "person": "0x5b92d2b38ab372bff63f55113b98253adff62a74",
+   "tokenId": "119"
+  },
+  {
+   "app": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "block": 26648236,
+   "logIndex": 386,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "Delivered",
+   "args": {
+    "issueId": "56",
+    "subscriber": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
+    "deliverer": "0xca11bde05977b3631167028862be2a173976ca11"
+   },
+   "person": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648236,
+   "logIndex": 385,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "TransferSingle",
+   "args": {
+    "operator": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
+    "id": "56",
+    "value": "1"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": "56"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648236,
+   "logIndex": 384,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "CopiesMinted",
+   "args": {
+    "issueId": "56",
+    "payer": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "recipient": "0xb9aae5df8205c0393e58782cd437bdeb94f1421d",
+    "quantity": "1",
+    "amountPaid": "100000000000000000"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": null
+  },
+  {
+   "app": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "block": 26648236,
+   "logIndex": 381,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "Delivered",
+   "args": {
+    "issueId": "56",
+    "subscriber": "0xa4ad5765f70cb2349bf674271c0fbeb9f4375717",
+    "deliverer": "0xca11bde05977b3631167028862be2a173976ca11"
+   },
+   "person": "0xa4ad5765f70cb2349bf674271c0fbeb9f4375717",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648236,
+   "logIndex": 380,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "TransferSingle",
+   "args": {
+    "operator": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0xa4ad5765f70cb2349bf674271c0fbeb9f4375717",
+    "id": "56",
+    "value": "1"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": "56"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648236,
+   "logIndex": 379,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "CopiesMinted",
+   "args": {
+    "issueId": "56",
+    "payer": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "recipient": "0xa4ad5765f70cb2349bf674271c0fbeb9f4375717",
+    "quantity": "1",
+    "amountPaid": "100000000000000000"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": null
+  },
+  {
+   "app": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "block": 26648236,
+   "logIndex": 376,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "Delivered",
+   "args": {
+    "issueId": "56",
+    "subscriber": "0x047f606fd5b2baa5f5c6c4ab8958e45cb6b054b7",
+    "deliverer": "0xca11bde05977b3631167028862be2a173976ca11"
+   },
+   "person": "0x047f606fd5b2baa5f5c6c4ab8958e45cb6b054b7",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648236,
+   "logIndex": 375,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "TransferSingle",
+   "args": {
+    "operator": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0x047f606fd5b2baa5f5c6c4ab8958e45cb6b054b7",
+    "id": "56",
+    "value": "1"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": "56"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648236,
+   "logIndex": 374,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "CopiesMinted",
+   "args": {
+    "issueId": "56",
+    "payer": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "recipient": "0x047f606fd5b2baa5f5c6c4ab8958e45cb6b054b7",
+    "quantity": "1",
+    "amountPaid": "100000000000000000"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": null
+  },
+  {
+   "app": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "block": 26648236,
+   "logIndex": 371,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "Delivered",
+   "args": {
+    "issueId": "56",
+    "subscriber": "0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40",
+    "deliverer": "0xca11bde05977b3631167028862be2a173976ca11"
+   },
+   "person": "0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648236,
+   "logIndex": 370,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "TransferSingle",
+   "args": {
+    "operator": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "from": "0x0000000000000000000000000000000000000000",
+    "to": "0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40",
+    "id": "56",
+    "value": "1"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": "56"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648236,
+   "logIndex": 369,
+   "tx": "0x09b4461e4f1358e5195590af15f87db43c851f4d06f4beb50549dc212b575621",
+   "time": 1797488519,
+   "event": "CopiesMinted",
+   "args": {
+    "issueId": "56",
+    "payer": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+    "recipient": "0xfe35e15be885750d9b2363cbb6abdd57ac9c4c40",
+    "quantity": "1",
+    "amountPaid": "100000000000000000"
+   },
+   "person": "0xfa530b7f1557f944b7f028d0a0cc0505ece84b61",
+   "tokenId": null
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648222,
+   "logIndex": 1430,
+   "tx": "0x27cf91c38be37560b0dec6c9e747896aa079b1a280a3469d1701905689a80cbd",
+   "time": 1797488351,
+   "event": "URI",
+   "args": {
+    "value": "https://the-imd-daily.duckdns.org/files/14f6f717375319a5cfc05f7364e58a16cf8de20b4546c2a7b6f0625d59db308c.json",
+    "id": "56"
+   },
+   "person": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "tokenId": "56"
+  },
+  {
+   "app": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "block": 26648222,
+   "logIndex": 1429,
+   "tx": "0x27cf91c38be37560b0dec6c9e747896aa079b1a280a3469d1701905689a80cbd",
+   "time": 1797488351,
+   "event": "IssuePublished",
+   "args": {
+    "issueId": "56",
+    "editorialDate": "1797465600",
+    "publishedAt": "1797488351",
+    "closesAt": "1797574751",
+    "metadataURI": "https://the-imd-daily.duckdns.org/files/14f6f717375319a5cfc05f7364e58a16cf8de20b4546c2a7b6f0625d59db308c.json",
+    "pdfHash": "0x2926464da643512de0f4920b175459182858441a3ccc533b7ce999b808832ef3",
+    "coverHash": "0x87ee5e936178100644a727e0cd943023fd639f7b9af4583d2708f5bd7556917f",
+    "metadataHash": "0x14f6f717375319a5cfc05f7364e58a16cf8de20b4546c2a7b6f0625d59db308c"
+   },
+   "person": "0xb8fd2b7fb37cbf03a26b4c4688ed5cce86c0a9c5",
+   "tokenId": null
+  },
   {
    "app": "0xf0457dd0cf526686190e4f057ba19db14d34a0cc",
    "block": 26646334,
