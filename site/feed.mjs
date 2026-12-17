@@ -959,7 +959,10 @@ export function swarmRowText(r, now) {
 /** A site's own favicon (20px) or a letter tile, a 6px gap, then its name in mono bold, linked to its page. */
 export function siteName(doc, r) {
   const label = String(r.name || r.host || 'site');
-  const mark = r.icon
+  // a site found live: imd's own screenshot (api.imd.fun/artifacts/{previewHash}); else its favicon, else a letter tile
+  const shot = r.live && !r.app && /^https:\/\/api\.imd\.fun\/artifacts\/[0-9a-f]{64}$/.test(String(r.thumb || '')) ? r.thumb : null;
+  const mark = shot ? h(doc, 'img', { class: 'site-ico site-shot-ico', src: shot, alt: '', width: '20', height: '20', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' })
+    : r.icon
     ? h(doc, 'img', { class: 'site-ico', src: r.icon, alt: '', width: '20', height: '20', loading: 'lazy', decoding: 'async' })
     : h(doc, 'span', { class: 'site-ico letter', 'aria-hidden': 'true', 'data-l': (Array.from(label.trim())[0] || '?').toUpperCase() });
   return h(doc, 'span', { class: 'nm site-nm' }, mark, r.host ? h(doc, 'a', { href: `#/site/${r.host}`, class: 'site-name' }, label) : h(doc, 'span', { class: 'site-name' }, label));

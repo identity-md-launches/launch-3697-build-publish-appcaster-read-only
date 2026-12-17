@@ -227,6 +227,11 @@ await pool([...listed.entries()], 6, async ([h, r]) => {
     addrs: [...new Set([...(latest?.addrs || []), ...told.addrs, ...(before0?.addrs || [])])], hosts: [...new Set([...(latest?.hosts || []), ...told.hosts])],
     walked: Boolean(latest && latest.versions.length) });
 });
+// a host whose newest named row in GET /sites is replaced by nothing is a current site of its own
+const stillOwn = (h) => {
+  const rs = apiRows.filter((r) => host(r.url) === h).sort((a, b) => (Number(b.blockNumber) || 0) - (Number(a.blockNumber) || 0));
+  return rs.length > 0 && !rs[0].supersededBy;
+};
 // one site per project: a host the project left (x.identitymd.eth.limo before x.imd.site) is a version of the
 // newer host, not a second site
 {
@@ -242,6 +247,9 @@ await pool([...listed.entries()], 6, async ([h, r]) => {
     for (const h of replacedHosts(s, (x) => by.has(x))) {
       const o = by.get(h);
       if (!o || o === s || (o.versions[0]?.at ?? o.at ?? 0) > (s.versions[0]?.at ?? s.at ?? 0)) continue;
+      // a host the api still lists as its own current site (its newest named row replaced by nothing) is not replaced:
+      // an order that only mentions it (sidenotestest.imd.site naming hidelists.imd.site) makes no new version of it
+      if (stillOwn(h)) continue;
       const om = o.maker || prevSites.get(o.host)?.maker; const sm = s.maker || prevSites.get(s.host)?.maker;
       if (!om || !sm || om !== sm) continue;
       const have = new Set(s.versions.map((v) => v.job));

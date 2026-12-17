@@ -158,6 +158,9 @@ export function pendingActs() { if (CUT == null) return 0; let k = 0; for (const
 /** The key of a reply box: one per note and per panel, so two open boxes for one note keep their own label, focus and draft. */
 export const replyKey = (id, panel) => `reply:${id}@${panel}`;
 let BOX_N = 0;
+/** Likes and hides read after the cut: they change a count or remove a note on a row already shown, so they are taken
+ * at once (no "N new · show" for them). Returns how many were taken. */
+export function acceptActs() { if (CUT == null) return 0; let k = 0; for (const n of store.notes) if ((n.kind === 1 || n.kind === 2) && !accepted(n)) { ACCEPTED.add(n.id); k++; } if (k) { store.version++; memo.clear(); } return k; }
 export function acceptNotes() { let k = 0; for (const n of store.notes) if (!accepted(n)) { ACCEPTED.add(n.id); k++; } if (k) { store.version++; memo.clear(); } return k; }
 const seen = (n) => CUT == null || accepted(n);
 /** The notes rows may show now: every note read, up to the accepted cut. */
@@ -1537,7 +1540,7 @@ function paintCompose(doc, focus) {
 export function install(win = globalThis, { built = 'file' } = {}) {
   WIN = win;
   Object.assign(NOTES, {
-    ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut, accepted, acceptNotes, pendingActs,
+    ready: true, row: noteRow, bar: rowBar, groups: noteGroups, panel: notesPanel, closePanel, count: threadCount, setCut, accepted, acceptNotes, acceptActs, pendingActs,
     sig: () => `${store.version}`, empty: emptyWords, appSubject, siteSubject, sidenotes: SIDENOTES,
     openPanel, panelCount, builtTo, compose: composeBox, settleAll: () => settleLater(true), isPost, events: () => store.notes.filter(countable).length, isSidenotes: (a) => lc(a) === SIDENOTES, people: notePeople, by: notesBy,
     // the times of everything a wallet did on sidenotes (notes, replies, posts, likes, hides): its profile's activity strip

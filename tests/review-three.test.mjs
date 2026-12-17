@@ -18,27 +18,19 @@ const mk = (tag) => {
 };
 const doc = { createElement: mk, createTextNode: (t) => ({ data: t }) };
 
-test('a site job read live waits behind "N new · show", also one folded into a row already shown, until the press', () => {
+test('a new site read live waits behind "N new · show"; a job folded into a row already shown updates it in place', () => {
   const shown = new Map(); const cut = { block: 100, time: 5000, swarmTime: 1000 };
   const built = { id: 'upd:a.imd.site:1', k: 'upd', t: 900, n: 1, job: 'j1' };
-  // the first draw: the build's rows are accepted as they are
   let v = swarmView([built], shown, cut);
   assert.deepEqual(v.rows, [built]); assert.equal(v.fresh.length, 0);
-  // the live sites read: a new site (published before the chain snapshot's time, after the site snapshot) and a job folded into the shown row
   const late = { id: 'new:b.imd.site', k: 'new', t: 3000, n: 1, job: 'j9', live: 1 };
   const folded = { ...built, n: 2, job: 'j2', t: 950, lj: ['j2'] };
   v = swarmView([late, folded], shown, cut);
-  assert.deepEqual(v.rows, [built], 'the accepted version stays in its place');
-  assert.deepEqual(v.fresh.map((r) => r.id), ['new:b.imd.site', 'upd:a.imd.site:1']);
-  // the press accepts what was read so far
-  for (const r of [late, folded]) shown.set(r.id, r);
+  assert.deepEqual(v.rows, [folded], 'the shown row is updated in place, quietly');
+  assert.deepEqual(v.fresh.map((r) => r.id), ['new:b.imd.site'], 'only the new site waits');
+  shown.set(late.id, late);
   v = swarmView([late, folded], shown, cut);
   assert.deepEqual(v.rows, [late, folded]); assert.equal(v.fresh.length, 0);
-  // a later job folded into the same day waits for the next press
-  const again = { ...folded, n: 3, job: 'j3', lj: ['j2', 'j3'] };
-  v = swarmView([late, again], shown, cut);
-  assert.deepEqual(v.rows, [late, folded]); assert.equal(v.fresh.length, 1);
-  // without a shown map (older callers) the time comparison stays
   assert.equal(swarmView([{ id: 'x', t: 6000 }], null, cut).fresh.length, 1);
 });
 

@@ -2,6 +2,7 @@
 // Read-only. No wallet, no balances, no prices, no transactions.
 // All chain text is written with text nodes, never as HTML.
 
+import { readLiveApps, withLiveApps, liveAppCount, liveFoundText } from './live-apps.mjs';
 import { mintImageSrc, fillMint, failMint, textCard, placeholder, createMintLoader, clampText } from './mint-picture.mjs';
 import { displayName, mainContract, looksLikeEnsName, avatar, launchTitle, isPlumbing, pictureCandidates } from './names.mjs';
 export const avatarMark = (doc, addr) => avatar(doc, addr, 'mark avatar');
@@ -822,6 +823,23 @@ function scrollOwn(view, d) { if (typeof view?.scrollBy !== 'function') return; 
  * visitor scrolled, opened something or typed (before the first draw there is nothing to scroll or open, so it keeps on).
  * A source that has not answered CATCHUP_MS after the page opened is not waited for.
  */
+/** A press that opens a thread: a notes or replies bubble, or "all N notes on …", while it is closed. */
+export function opensThread(t) {
+  const b = t?.closest?.('button[aria-expanded="false"][data-focus]');
+  return !!b && /:(?:notes|replies|reply|thing)$/.test(String(b.getAttribute?.('data-focus') || ''));
+}
+/** Watches scrollY: `scrolled` ends the catch-up when the page's offset changed by more than the page's own scrolling. */
+export function settleWatch(win, end) {
+  const y = () => Number(win?.scrollY ?? win?.pageYOffset) || 0;
+  let last = y(); let own = OWN_SCROLL.y;
+  return {
+    scrolled() {
+      const now = y(); const mine = OWN_SCROLL.y - own;
+      if (Math.abs(now - last - mine) >= 1) end();
+      last = now; own = OWN_SCROLL.y;
+    },
+  };
+}
 export function catchUp({ notes = () => true, clock = Date.now } = {}) {
   const openedAt = clock(); const answered = { chain: false, sites: false };
   let drawn = false; let done = false;
@@ -881,10 +899,51 @@ export function swarmView(rows, shown, cut) {
       if (r.live || lj(r)) { fresh.push(r); continue; }
       shown.set(r.id, r); out.push(r); continue;
     }
-    if (lj(r) !== lj(was)) { fresh.push(r); out.push(was); continue; }
+    // a live job folded into a row already shown updates that row in place, quietly (it adds no row)
     shown.set(r.id, r); out.push(r);
   }
   return { rows: out, fresh };
+}
+/** Every item a feed group was made of (its own sources and those of the rows folded into it). */
+export function groupMembers(g, out = []) {
+  if (!g || typeof g !== 'object') return out;
+  for (const s of Array.isArray(g.sources) ? g.sources : []) out.push(s);
+  for (const r of Array.isArray(g.rows) ? g.rows : []) if (r && r !== g) groupMembers(r, out);
+  return out;
+}
+/**
+ * Items past the cut that fold into a row already on the page (a group with at least one accepted member) are taken
+ * into the feed now: that row updates in place and nothing waits for them. Returns the items to draw and the ones that
+ * still wait (they would make rows of their own).
+ */
+export function splitFresh(allItems, cut, apps) {
+  const list = Array.isArray(allItems) ? allItems : [];
+  if (!cut) return { items: list, waiting: [] };
+  const fresh = list.filter((i) => isNewer(i, cut));
+  if (!fresh.length) return { items: list, waiting: [] };
+  const take = new Set();
+  for (const g of groupPlanned(groupFeed(list, apps), apps)) {
+    const m = groupMembers(g);
+    if (m.some((i) => !isNewer(i, cut))) for (const i of m) if (isNewer(i, cut)) take.add(i);
+  }
+  return { items: list.filter((i) => !isNewer(i, cut) || take.has(i)), waiting: fresh.filter((i) => !take.has(i)) };
+}
+/** Identity of a drawn row across redraws: its members' ids (a row that gained members is still that row). */
+function rowIds(g) {
+  const ids = new Set();
+  if (g?.kind === 'note' || g?.kind === 'swarmrow' || g?.kind === 'upkeep' || g?.kind === 'launch') ids.add(groupKey(g));
+  for (const m of groupMembers(g)) { const k = feedId(m); if (k) ids.add(k); }
+  if (!ids.size) ids.add(groupKey(g));
+  ids.delete(null);
+  return ids;
+}
+/** How many rows of `full` (the feed with everything read) are not on the page (`shown`): what "show" would add. */
+export function newRowCount(shown, full) {
+  const have = new Set();
+  for (const g of shown || []) for (const k of rowIds(g)) have.add(k);
+  let n = 0;
+  for (const g of full || []) { let on = false; for (const k of rowIds(g)) if (have.has(k)) { on = true; break; } if (!on) n++; }
+  return n;
 }
 export function renderHome(root, opts = {}) {
   const doc = root.ownerDocument;
@@ -908,9 +967,13 @@ export function renderHome(root, opts = {}) {
   // it waits behind one line above the first row, "3 new · show"
   const cut = opts.cut && num(opts.cut.block) != null ? opts.cut : null;
   const allItems = opts.feedItems || buildFeed(apps, events);
-  const items = cut ? allItems.filter((i) => !isNewer(i, cut)) : allItems;
+  // an event that folds into a row already on the page joins it now, quietly; only rows that would be new wait
+  const split = splitFresh(allItems, cut, apps);
+  const items = split.items;
   const sv = swarmView(opts.swarmRows, opts.swarmShown, cut);
   const swarmRows = sv.rows;
+  // a like or a hide changes a count on a row already shown: taken in place, never behind the bar
+  try { NOTES.acceptActs?.(); } catch { /* counts stay as they were */ }
   const noteRows = NOTES.groups(null, true); // every note read: the ones past the cut are counted for "N new · show" 
   // a note is in the rows once accepted (the build's, the ones "N new · show" took in, the visitor's own), whatever its block
   const noteNew = (g) => (typeof NOTES.accepted === 'function' ? !NOTES.accepted(g.note) : isNewer(g, cut));
@@ -921,10 +984,10 @@ export function renderHome(root, opts = {}) {
   const offered = availableFilters(HOME_FILTERS, all, (g, k) => filterFeed([g], k, apps, media).length > 0, ['all', 'notes']);
   const filter = offered.some((f) => f.key === opts.filter) ? opts.filter : 'all';
   const feed = filterFeed(all, filter, apps, media);
-  const freshN = cut ? filterFeed(withNotes(withSwarmRows(groupPlanned(groupFeed(allItems.filter((i) => isNewer(i, cut)), apps), apps),
-    sv.fresh, apps), noteRows.filter(noteNew)), filter, apps, media).length
-    // a like or a hide read after the first draw changes a count on a row: it waits behind the same line, even alone
-    + (Number(NOTES.pendingActs?.()) || 0) : 0;
+  // "N new · show" counts only the rows pressing it would add: the feed with everything read, less the rows on the page
+  // now (a group with a member already shown is that row, updated). A like or a hide adds no row and never counts.
+  const freshN = cut ? newRowCount(feed, filterFeed(withNotes(withSwarmRows(groupPlanned(groupFeed(allItems, apps), apps),
+    [...swarmRows, ...sv.fresh], apps), noteRows), filter, apps, media)) : 0;
   const shown = Math.max(STEP, num(opts.shown) ?? STEP);
   // A legacy "#/?page=N" link starts at the group that held that old page's first row.
   const start = legacyStart(items, feed, opts.startPage);
@@ -1680,40 +1743,15 @@ export async function start(root, win = globalThis) {
   const sourceAnswered = (k) => { if (catching.answer(k) && ready) draw(); };
   const endSettle = () => catching.end();
   const settleOpts = { passive: true, capture: true };
-  for (const ev of ['wheel', 'touchmove', 'hashchange']) win.addEventListener?.(ev, endSettle, settleOpts);
-  // a click that opens something: a link, a button or a picture's full view (a text field, a label or plain text does not)
-  const OPENS = 'a[href], button, summary, [role="button"], [data-full]';
-  win.addEventListener?.('click', (e) => { if (e?.target?.closest?.(OPENS)) endSettle(); }, settleOpts);
-  // a press on the scroll bar (outside the page's client area) scrolls it
-  win.addEventListener?.('pointerdown', (e) => {
-    const w = win.document?.documentElement?.clientWidth; const hh = win.document?.documentElement?.clientHeight;
-    if ((Number.isFinite(w) && e?.clientX >= w) || (Number.isFinite(hh) && e?.clientY >= hh)) endSettle();
-  }, settleOpts);
+  // The catch-up ends only on real scrolling (scrollY changed, by wheel, touch, keys, Tab or the scroll bar, less the
+  // page's own scrolling OWN_SCROLL), opening a thread, or typing. A wheel at the top of the page, a press on the filter
+  // already chosen or on anything else that moves nothing keeps it open.
+  const settle = settleWatch(win, endSettle);
+  win.addEventListener?.('scroll', settle.scrolled, settleOpts);
+  // opening a thread: a row's notes bubble, "replies", "all 3 notes on …" (a button that opens a panel, aria-expanded)
+  win.addEventListener?.('click', (e) => { if (opensThread(e?.target)) endSettle(); }, settleOpts);
   // typing in any field (the note box, search) ends it
   win.addEventListener?.('input', endSettle, settleOpts);
-  // a key that scrolls the page ends it; in a text field keys type and do not scroll. Enter and Space on a link or
-  // button arrive as its click (above); Tab only moves focus (the skip link) and does not
-  win.addEventListener?.('keydown', (e) => {
-    const t = e?.target; if (t?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
-    if (/^(?:Arrow(?:Up|Down)|Page(?:Up|Down)|Home|End)$/.test(String(e?.key)) || ((e?.key === ' ' || e?.key === 'Spacebar') && !t?.closest?.(OPENS))) endSettle();
-  }, { capture: true });
-  // Tab moves focus; when that focus move scrolls the page (a control below or above the screen), the visitor has
-  // scrolled and the catch-up ends. Measured from the press to the frames after it (and on release, for a held Tab),
-  // leaving out the page's own scrolling (OWN_SCROLL); a Tab that only moves focus on screen keeps it open.
-  let tabAt = null;
-  const tabMoved = () => {
-    if (!tabAt) return;
-    const y = Number(win.scrollY ?? win.pageYOffset); const x = Number(win.scrollX ?? win.pageXOffset);
-    if (Number.isFinite(y) && Math.abs(y - tabAt.y - (OWN_SCROLL.y - tabAt.own)) >= 1) endSettle();
-    else if (Number.isFinite(x) && Math.abs(x - tabAt.x) >= 1) endSettle();
-  };
-  const later = (f) => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => win.requestAnimationFrame(f)) : setTimeout(f, 50));
-  win.addEventListener?.('keydown', (e) => {
-    if (e?.key !== 'Tab') return;
-    if (!tabAt) tabAt = { y: Number(win.scrollY ?? win.pageYOffset) || 0, x: Number(win.scrollX ?? win.pageXOffset) || 0, own: OWN_SCROLL.y };
-    later(tabMoved);
-  }, { capture: true });
-  win.addEventListener?.('keyup', (e) => { if (e?.key !== 'Tab') return; tabMoved(); tabAt = null; }, { capture: true });
   // the row the visitor points at keeps its place on screen when rows are merged in that window
   // (only while the pointer is on it: leaving the row or the feed forgets it, and the merge checks :hover again)
   root.addEventListener?.('pointerover', (e) => { const li = e?.target?.closest?.('li[data-key]'); hoverKey = li ? li.getAttribute('data-key') : null; }, { passive: true });
@@ -1757,6 +1795,16 @@ export async function start(root, win = globalThis) {
   const draw = () => { if (pressed()) { drawLater = true; return; } drawPage(); markNav(); namesOnPage(); };
   // the page code asks for a redraw when it registers: before the first draw that is the first draw's own work
   const redraw = () => { if (ready || !state.loaded) draw(); };
+  // the footer line: what was found live since the build (apps from the launches list, first publications of sites)
+  const liveFoot = () => {
+    const d = win.document; const foot = d?.querySelector?.('footer.foot'); if (!foot) return;
+    const sites = (Array.isArray(state.swarmRows) ? state.swarmRows : []).filter((r) => r && r.live && r.k === 'new').length;
+    const t = liveFoundText(liveAppCount(), sites);
+    let p = d.getElementById?.('live-found');
+    if (!t) { p?.remove?.(); return; }
+    if (!p) { p = d.createElement('p'); p.id = 'live-found'; foot.insertBefore(p, foot.children?.[1] || null); }
+    if (p.textContent !== t) p.textContent = t;
+  };
   const markNav = () => {
     const hsh = String(win.location?.hash || '');
     const cur = /^#\/apps/.test(hsh) ? 'apps' : /^#\/(people|profile)/.test(hsh) ? 'people' : isHome() ? 'feed' : null;
@@ -1766,6 +1814,9 @@ export async function start(root, win = globalThis) {
   };
   const drawPage = () => {
     state.now = clock();
+    // apps found live since the build join the apps (feed row, "new apps", the apps list, their page)
+    if (liveAppCount()) state.apps = withLiveApps(state.apps);
+    liveFoot();
     // the feed's rows show notes up to the cut the visitor accepted ("N new · show" moves it); other pages show every note
     try { NOTES.setCut?.(isHome() && num(state.cut?.block) != null ? Math.max(num(state.cut.block), num(NOTES.builtTo?.()) ?? 0) : null); } catch { /* notes show uncut */ }
     if (!state.loaded) { waiting(state.historyError ? 'the feed could not be read' : 'reading…'); return; }
@@ -2338,6 +2389,8 @@ export async function start(root, win = globalThis) {
   await new Promise((r) => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => (win.setTimeout || setTimeout)(r, 0)) : setTimeout(r, 0)));
   // sites and other swarm work: after the first items are on screen, before the chain catch-up
   loadSwarmRows(state, draw, win.fetch?.bind(win) || globalThis.fetch).catch(() => {}).then(() => sourceAnswered('sites'));
+  // new apps launched since the build: one read of the public launches list, after the first rows
+  readLiveApps(state.apps, win.fetch?.bind(win) || globalThis.fetch).then((n) => { if (n > 0) draw(); }).catch(() => {});
   picOpeners(root, win);
   // sidenotes: their own chunk, read from the chain after the first items are drawn
   notesBoot.then(() => NOTES.first).catch(() => {});

@@ -61,10 +61,11 @@ test('saved rows 23 hours old and 10 newer rows known at first draw: all join, t
   assert.equal(CATCHUP_MS, 15000);
 });
 
-test('a draw accepts known rows during the first catch-up; it ends on a wheel, touch move, opening click or page change', () => {
+test('a draw accepts known rows during the first catch-up; it ends on real scrolling, opening a thread or typing', () => {
   const src = read('home.mjs');
   assert.match(src, /if \(state\.cut && catching\.open\(\)\) \{\n\s+acceptKnown\(\);\n\s+catching\.taken\(\);/);
-  assert.match(src, /\['wheel', 'touchmove', 'hashchange'\]/);
+  assert.match(src, /win\.addEventListener\?\.\('scroll', settle\.scrolled, settleOpts\);/);
+  assert.doesNotMatch(src, /\['wheel', 'touchmove', 'hashchange'\]/);
   assert.match(src, /picMemo, onShowNew: showNew/);
 });
 

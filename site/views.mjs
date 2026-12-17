@@ -621,6 +621,8 @@ export function siteRow(doc, c, r, mixed = false) {
 }
 /** The site's own favicon (read from its page at build time), or a letter tile. */
 export function siteIcon(doc, r, cls = 'site-ico') {
+  // a site only the live read knows: imd's own screenshot first (its previewHash), else its favicon, else a letter tile
+  if (r.live && !r.icon && /^[0-9a-f]{64}$/.test(String(r.shot || ''))) return h(doc, 'img', { class: `${cls} site-shot-ico`, src: `https://api.imd.fun/artifacts/${r.shot}`, alt: '', width: '20', height: '20', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', 'aria-hidden': 'true' });
   return r.icon ? h(doc, 'img', { class: cls, src: r.icon, alt: '', width: '20', height: '20', loading: 'lazy', decoding: 'async', 'aria-hidden': 'true' })
     : h(doc, 'span', { class: `${cls} letter`, 'aria-hidden': 'true', 'data-l': (Array.from(String(r.name || r.host || '?').trim())[0] || '?').toUpperCase() });
 }

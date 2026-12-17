@@ -335,9 +335,13 @@ function tileOf(doc, c, p, onPress) {
   frame.style?.setProperty?.('aspect-ratio', `${z[0]} / ${z[1]}`);
   let w = p.words ? COL.tileWords(p.words) : null;
   // no picture, or one that does not load: the plain tile with the piece's own words (a wish), else its name
+  // a piece whose picture and name are still being read live: an empty tile of its size and no label until they answer
+  // (never the raw "#56" of a piece that turns out to be "issue #57"); "#id" only once the reads are over without a name
+  const loader = src ? null : mintLoaderNow();
+  let loading = Boolean(p.late && !w && loader && typeof loader.watch === 'function');
   const plain = () => {
     frame.className = `tile-pic tile-plain${w ? ' tile-words' : ''}`;
-    frame.replaceChildren(h(doc, 'span', { class: `tile-plain-name${w?.cut ? ' cut' : ''}` }, w ? w.text : p.name));
+    frame.replaceChildren(loading && !w ? '' : h(doc, 'span', { class: `tile-plain-name${w?.cut ? ' cut' : ''}` }, w ? w.text : p.name));
   };
   if (src && sized) {
     // the stored picture (the event-media cache)
@@ -346,9 +350,9 @@ function tileOf(doc, c, p, onPress) {
     im.addEventListener?.('error', plain, { once: true });
     frame.appendChild(im);
   } else { plain(); if (src) putPicture(doc, frame, src); }
-  const say = () => `${p.name}${w ? `, ${w.text}${w.cut ? '…' : ''}` : ''}${p.n > 1 ? `, ${p.n} copies` : ''}${notes ? `, ${plural(notes, 'note')}` : ''}: open its notes`;
+  const say = () => loading ? 'a piece, loading: open its notes' : `${p.name}${w ? `, ${w.text}${w.cut ? '…' : ''}` : ''}${p.n > 1 ? `, ${p.n} copies` : ''}${notes ? `, ${plural(notes, 'note')}` : ''}: open its notes`;
   // a name that may still be read live keeps to one line, so reading it moves nothing
-  const nameEl = h(doc, 'span', { class: p.late ? 'tile-name one' : 'tile-name', title: p.late ? p.name : null }, p.name);
+  const nameEl = h(doc, 'span', { class: p.late ? 'tile-name one' : 'tile-name', title: p.late && !loading ? p.name : null }, loading ? '' : p.name);
   const btn = h(doc, 'button', { type: 'button', class: 'tile', 'aria-expanded': 'false', 'aria-label': say() },
     frame,
     h(doc, 'span', { class: 'tile-meta' },
@@ -358,8 +362,14 @@ function tileOf(doc, c, p, onPress) {
   btn.addEventListener?.('click', () => onPress(p, subject, btn));
   // a piece with no stored picture (minted after the last build): its token's current tokenURI is read as the feed reads
   // a new mint's, once the tile comes near the screen; an older copy is asked when the newest one does not answer
-  const loader = src ? null : mintLoaderNow();
   if (loader && typeof loader.watch === 'function') {
+    // the reads are over: the label the piece has now (its name, else "#id"), in the tile and under it
+    const settle = () => {
+      if (!loading) return;
+      loading = false; nameEl.textContent = p.name; if (p.late) nameEl.setAttribute('title', p.name);
+      btn.setAttribute('aria-label', say());
+      if (!frame.querySelector?.('img') && !frame.querySelector?.('.tile-plain-name')) plain();
+    };
     const take = (got) => {
       if (!got || typeof got !== 'object' || got.failed === true) return false;
       const r = p.late ? COL.pieceName({ c: p.c, id: p.id, txt: p.txt }, { [`mint:${p.c}:${p.id}`]: got }, null, () => appNames(c, p.app)) : null;
@@ -375,13 +385,16 @@ function tileOf(doc, c, p, onPress) {
         if (frame.querySelector?.('.tile-plain-name')) plain();
         btn.setAttribute('aria-label', say());
       }
-      if (got.src && mintImageSrc(got.src)) putPicture(doc, frame, got.src);
+      if (got.src && mintImageSrc(got.src)) { const was = loading; loading = false; putPicture(doc, frame, got.src); loading = was; }
+      settle();
       return true;
     };
     const ids = [...new Set([String(p.id), ...(p.ids || []).map(String)])].slice(0, 3);
     loader.watch(frame, p.c, ids[0], async (got) => {
-      if (take(got) || !got?.failed) return;
+      if (take(got)) return;
+      if (!got?.failed) { settle(); return; }
       for (const id of ids.slice(1)) if (take(await loader.get(p.c, id))) return;
+      settle();
     });
   }
   return btn;

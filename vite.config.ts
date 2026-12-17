@@ -17,6 +17,13 @@ function copyData(): Plugin {
       const { fresh } = await import(pathToFileURL(resolve(__dirname, 'scripts/fresh.mjs')).href);
       const r = await fresh();
       console.log(`snapshot: ${r.events} events up to block ${r.toBlock} (${new Date(r.toTime * 1000).toISOString()})`);
+      // the sites are read again at every build (api.imd.fun/sites and the explorer), after the chain: their read time and
+      // the chain block it saw are written into site/sites.json. A site read older than the chain snapshot stops the build.
+      {
+        const { sitesStep } = await import(pathToFileURL(resolve(__dirname, 'scripts/sites-step.mjs')).href);
+        const s = await sitesStep({ root: __dirname, toBlock: r.toBlock, toTime: r.toTime });
+        console.log(`sites: read ${s.readAt} at block ${s.readBlock} · ${s.sites} sites · newest site block ${s.buildBlock}`);
+      }
       // hide lists: the pinned hidelists.js (sha-256 checked; any other file stops the build) and the note ids both
       // lists hide, written into site/notes.json so the first draw already leaves them out (scripts/hidelists.mjs)
       const { hidelistsStep } = await import(pathToFileURL(resolve(__dirname, 'scripts/hidelists.mjs')).href);

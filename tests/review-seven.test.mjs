@@ -62,11 +62,8 @@ test('the about chooser keeps each option by data-target and holds a fill while 
 
 test('the settling window stays open on Tab; a pointer that left the feed is not kept', () => {
   const src = read('home.mjs');
-  const at = src.indexOf("win.addEventListener?.('keydown', (e) => {\n    const t = e?.target;");
-  const line = at < 0 ? null : src.slice(at, src.indexOf('}, { capture: true });', at));
-  assert.ok(line, 'the keydown rule is found');
-  assert.doesNotMatch(line, /Tab/);
-  assert.match(line, /Page\(\?:Up\|Down\)/);
+  // a Tab that scrolls the page changes scrollY and ends it through the scroll rule; a focus-only Tab moves nothing
+  assert.doesNotMatch(src, /e\?\.key !== 'Tab'/);
   assert.match(src, /root\.addEventListener\?\.\('pointerleave', \(\) => \{ hoverKey = null; \}/);
   assert.match(src, /!li\.matches\(':hover'\)/);
   assert.match(src, /placePictures\(feed\.slice\(start, start \+ shown\), all, media, opts\.picMemo \|\| null, \{ filtered: filter !== 'all' \}\)/);

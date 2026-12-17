@@ -14,17 +14,12 @@ test('the first feed draw takes every known row whatever happened before it', ()
   assert.equal(c.open(), false);
 });
 
-test('a press or a click on nothing keeps the window open; scrolling and opening a control end it', () => {
+test('a press or a click on nothing keeps the window open; scrolling and opening a thread end it', () => {
   const src = read('home.mjs');
-  assert.match(src, /for \(const ev of \['wheel', 'touchmove', 'hashchange'\]\) win\.addEventListener\?\.\(ev, endSettle, settleOpts\);/);
-  assert.doesNotMatch(src, /\['wheel', 'touchmove', 'pointerdown', 'click', 'hashchange'\]/);
-  assert.match(src, /win\.addEventListener\?\.\('click', \(e\) => \{ if \(e\?\.target\?\.closest\?\.\(OPENS\)\) endSettle\(\); \}, settleOpts\);/);
-  assert.match(src, /const OPENS = 'a\[href\], button, summary, \[role="button"\], \[data-full\]';/);
-  // Enter no longer ends it by itself: on a link or button it arrives as the click
-  const at = src.indexOf("win.addEventListener?.('keydown', (e) => {\n    const t = e?.target;");
-  const rule = src.slice(at, src.indexOf('}, { capture: true });', at));
-  assert.doesNotMatch(rule, /Enter/);
-  assert.match(rule, /input, textarea, select/);
+  // no wheel, touch, key or any-button rule any more: only scrollY, a thread opening and typing (16 dec pass)
+  assert.doesNotMatch(src, /const OPENS = /);
+  assert.match(src, /win\.addEventListener\?\.\('click', \(e\) => \{ if \(opensThread\(e\?\.target\)\) endSettle\(\); \}, settleOpts\);/);
+  assert.match(src, /win\.addEventListener\?\.\('input', endSettle, settleOpts\);/);
 });
 
 test('an About press is followed on the whole page and ends when the list closes', () => {
