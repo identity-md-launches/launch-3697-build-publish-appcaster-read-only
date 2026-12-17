@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26646604, 2026-12-17 00:54 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26646730, 2026-12-17 01:20 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -263,3 +263,38 @@ Four findings from the review were reproduced or checked, then fixed. Nothing el
 - WebKit was not run, for the same missing system libraries as before.
 - The Tab and hover checks release the real chain's answers. Whether a newer row actually arrived inside the 3 s window depends on the chain at that moment. The feed did change in every run, but no hand-made door 17 event was injected.
 - Hosting is done by the publisher after this job, so the "Hosted" row and the live site were not checked here.
+
+## Profiles: collected, activity strip, start box (17 dec), and its review round
+
+What a profile shows (site/views-profile.mjs, site/collected.mjs; the build writes each wallet's `collected` and `activity` into `data/wallet/{xx}.json` in scripts/split.mjs):
+
+- **Tabs**: latest, collected · N, by app, built, all four on every profile that has anything on it. A tab with no rows shows its own empty words. Under 680 px the tabs are one line that scrolls sideways.
+- **Collected**: every mint that appcaster already indexes (Transfer or TransferSingle from the zero address) that went to this wallet, or that appcaster attributes to it as minter (the event's `person`), deduplicated by transaction, log and contract. There are no contract calls, no balances and no values. One card per app, newest piece first (block, then log index, then address). The count uses the app's words: "16 doors of 24" (Swarmvent Calendar's fixed set of 24 comes from the app, not from one piece's metadata), "2 issues", "3 pieces". A grid shows 5 across at 1280 and 3 at 390. Copies of one piece show "×N", and a notes bubble shows its count. More than 30 pieces gives "show all N". One grey line closes the tab.
+- **Tiles**: a tile shows only the picture the build cached (event media). A piece with no cached picture, or one whose picture fails to load, shows a plain tile with its name. Names are shown in full and wrap. A tile opens the thread of its newest copy's token, which is the same subject the feed's mint row for that copy opens. The thread is placed right after the tile's grid row (`aria-controls` names it).
+- **Summary strip**: 30 UTC days, ink or `#E4E4E1`, with "active on N of the last 30 days". Days and "since" come from events, collected mints, the launches of apps the wallet made, and its sidenotes.
+- **Start box**: shown only on an empty wallet, and only once its notes are known (the build's notes from `data/home.json` or `data/notes.json`, or the contract's index read to its end). Until then the summary says "reading notes…". If both fail, it says "notes could not be read" with a "try again" button. "open today's door" appears only inside Swarmvent Calendar's one season (1–24 December 2026 UTC, per its own chain.mjs). At any other time the first row is the most active app this week.
+
+Review round (9 findings and 3 advisories, all reproduced on the previous export; answers in `.imd-responses.json`): a minter-attributed mint is now collected; door tiles open the newest copy's token, as the feed row does; tiles make no tokenURI/uri calls; the start box waits for note data; the door is tied to the calendar's real season; app launches count in the strip and "since"; all four tabs are shown; the set of 24 comes from the app; same-block cards are ordered by log index; the thread sits under the tile's row; names wrap instead of being cut; a failed picture falls back to the named plain tile.
+
+### Checks run (17 dec, after the last source change)
+
+- `npm run build`: passed. It read the chain to block 26646730 (2026-12-17 01:20 UTC). Split gave 67,254 events and 3,787 wallets in 256 group files; there are 2,745 files in dist (limit 4,000).
+- `npm run typecheck`: passed.
+- `npm test`: 274 passed, 0 failed. `tests/collected.test.mjs` adds tests for the minter attribution with dedup, same-block card order, the fixed set of 24 without metadata, the 2026-only season and full piece names.
+- `tests/browser/collected.check.mjs` ran in Chromium headless shell on `dist/` at 1280×900 and 390×844, with off-machine requests refused: 46 of 46 passed.
+- A scratch replay of every finding ran at 390 and 1280 on the final export:
+  - 0x4337… shows a Registry card with "Sworn #8" and four tabs, and 0xbe80… shows four tabs and "made 1 app · 0 events · since 11 nov". With the clock at 2026-11-12 its strip has 2026-11-11 on.
+  - The door 15 tile and the feed's door 15 row both open `…a6c8…8376/106`.
+  - Tiles made 0 tokenURI/uri calls on 0x22af….
+  - 0x78fe… reads "1 door of 24".
+  - With the clock at 2027-12-17 the first start row is not the door. At 2026-12-17 it is "door 17 is open now".
+  - When door 13's picture returns 404, its tile becomes the plain "door 13" tile.
+  - With the note fixture in both note files and both delayed 2.2 s, there was no start box and no "nothing yet" before the note. When both sources failed, the page showed "notes could not be read" with a retry button and no start box.
+  - Card names wrap with no overflow.
+- Design probe `taste.mjs --out test/scratch/taste`: 15 of 16 checks pass. `casing` fails on the same uppercase side-box headings as before, which the brief keeps as they are. The 390 screenshot shows the app strip, "write a note", the filters and the first rows.
+
+### Not done or not checked
+
+- Pieces whose pictures the build has not cached (for example the newest doors) show the named plain tile until a build caches them. Tiles no longer read the token for a picture, because the brief allows no new contract calls.
+- The open thread is placed by the grid's column count when it opens. A later change of width does not move an open thread.
+- WebKit and a real phone were not run. Hosting is done by the publisher after this job, so the "Hosted" row and the live site were not checked here.

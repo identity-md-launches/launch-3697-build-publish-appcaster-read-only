@@ -1149,7 +1149,7 @@ a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, 
 .col-card { background: var(--paper); border: 1px solid var(--ink); padding: 12px 16px 16px; min-width: 0; }
 .col-head { display: flex; align-items: center; gap: 8px 12px; margin: 0 0 12px; min-width: 0; }
 .col-head .name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font: 600 var(--fs-s)/1.3 var(--mono); color: var(--ink); text-decoration: none; }
-.col-head .name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.col-head .name > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .col-head .name:hover > span { text-decoration: underline; }
 .col-head .count { flex: none; font: var(--fs-xs)/1.3 var(--mono); color: var(--mute); }
 .col-head .col-app { margin-left: auto; flex: none; padding: 8px 10px; min-height: 32px; display: inline-flex; align-items: center; }
@@ -1160,8 +1160,8 @@ a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, 
 .tile-pic img { display: block; width: 100%; height: auto; }
 .tile-plain { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; padding: 6px; background: var(--grey); }
 .tile-plain-name { font: var(--fs-xs)/1.3 var(--mono); text-align: center; overflow-wrap: anywhere; }
-.tile-meta { display: flex; align-items: center; gap: 4px; margin-top: 4px; min-height: 20px; font: var(--fs-xs)/1.3 var(--mono); }
-.tile-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-meta { display: flex; align-items: flex-start; gap: 4px; margin-top: 4px; min-height: 20px; font: var(--fs-xs)/1.3 var(--mono); }
+.tile-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .tile-copies { flex: none; color: var(--mute); }
 .tile-notes { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--ink); }
 .tile-notes .ico { width: 14px; height: 14px; }
@@ -1170,7 +1170,8 @@ a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, 
 .tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .col-more { display: block; margin-top: 8px; }
 .col-thread:empty { display: none; }
-.col-thread { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* the open thread: a full-width grid item right after the pressed tile's row */
+.col-thread { grid-column: 1 / -1; min-width: 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .col-thread-head { margin: 0 0 8px; }
 .col-foot { margin: 12px 0 0; font: var(--fs-xs)/1.4 var(--mono); color: var(--mute); }
 @media (max-width: 680px) { .col-foot { padding: 0 12px; } }

@@ -273,7 +273,8 @@ export async function split({ out = path.join(ROOT, 'dist/data'), site = path.jo
     const colMemo = new Map(); const actMemo = new Map();
     const collectedFor = (w) => {
       if (colMemo.has(w)) return colMemo.get(w);
-      const evs = (mintsTo.get(w) || []).map((i) => folded[i]);
+      // the mints to it, and the mints appcaster attributes to it (its own events: it minted them, whoever received)
+      const evs = [...new Set([...(mintsTo.get(w) || []), ...(byWho.get(w) || []).filter((i) => C.mintTo(folded[i]))])].map((i) => folded[i]);
       // the door a token opened is named by the app's own event in the same transaction
       const near = [...new Set(evs.map((e) => lc(e.tx)))].flatMap((t) => dayEvs.get(t) || []);
       const list = C.collectedOf([...evs, ...near], w);

@@ -101,3 +101,42 @@ test('the collected tab has its own route', () => {
   assert.equal(parseRoute(`#/profile/${W}?view=collected`).view, 'collected');
   assert.equal(parseRoute(`#/profile/${W}`).view, 'latest');
 });
+
+// ---------- review round on the collected tab ----------
+const OTHER = '0x946406805023f1b268f3cc9190eb9ff91a566973';
+const REG = '0x2222222222222222222222222222222222222222';
+
+test('a mint attributed to the wallet (its minter) counts, whoever received it, and once', () => {
+  const ev = { app: REG, event: 'Transfer', person: W, block: 900, logIndex: 4, tx: tx(9), time: T0, args: { from: ZERO, to: OTHER, tokenId: '8' }, tokenId: '8' };
+  const list = C.collectedOf([ev, { ...ev }], W);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, '8');
+  assert.equal(C.collectedOf([ev], OTHER).length, 1); // the recipient keeps it too
+  assert.equal(C.collectedOf([{ ...ev, person: OTHER }], W).length, 0); // neither minter nor recipient
+  assert.equal(C.mergeCollected(C.collectedOf([ev], W), C.collectedOf([ev], W)).length, 1);
+});
+
+test('apps whose newest pieces share a block are ordered by log index', () => {
+  const sv = { app: SV, event: 'Transfer', block: 500, logIndex: 10, tx: tx(50), time: T0, args: { from: ZERO, to: W, tokenId: '60' }, tokenId: '60' };
+  const dl = { app: DAILY, event: 'TransferSingle', block: 500, logIndex: 20, tx: tx(51), time: T0, args: { from: ZERO, to: W, id: '70', value: '1' }, tokenId: '70' };
+  assert.deepEqual(C.collectedGroups(C.collectedOf([sv, dl], W)).map((g) => g.app), [DAILY, SV]);
+  assert.deepEqual(C.collectedGroups(C.collectedOf([{ ...sv, logIndex: 30 }, dl], W)).map((g) => g.app), [SV, DAILY]);
+});
+
+test('a fixed set keeps its size when no piece brings metadata', () => {
+  const list = C.collectedOf(doors(1), W);
+  assert.equal(C.collectedGroups(list).at(0).count, '1 door');
+  assert.equal(C.collectedGroups(list, { setOf: (a) => (a === SV ? 24 : null) }).at(0).count, '1 door of 24');
+});
+
+test('the open door follows the calendar\'s one season (1 to 24 december 2026)', () => {
+  assert.equal(C.openDoor(Date.UTC(2026, 11, 1, 0, 0, 1) / 1000), 1);
+  assert.equal(C.openDoor(Date.UTC(2026, 11, 24, 23, 59) / 1000), 24);
+  assert.equal(C.openDoor(Date.UTC(2027, 11, 17, 1, 10) / 1000), null);
+  assert.equal(C.openDoor(Date.UTC(2025, 11, 17) / 1000), null);
+});
+
+test('a long piece name is kept whole', () => {
+  const x = { c: REG, id: '3' };
+  assert.equal(C.pieceName(x, { [`mint:${REG}:3`]: { text: 'The Same Beads, Another Thread\nmore' } }).name, 'The Same Beads, Another Thread');
+});

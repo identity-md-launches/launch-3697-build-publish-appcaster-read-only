@@ -62,14 +62,14 @@ for (const w of [1280, 390]) {
   say(`${w}: no prices or values in collected`, !r.prices);
   if (w === 390) say('390: summary under the header, before the tabs', r.sumInMain && r.sumTop < r.tabsTop);
   else say('1280: summary in the side column', !r.sumInMain);
-  await page.waitForTimeout(2500); await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/collected-${w}.png`, fullPage: false });
+  await page.waitForTimeout(2500); await page.screenshot({ path: `${process.env.SHOTS || 'test/scratch'}/collected-${w}.png`, fullPage: false });
   // a tile opens that piece's thread; the page above it does not move
   const before = await page.evaluate(() => { const t = document.querySelector('.tile'); return t.getBoundingClientRect().top; });
   await page.click('.tile');
   await page.waitForSelector('.col-thread .thread-box', { timeout: 5000 }).catch(() => {});
   const after = await page.evaluate(() => ({ top: document.querySelector('.tile').getBoundingClientRect().top, open: Boolean(document.querySelector('.col-thread .thread-box')), exp: document.querySelector('.tile').getAttribute('aria-expanded'), head: document.querySelector('.col-thread-head')?.textContent }));
   say(`${w}: a tile opens its thread in place`, after.open && after.exp === 'true' && Math.abs(after.top - before) < 1, after.head);
-  await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/thread-${w}.png`, fullPage: false });
+  await page.screenshot({ path: `${process.env.SHOTS || 'test/scratch'}/thread-${w}.png`, fullPage: false });
   await page.click('.tile');
   say(`${w}: pressing it again closes the thread`, await page.evaluate(() => !document.querySelector('.col-thread .thread-box')));
   // more than 30 pieces: 30 and "show all N"
@@ -78,12 +78,12 @@ for (const w of [1280, 390]) {
   const big = await page.evaluate(() => { const c = [...document.querySelectorAll('.col-card')].find((x) => x.querySelector('.col-more')); return c ? { tiles: c.querySelectorAll('.tile').length, more: c.querySelector('.col-more').textContent } : null; });
   say(`${w}: 30 tiles and "show all N"`, big && big.tiles === 30 && /^show all \d+$/.test(big.more), JSON.stringify(big));
   if (big) { await page.click('.col-more'); const n = await page.evaluate(() => Math.max(...[...document.querySelectorAll('.col-card')].map((c) => c.querySelectorAll('.tile').length))); say(`${w}: show all shows every piece`, n === Number(big.more.split(' ')[2]), n); }
-  await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/big-${w}.png`, fullPage: false });
+  await page.screenshot({ path: `${process.env.SHOTS || 'test/scratch'}/big-${w}.png`, fullPage: false });
   // the latest tab keeps its rows, with the summary box added
   await page.goto(`${BASE}#/profile/${A}`); await page.reload();
   await page.waitForSelector('.col-main .item', { timeout: 15000 }).catch(() => {});
   say(`${w}: latest tab still lists its rows`, await page.evaluate(() => document.querySelectorAll('.col-main .item').length > 0));
-  await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/latest-${w}.png`, fullPage: false });
+  await page.screenshot({ path: `${process.env.SHOTS || 'test/scratch'}/latest-${w}.png`, fullPage: false });
   // an empty wallet: header, "nothing yet", an all-grey strip, three ways to start, no tabs
   await page.goto(`${BASE}#/profile/${EMPTY}`); await page.reload();
   await page.waitForSelector('.start-box', { timeout: 15000 }).catch(() => {});
@@ -99,7 +99,7 @@ for (const w of [1280, 390]) {
   say(`${w}: empty summary`, e.line === 'nothing yet' && e.sq === 30 && e.ink === 0 && e.cnt === 'active on 0 of the last 30 days');
   say(`${w}: three ways, label`, e.rows.length === 3 && e.note === 'each one shows up here' && e.rows[2][3] === 'https://explorer.imd.fun/launch', e.rows.map((r) => r.join(' / ')).join(' || '));
   say(`${w}: empty page has no sideways overflow`, e.overflow <= 0);
-  await page.screenshot({ path: `${process.env.SHOTS || '/tmp'}/empty-${w}.png`, fullPage: true });
+  await page.screenshot({ path: `${process.env.SHOTS || 'test/scratch'}/empty-${w}.png`, fullPage: true });
   await page.click('.start-row button.btn');
   await page.waitForSelector('[data-compose] textarea', { timeout: 8000 }).catch(() => {});
   const wr = await page.evaluate(() => ({ hash: location.hash, ta: Boolean(document.querySelector('[data-compose] textarea')) }));

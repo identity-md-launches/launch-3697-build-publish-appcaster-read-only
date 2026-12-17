@@ -1579,7 +1579,23 @@ export function install(win = globalThis, { built = 'file' } = {}) {
   NOTES.built = (d) => {
     if (d && Array.isArray(d.logs)) { if (loadBuilt(d)) changed(); booted(); return; }
     if (fileAsked) return; fileAsked = true;
-    readJson('notes.json').then((x) => { if (loadBuilt(x)) changed(); }).finally(() => booted());
+    readBuiltFile().finally(() => booted());
+  };
+  // data/notes.json, read once (and again by retry): an answer that is not the build's notes marks the file failed
+  const readBuiltFile = () => readJson('notes.json').then((x) => {
+    if (x && Array.isArray(x.logs)) { store.builtFailed = false; loadBuilt(x); } else store.builtFailed = true;
+    changed();
+  });
+  // a wallet's notes are known once the build's notes are in, or the contract's index has been read to its end:
+  // an empty profile waits for this before it says "nothing yet" (views-profile.mjs)
+  NOTES.resolved = () => store.builtTo != null || store.state === 'live';
+  // both ways failed: the build's file did not load and the contract could not be read
+  NOTES.failed = () => !NOTES.resolved() && Boolean(store.builtFailed) && store.state === 'error';
+  NOTES.retry = () => {
+    if (store.state === 'error') store.state = 'reading';
+    store.builtFailed = false; changed();
+    if (store.builtTo == null) readBuiltFile();
+    readNotes();
   };
   if (built === 'file') NOTES.built(null);
   NOTES.first = NOTES.boot.then(() => readNotes());

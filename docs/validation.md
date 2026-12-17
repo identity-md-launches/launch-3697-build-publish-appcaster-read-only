@@ -379,3 +379,16 @@ Coverage: all six domains, checked against the changed code. That is site/notes.
 - UI: a tap on an About option is kept when results change during the press (site/notes.mjs `fill`, site/home.mjs `draw` hold); fixed.
 
 Remaining: the probe's `casing` result (pre-existing headings), WebKit not run, and no real iPhone.
+
+## Profiles review round (17 dec): Better Interface review
+
+Coverage: all six domains, checked against site/views-profile.mjs, site/collected.mjs, the notes state in site/notes.mjs (`NOTES.resolved`, `failed`, `retry`) and the collected styles in site/style.css. It was rendered in Chromium headless shell at 1280 and 390 px, and the probe also ran at 320 and 1440. The commands and results are in the README under "Profiles: collected, activity strip, start box".
+
+- Accessibility: a tile's thread opened below the whole grid. It is now an `li` right after the tile's row, and the tile's `aria-controls` names it (site/views-profile.mjs `collectedCard`). Fixed. A failed picture left an unnamed empty frame. It now falls back to the named plain tile (site/views-profile.mjs `tileOf`). Fixed.
+- Layout: card and tile names were cut with an ellipsis (site/style.css `.col-head .name > span`, `.tile-name`) and pieceName truncated long names (site/collected.mjs). They now wrap whole. Fixed. A 390 check shows "Swarmvent Calendar" on two lines with no overflow.
+- Writing: an empty profile no longer says "nothing yet" before its notes are known ("reading notes…", or "notes could not be read" with "try again"). Fixed.
+- Typography: no new sizes; the probe reports 6 sizes.
+- Colors: unchanged. The strip keeps two states, ink and `#E4E4E1`, and the probe's contrast check passes.
+- UI: all four tabs are always shown (site/views-profile.mjs `toggle`). Fixed.
+
+Probe: 15 of 16 checks pass. `casing` fails on the pre-existing uppercase side-box headings, which are left as they are because the brief keeps the other boxes. WebKit and a real phone were not run.

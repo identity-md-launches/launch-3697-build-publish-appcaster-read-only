@@ -1,11 +1,11 @@
 // appcaster: the profile page, its own chunk (loaded by views.mjs route() on the first visit to it).
 
-import { h, link, img, previewOf, buildFeed, appName, walletLabel, shortAddr, etherscanAddr, isMint, appIcon, cleanDesc, withNotes, leadOf, safeUrl, weekRows, mintLoaderNow, fadeIn } from './home.mjs';
+import { h, link, img, previewOf, buildFeed, appName, walletLabel, shortAddr, etherscanAddr, isMint, appIcon, cleanDesc, withNotes, leadOf, safeUrl, weekRows, fadeIn } from './home.mjs';
 
 import { groupFeed, fillList, isWallet, isKnownContract, NOTES } from './feed.mjs';
 import { avatar } from './names.mjs';
 import { mintLabel, actIcon } from './feed.mjs';
-import { threadInPlace, tokenSubject, doorToken } from './notes.mjs';
+import { threadInPlace, tokenSubject } from './notes.mjs';
 import { mintImageSrc } from './mint-picture.mjs';
 import * as COL from './collected.mjs';
 
@@ -64,11 +64,16 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     h(doc, 'a', { href: `#/app/${a}`, class: 'name nm' }, appIcon(doc, c.apps, a), h(doc, 'span', null, appName(c.apps, a))), extra);
   // what the wallet collected (every mint to it through an indexed app) and the days it did anything (UTC)
   const col = collectedData(c, addr);
-  const act = activityOf(c, addr, did, col.list);
+  const act = activityOf(c, addr, did, col.list, made);
   const nothing = !(total ?? did.length) && !did.length && !nb.events && !posts.length && !nb.rows.length && !made.length
     && !col.list.length && !(ordered && ordered.length) && !jobsOf(c, addr).length;
+  // "nothing" is only said once the wallet's notes are known (the build's notes read, or the contract's index):
+  // until then an empty-looking wallet may still have a note or a post
+  const notesKnown = Boolean(NOTES.ready && typeof NOTES.resolved === 'function' && NOTES.resolved());
+  const notesFailed = Boolean(NOTES.ready && typeof NOTES.failed === 'function' && NOTES.failed());
   const since = act.first != null ? COL.sinceWords(act.first, c.now) : null;
-  const sumLine = nothing ? 'nothing yet' : [facts, since ? `since ${since}` : null].filter(Boolean).join(' · ');
+  const sumLine = nothing ? (notesKnown ? 'nothing yet' : notesFailed ? 'notes could not be read' : 'reading notes…')
+    : [facts, since ? `since ${since}` : null].filter(Boolean).join(' · ');
   // the summary box: in the side column at a desktop width, directly under the header at a phone's (style.css)
   const sumBox = (where) => h(doc, 'section', { class: `box box-sum sum-${where}`, 'aria-labelledby': `${where}-sum` },
     h(doc, 'h2', { class: 'box-title', id: `${where}-sum` }, 'summary'),
@@ -102,10 +107,18 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
   const toggle = h(doc, 'nav', { class: 'tabs', 'aria-label': 'profile view' },
     // by app from the snapshot's counts too: a wallet whose group kept none of its events still has apps
     tab('latest', 'latest', base), tab('collected', `collected · ${COL.pieceCount(col.groups)}`, `${base}?view=collected`),
-    did.length || groups.some((g) => g.count) ? tab('apps', 'by app', `${base}?view=apps`) : null,
-    (ordered && ordered.length) || made.length || jobsOf(c, addr).length ? tab('built', 'built', `${base}?view=built`) : null);
-  // a wallet with nothing on appcaster: the header, its summary and three ways to start, no tabs
-  if (nothing && NOTES.ready && kind === 'wallet') {
+    // all four on every profile with anything on it; a tab with no rows shows its own empty words
+    tab('apps', 'by app', `${base}?view=apps`), tab('built', 'built', `${base}?view=built`));
+  // a wallet with nothing on appcaster: the header, its summary and three ways to start, no tabs. The start box waits
+  // until the wallet's notes are known (a note-only profile is not empty); a failed read says so and offers a retry
+  if (nothing && kind === 'wallet' && NOTES.ready && !notesKnown) {
+    const status = notesFailed
+      ? h(doc, 'p', { class: 'empty', role: 'status' }, 'notes could not be read. ', retryButton(doc))
+      : h(doc, 'p', { class: 'empty', role: 'status' }, 'reading notes…');
+    place(root, pageSide(doc, c, 'profile-view', label, side, head, sumBox('top'), status));
+    return { groups: 0, events: 0, made: 0, view: notesFailed ? 'notes-failed' : 'checking', start: false };
+  }
+  if (nothing && notesKnown && kind === 'wallet') {
     place(root, pageSide(doc, c, 'profile-view', label, side, head, sumBox('top'), startBox(doc, c)));
     return { groups: 0, events: 0, made: 0, view: 'start', start: true };
   }
@@ -191,14 +204,28 @@ export function collectedData(c, addr) {
   const entry = c.pre?.wallet?.[who] || null;
   const media = { ...(entry?.media || {}), ...(c.media || {}) };
   const list = COL.mergeCollected(entry?.collected, COL.collectedOf(c.events, who));
-  const groups = COL.collectedGroups(list, { media, leadOf: (a) => leadOf(c.apps, a) || a, label: (x) => mintLabel(c.apps, { app: x.app, contract: x.c }, x.id, media) });
+  const groups = COL.collectedGroups(list, { media, leadOf: (a) => leadOf(c.apps, a) || a, label: (x) => mintLabel(c.apps, { app: x.app, contract: x.c }, x.id, media),
+    setOf: (a) => (a === calendarOf(c) ? COL.SWARMVENT.doors : null) });
   return { list, groups, media };
 }
 
-/** The UTC days the wallet did anything appcaster shows (its events, mints to it, its notes, posts and likes). */
-export function activityOf(c, addr, did, collected) {
+function retryButton(doc) {
+  const b = h(doc, 'button', { type: 'button', class: 'q-btn' }, 'try again');
+  b.addEventListener?.('click', () => { if (typeof NOTES.retry === 'function') NOTES.retry(); });
+  return b;
+}
+
+/** The launch times of the apps this wallet made, as its "latest" shows them (buildFeed's launch rows). */
+function launchTimes(c, made) {
+  if (!made || !made.length) return [];
+  return buildFeed(Object.fromEntries(made.filter((a) => c.apps?.[a]).map((a) => [a, c.apps[a]])), [])
+    .filter((it) => it.kind === 'launch').map((it) => Number(it.time));
+}
+
+/** The UTC days the wallet did anything appcaster shows (its events, mints, app launches, its notes, posts and likes). */
+export function activityOf(c, addr, did, collected, made = []) {
   const entry = c.pre?.wallet?.[lc(addr)] || null;
-  const times = [...did.map((e) => Number(e.time)), ...collected.map((x) => x.t),
+  const times = [...did.map((e) => Number(e.time)), ...collected.map((x) => x.t), ...launchTimes(c, made),
     ...(typeof NOTES.times === 'function' ? NOTES.times(addr) : [])].filter((t) => Number.isFinite(t) && t > 0);
   const days = new Set([...(entry?.activity?.days || []), ...times.map(COL.dayOf)]);
   const firsts = [entry?.activity?.first, ...times].filter((t) => Number.isFinite(t) && t > 0);
@@ -224,11 +251,17 @@ function appHref(c, a) {
   return site || `#/app/${a}`;
 }
 
-/** The thread a piece opens: the one the feed opens for it (a door's first token, else the token itself). */
+/** Swarmvent Calendar's lead address among the indexed apps, or null. */
+function calendarOf(c) {
+  return Object.keys(c.apps || {}).find((a) => /swarmvent/i.test(String(c.apps[a]?.name || '')) && leadOf(c.apps, a) === a) || null;
+}
+
+/**
+ * The thread a piece opens: the one the feed opens for its representative mint, its newest copy (p.c, p.id). The
+ * feed's mint row opens the token that row minted (notes.mjs rowThing), so the tile, its bubble and that row agree.
+ */
 function pieceSubject(p) {
-  if (p.kind === 'door' && p.d != null) return doorToken(p.c, String(p.d)) || tokenSubject(p.c, String(Math.min(...p.ids.map(Number))));
-  if (p.kind === 'door') { const m = /^door:0x[0-9a-f]{40}:(\d+)$/.exec(p.key); const t = m ? doorToken(p.c, m[1]) : null; if (t) return t; }
-  return tokenSubject(p.c, p.id);
+  return tokenSubject(p.c, String(p.id));
 }
 
 function tileOf(doc, c, p, onPress) {
@@ -236,19 +269,19 @@ function tileOf(doc, c, p, onPress) {
   const notes = NOTES.ready && typeof NOTES.count === 'function' ? NOTES.count(subject) : 0;
   const src = p.src ? mintImageSrc(p.src) : null;
   const frame = h(doc, 'span', { class: src ? 'tile-pic' : 'tile-pic tile-plain' });
-  const put = (u, w, hh) => {
-    const im = fadeIn(h(doc, 'img', { src: u, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }));
-    if (w > 0 && hh > 0) { im.setAttribute('width', String(w)); im.setAttribute('height', String(hh)); frame.style?.setProperty?.('aspect-ratio', `${w} / ${hh}`); }
-    frame.className = 'tile-pic';
-    frame.replaceChildren(im);
+  // no picture, or one that does not load: the plain tile with the piece's name
+  const plain = () => {
+    frame.className = 'tile-pic tile-plain';
+    frame.style?.removeProperty?.('aspect-ratio');
+    frame.replaceChildren(h(doc, 'span', { class: 'tile-plain-name' }, p.name));
   };
-  if (src) put(src, p.w, p.h);
-  else {
-    frame.appendChild(h(doc, 'span', { class: 'tile-plain-name' }, p.name));
-    // a picture the snapshot does not hold is read from the token, as the feed reads it; none: the plain tile stays
-    const loader = mintLoaderNow();
-    if (loader && typeof loader.watch === 'function') loader.watch(frame, p.c, p.id, (got) => { const u = got && typeof got === 'object' ? mintImageSrc(got.src) : null; if (u) put(u, Number(got.w) || 0, Number(got.h) || 0); });
-  }
+  // only the picture the index already holds (the event-media cache): the tile never reads the token contract
+  if (src) {
+    const im = fadeIn(h(doc, 'img', { src, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }));
+    if (p.w > 0 && p.h > 0) { im.setAttribute('width', String(p.w)); im.setAttribute('height', String(p.h)); frame.style?.setProperty?.('aspect-ratio', `${p.w} / ${p.h}`); }
+    im.addEventListener?.('error', plain, { once: true });
+    frame.appendChild(im);
+  } else plain();
   const btn = h(doc, 'button', { type: 'button', class: 'tile', 'aria-expanded': 'false', 'aria-label': `${p.name}${p.n > 1 ? `, ${p.n} copies` : ''}${notes ? `, ${plural(notes, 'note')}` : ''}: open its notes` },
     frame,
     h(doc, 'span', { class: 'tile-meta' },
@@ -264,10 +297,20 @@ function collectedCard(doc, c, addr, g) {
   const cardKey = `${lc(addr)}:${g.app}`;
   const all = SHOW_ALL.has(cardKey);
   const shown = all ? g.pieces : g.pieces.slice(0, COL.SHOW_MAX);
-  const thread = h(doc, 'div', { class: 'col-thread' });
+  // the open thread sits in the grid right after the pressed tile's row (a full-width grid item), so it is next to
+  // the tile on screen and in reading order; the tiles name it with aria-controls
+  const threadId = `col-thread-${lc(addr).slice(2, 10)}-${g.app.slice(2, 12)}`;
+  const thread = h(doc, 'li', { class: 'col-thread', id: threadId });
   const grid = h(doc, 'ul', { class: 'col-grid' });
   const tiles = new Map();
-  const close = () => { OPEN_TILE.delete(cardKey); thread.replaceChildren(); for (const b of tiles.values()) b.setAttribute('aria-expanded', 'false'); };
+  const close = () => { OPEN_TILE.delete(cardKey); thread.replaceChildren(); thread.remove?.(); for (const b of tiles.values()) b.setAttribute('aria-expanded', 'false'); };
+  const columns = () => {
+    const win = doc.defaultView;
+    // the grid's own columns once it is on the page; before that, the widths style.css gives (3 up to 680 px, else 5)
+    const n = win && typeof win.getComputedStyle === 'function' ? String(win.getComputedStyle(grid).gridTemplateColumns || '').split(' ').filter((x) => /px$/.test(x)).length : 0;
+    if (n > 0) return n;
+    return win && typeof win.matchMedia === 'function' && win.matchMedia('(max-width: 680px)').matches ? 3 : 5;
+  };
   const open = (p, subject, btn) => {
     if (OPEN_TILE.get(cardKey) === p.key) { close(); btn.focus?.({ preventScroll: true }); return; }
     close();
@@ -275,8 +318,15 @@ function collectedCard(doc, c, addr, g) {
     btn.setAttribute('aria-expanded', 'true');
     thread.replaceChildren(h(doc, 'p', { class: 'note-meta col-thread-head' }, `notes on ${name} ${p.name}`),
       threadInPlace(doc, subject, `collected:${lc(addr)}:${p.key}`, { onEscape: () => { close(); btn.focus?.({ preventScroll: true }); } }));
+    const items = [...grid.children].filter((li) => li !== thread);
+    const at = Math.max(0, items.findIndex((li) => li.contains?.(btn)));
+    const cols = columns();
+    const last = items[Math.min(items.length - 1, Math.floor(at / cols) * cols + cols - 1)];
+    if (last && last.nextSibling) grid.insertBefore(thread, last.nextSibling); else grid.appendChild(thread);
+    const win = doc.defaultView;
+    if (win && typeof thread.getBoundingClientRect === 'function' && thread.getBoundingClientRect().top > (win.innerHeight || 0) - 80) thread.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   };
-  for (const p of shown) { const b = tileOf(doc, c, p, open); tiles.set(p.key, b); grid.appendChild(h(doc, 'li', null, b)); }
+  for (const p of shown) { const b = tileOf(doc, c, p, open); b.setAttribute('aria-controls', threadId); tiles.set(p.key, b); grid.appendChild(h(doc, 'li', null, b)); }
   const was = OPEN_TILE.get(cardKey);
   if (was && tiles.has(was)) { OPEN_TILE.delete(cardKey); const p = shown.find((x) => x.key === was); open(p, pieceSubject(p), tiles.get(was)); }
   const card = h(doc, 'section', { class: 'col-card', 'aria-label': `${name}: ${g.count}` },
@@ -290,7 +340,6 @@ function collectedCard(doc, c, addr, g) {
     more.addEventListener?.('click', () => { SHOW_ALL.add(cardKey); const next = collectedCard(doc, c, addr, g); card.replaceWith(next); next.querySelectorAll('.tile')[COL.SHOW_MAX]?.focus?.({ preventScroll: true }); });
     card.appendChild(more);
   }
-  card.appendChild(thread);
   return card;
 }
 
@@ -311,7 +360,7 @@ function weekTop(c) {
 
 /** Three ways to start, on a profile with nothing on it. */
 export function startBox(doc, c) {
-  const cal = Object.keys(c.apps || {}).find((a) => /swarmvent/i.test(String(c.apps[a]?.name || '')) && leadOf(c.apps, a) === a);
+  const cal = calendarOf(c);
   const door = cal ? COL.openDoor(c.now) : null;
   let first;
   if (cal && door != null) first = { title: "open today's door", line: `${appName(c.apps, cal)} · door ${door} is open now`, href: appHref(c, cal) };
