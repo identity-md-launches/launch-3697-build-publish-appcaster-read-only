@@ -1160,7 +1160,7 @@ a:focus-visible, button:focus-visible, .chip:focus-visible, .tab:focus-visible, 
 .tile-plain { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; padding: 6px; background: var(--grey); }
 /* a tile's size is its ratio, whatever its text: a name clips, the first 60 characters of a wish may grow it */
 .tile-plain { overflow: hidden; }
-.tile-words { overflow: visible; align-items: flex-start; justify-content: flex-start; }
+.tile-words { overflow: visible; align-items: flex-start; justify-content: flex-start; padding: 4px; }
 .tile-plain-name { font: var(--fs-xs)/1.3 var(--mono); text-align: center; overflow-wrap: anywhere; min-width: 0; }
 .tile-words .tile-plain-name { text-align: left; }
 .tile-plain-name.cut::after { content: "…"; }

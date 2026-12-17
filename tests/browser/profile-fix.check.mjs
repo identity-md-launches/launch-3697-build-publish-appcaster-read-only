@@ -21,7 +21,7 @@ const srv = http.createServer(async (req, res) => {
 });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
 const BASE = `http://127.0.0.1:${srv.address().port}/`;
-const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
+const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'], ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}) });
 const out = []; let failed = 0;
 const say = (n, ok, info = '') => { out.push(`${ok ? 'pass' : 'FAIL'}  ${n}${info !== '' ? `  (${info})` : ''}`); if (!ok) failed++; };
 
@@ -41,7 +41,7 @@ const taken = (block, day, id) => ({ address: SV, topics: [T_TAKEN, `0x${word(da
 const PNG = readFileSync(path.join(DIST, 'og.png'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** o.logs: app events; o.logsAfter / o.noteAfter: ms their read takes; o.logsFail() / o.noteFail(): it fails now; o.sites: ms. */
+/** o.token(to, id): a tokenURI's json, answered after o.tokenAfter ms (else the defaults below); o.logs: app events; o.logsAfter / o.noteAfter: ms their read takes; o.logsFail() / o.noteFail(): it fails now; o.sites: ms. */
 async function open(width, hash, o = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: width > 500 ? 900 : 844 } });
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
@@ -69,6 +69,7 @@ async function open(width, hash, o = {}) {
       if (to === SIDENOTES && data === '0x4313c30f') { if (o.noteAfter) await sleep(o.noteAfter); return o.noteFail?.() ? bad : ok(`0x${word(NOTE_TOP)}`); }
       if (data.startsWith('0xc87b56dd')) {
         const id = Number(BigInt(`0x${data.slice(10, 74)}`)); asked.push(`${to}:${id}`);
+        if (o.token) { const j = o.token(to, id); if (j) { if (o.tokenAfter) await sleep(o.tokenAfter); return ok(tokenJson(j)); } }
         if (to === SV) return ok(tokenJson({ name: `Swarmvent Calendar door 16 #${id}`, image: 'ipfs://bafybeig5hsrunnrjvvpew4yg2fimjgepsiu23ibgdg5xwiearnc3rynzfa/artifacts/print.png' }));
         if (to === CHANGEME) return ok(tokenJson({ name: 'changeme', description: 'a wish' }));
       }
@@ -122,7 +123,7 @@ async function collected(w) {
   const a = await read();
   const door = (l) => l.find((x) => x.label === 'door 16');
   say(`${w}: door 16 is drawn as a text tile first`, door(a) && !door(a).img, JSON.stringify(door(a)));
-  await p.waitForFunction(() => [...document.querySelectorAll('.tile')].find((t) => t.querySelector('.tile-name').textContent === 'door 16')?.querySelector('img')?.naturalWidth > 0, null, { timeout: 9000 }).catch(() => {});
+  await until(p, () => [...document.querySelectorAll('.tile')].find((t) => t.querySelector('.tile-name').textContent === 'door 16')?.querySelector('img')?.naturalWidth > 0, null, 9000);
   const b = await read();
   say(`${w}: then its token's picture is in place`, door(b)?.img, asked.filter((x) => x.startsWith(SV)).join(','));
   say(`${w}: nothing moved`, JSON.stringify(a.map((x) => x.box)) === JSON.stringify(b.map((x) => x.box)), `${b.length} tiles`);
@@ -176,7 +177,7 @@ async function catchUpRows(w) {
   const want = [logs[1].transactionHash, logs[0].transactionHash];
   const quiet = await open(w, '', { logs, logsAfter: 8000, sites: 3000 });
   await quiet.p.waitForSelector('.feed li.item[data-key]'); const before = await rowsNow(quiet.p);
-  await quiet.p.waitForFunction((t) => document.querySelector(`li[data-tx="${t}"]`) || document.querySelector('.new-btn'), want[0], { timeout: 13000 }).catch(() => {});
+  await until(quiet.p, (t) => Boolean(document.querySelector(`li[data-tx="${t}"]`) || document.querySelector('.new-btn')), want[0], 13000);
   const at = quiet.since(); await sleep(1200); const a = await rowsNow(quiet.p);
   say(`${w}: home: two rows read at 8 s are in place, newest first, no bar`, at >= 8000 && a.bar === null && JSON.stringify(a.rows.slice(0, 2)) === JSON.stringify(want) && a.rows[2] === before.rows[0], `${at} ms, bar ${a.bar}, first rows ${a.rows.map((x) => x.slice(0, 8))}, before ${before.rows.map((x) => x.slice(0, 8))}`);
   await quiet.p.screenshot({ path: `${SHOTS}/fix-home-${w}.png` });
@@ -193,8 +194,92 @@ async function barRows(w, what) {
   say(`${w}: home: after ${what === 'late' ? '15 s without an answer' : what === 'scroll' ? 'a scroll' : 'typing a note'}, rows wait behind the bar`, r.bar === '2 new · show', `${s.since()} ms, ${r.bar}`);
   await s.ctx.close();
 }
+// the revision's findings: a frame with no stored size keeps its square when the picture arrives; a picture read from a
+// later gateway is shown from that gateway again; text read live fills its tile; a Tab that scrolls ends the catch-up
+/** Polls fn(arg) in the page until it is true or ms pass (waitForFunction is refused by the page's script-src). */
+async function until(p, fn, arg, ms) { const end = Date.now() + ms; while (Date.now() < end) { if (await p.evaluate(fn, arg).catch(() => false)) return true; await sleep(150); } return false; }
+const INHAB = '0x096a35b1137d2e81ae2beaeacfe94fc51951e1f3';
+const frames = (p) => p.evaluate(() => [...document.querySelectorAll('.col-card .tile')].map((t) => { const b = t.querySelector('.tile-pic').getBoundingClientRect(); const im = t.querySelector('img');
+  return { label: t.querySelector('.tile-name').textContent, text: t.querySelector('.tile-plain-name')?.textContent ?? null, box: [b.x, b.y + scrollY, b.width, b.height].map((v) => Math.round(v * 10) / 10), img: im ? im.naturalWidth : null, ar: getComputedStyle(t.querySelector('.tile-pic')).aspectRatio }; }));
+async function unsized(w) {
+  const uri = `data:image/png;base64,${PNG.toString('base64')}`;
+  const { ctx, p, errs, asked } = await open(w, '', { token: (to, id) => ({ name: `Inhabitant #${id}`, image: uri }), tokenAfter: 3500 });
+  await p.goto(`${BASE}?u#/profile/${INHAB}?view=collected`); await p.waitForSelector('.col-card .tile');
+  const a = await frames(p);
+  await until(p, () => [...document.querySelectorAll('.col-card .tile img')].some((x) => x.naturalWidth > 0), null, 12000);
+  await sleep(500); const b = await frames(p);
+  say(`${w}: no stored size: the picture arrives in a square frame`, b.some((x) => x.img > 0) && b.every((x) => x.box[3] > 20 && x.ar !== 'auto'), JSON.stringify(b.slice(0, 2)) + asked.join());
+  say(`${w}: no stored size: nothing moved`, JSON.stringify(a.map((x) => x.box)) === JSON.stringify(b.map((x) => x.box)), JSON.stringify([a[0]?.box, b[0]?.box, a.at(-1)?.box, b.at(-1)?.box]));
+  await p.evaluate(() => window.appcaster.redraw()); await sleep(400); const c = await frames(p);
+  say(`${w}: no stored size: a redraw keeps it`, c.some((x) => x.img > 0) && JSON.stringify(c.map((x) => x.box)) === JSON.stringify(b.map((x) => x.box)));
+  say(`${w}: no page errors (unsized)`, errs.length === 0, errs.join(' | '));
+  await ctx.close();
+}
+async function gateway(w) {
+  const { ctx, p, errs } = await open(w, '');
+  await ctx.route(/\/data\/wallet\/b9\.json/, async (r) => {
+    const f = JSON.parse(readFileSync(path.join(DIST, 'data/wallet/b9.json'), 'utf8'));
+    delete f[PEG].media[`mint:${SV}:115`];
+    await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(f) });
+  });
+  await ctx.route(/imd-ipfs\.xyz\/ipfs\//, (r) => r.abort());
+  await p.goto(`${BASE}?g#/profile/${PEG}?view=collected`); await p.waitForSelector('.col-card .tile');
+  await p.evaluate(() => [...document.querySelectorAll('.tile')].find((t) => t.querySelector('.tile-name').textContent === 'door 16')?.scrollIntoView({ block: 'center' }));
+  const door = () => p.evaluate(() => { const im = [...document.querySelectorAll('.tile')].find((t) => t.querySelector('.tile-name').textContent === 'door 16')?.querySelector('img'); return im ? { w: im.naturalWidth, src: im.currentSrc.slice(0, 40), h: im.parentElement.getBoundingClientRect().height } : null; });
+  await until(p, () => [...document.querySelectorAll('.tile')].find((t) => t.querySelector('.tile-name').textContent === 'door 16')?.querySelector('img')?.naturalWidth > 0, null, 20000);
+  const a = await door();
+  say(`${w}: door 16 is read from a later gateway`, a?.w > 0 && !a.src.includes('imd-ipfs'), JSON.stringify(a));
+  await p.click('.tabs a:nth-child(1)'); await p.waitForSelector('.col-main .item'); await p.click('.tabs a:nth-child(2)'); await p.waitForSelector('.col-card .tile');
+  await sleep(1500); const b = await door();
+  say(`${w}: back on the tab it shows from that gateway`, b?.w > 0 && b.src === a?.src && b.h > 20, JSON.stringify(b));
+  await p.evaluate(() => window.appcaster.redraw()); await sleep(1500); const c = await door();
+  say(`${w}: a redraw keeps it`, c?.w > 0, JSON.stringify(c));
+  say(`${w}: no page errors (gateway)`, errs.length === 0, errs.join(' | '));
+  await ctx.close();
+}
+async function liveWords(w) {
+  const desc = 'start fresh: a 3d island drawn in ascii characters, drag to orbit. the smiley is the sun, no box around it. no headline.';
+  const { ctx, p, errs } = await open(w, '', { token: (to) => (to === CHANGEME ? { name: 'changeme', description: desc } : null), tokenAfter: 3500 });
+  await ctx.route(/\/data\/wallet\/b9\.json/, async (r) => {
+    const f = JSON.parse(readFileSync(path.join(DIST, 'data/wallet/b9.json'), 'utf8'));
+    for (const x of f[PEG].collected) if (x.c === CHANGEME) { delete x.txt; delete f[PEG].media[`mint:${CHANGEME}:${x.id}`]; }
+    await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(f) });
+  });
+  await p.goto(`${BASE}?w#/profile/${PEG}?view=collected`); await p.waitForSelector('.col-card .tile');
+  await p.evaluate(() => [...document.querySelectorAll('.col-card')].find((x) => /changeme/i.test(x.querySelector('.name').textContent)).scrollIntoView({ block: 'center' }));
+  const card = () => p.evaluate(() => [...[...document.querySelectorAll('.col-card')].find((x) => /changeme/i.test(x.querySelector('.name').textContent)).querySelectorAll('.tile')].map((t) => ({ label: t.querySelector('.tile-name').textContent, text: t.querySelector('.tile-plain-name')?.textContent, h: Math.round(t.querySelector('.tile-pic').getBoundingClientRect().height * 10) / 10, aria: t.getAttribute('aria-label') })));
+  const a = await card();
+  // every changeme piece's tokenURI answered (each tile asks its own when it comes near the screen)
+  const ids = JSON.parse(readFileSync(path.join(DIST, 'data/wallet/b9.json'), 'utf8'))[PEG].collected.filter((x) => x.c === CHANGEME).map((x) => `mint:${CHANGEME}:${x.id}`);
+  await until(p, (ks) => ks.every((k) => window.appcaster.state.media?.[k]?.resolved), ids, 15000);
+  await sleep(300); const b = await card();
+  const want = Array.from(desc).slice(0, 60).join('');
+  say(`${w}: text read live fills its tile at once`, b.length > 0 && b.every((x) => /^#\d+$/.test(x.label) && x.text === want && x.aria.includes(want)), JSON.stringify(b.map((x) => [x.label, x.text])));
+  say(`${w}: and keeps the tile's size`, JSON.stringify(a.map((x) => x.h)) === JSON.stringify(b.map((x) => x.h)), JSON.stringify([a.map((x) => x.h), b.map((x) => x.h)]));
+  say(`${w}: no page errors (live words)`, errs.length === 0, errs.join(' | '));
+  await ctx.close();
+}
+async function tabRows(w) {
+  const logs = [taken(SNAP + 10, 23, 910), taken(SNAP + 20, 24, 920)];
+  const s = await open(w, '', { logs, logsAfter: 9500 });
+  await s.p.waitForSelector('.feed li.item[data-key]'); await sleep(500);
+  let n = 0; while (n < 80 && await s.p.evaluate(() => scrollY) <= 0) { await s.p.keyboard.press('Tab'); n++; }
+  const y = await s.p.evaluate(() => scrollY);
+  await s.p.waitForSelector('.new-btn', { timeout: 16000 }).catch(() => {});
+  const r = await rowsNow(s.p);
+  say(`${w}: home: after Tab scrolled the page (${n} presses, y ${y}), rows wait behind the bar`, y > 0 && r.bar === '2 new · show', `${s.since()} ms, ${r.bar}`);
+  // Tab that only moves focus on screen keeps the catch-up open
+  const q = await open(w, '', { logs, logsAfter: 6000 });
+  await q.p.waitForSelector('.feed li.item[data-key]'); await sleep(300);
+  await q.p.keyboard.press('Tab'); await q.p.keyboard.press('Tab');
+  const y2 = await q.p.evaluate(() => scrollY);
+  await until(q.p, (t) => Boolean(document.querySelector(`li[data-tx="${t}"]`) || document.querySelector('.new-btn')), logs[1].transactionHash, 12000);
+  await sleep(800); const r2 = await rowsNow(q.p);
+  say(`${w}: home: two Tabs on screen (y ${y2}) keep rows going in place`, y2 === 0 && r2.bar === null && r2.rows[0] === logs[1].transactionHash, `${r2.bar} ${r2.rows[0]?.slice(0, 10)}`);
+  await s.ctx.close(); await q.ctx.close();
+}
 // each part opens its own pages; three run at a time
-const jobs = [1280, 390].flatMap((w) => [() => profile(w), () => collected(w), () => empty(w), () => catchUpRows(w), () => barRows(w, 'scroll'), () => barRows(w, 'late')]).concat(() => barRows(390, 'type'));
+const jobs = [1280, 390].flatMap((w) => [() => profile(w), () => collected(w), () => empty(w), () => catchUpRows(w), () => barRows(w, 'scroll'), () => barRows(w, 'late'), () => unsized(w), () => gateway(w), () => liveWords(w), () => tabRows(w)]).concat(() => barRows(390, 'type'));
 const only = process.argv[2]; const list = only ? jobs.filter((j) => String(j).includes(only)) : jobs; let at = 0;
 await Promise.all([0, 1, 2].map(async () => { while (at < list.length) { const j = list[at++]; try { await j(); } catch (e) { say(String(j), false, String(e).slice(0, 300)); } } }));
 await browser.close(); srv.close();

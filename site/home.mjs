@@ -811,6 +811,10 @@ export function feedId(x) {
  */
 /** How long the first catch-up may wait for a source (chain, notes, sites) that has not answered, from the page's opening. */
 export const CATCHUP_MS = 15000;
+/** How far the page has scrolled itself (keeping a pointed row or a focused field in place), so a check of the
+ * visitor's own scrolling (a Tab that scrolls the page, below) can leave it out. */
+export const OWN_SCROLL = { y: 0 };
+function scrollOwn(view, d) { if (typeof view?.scrollBy !== 'function') return; OWN_SCROLL.y += d; view.scrollBy(0, d); }
 /**
  * The first catch-up of a visit. open(): whether a draw takes every row read so far straight into the feed; the first
  * draw always does. answer(source): a source ('chain', 'sites') has answered once; `notes()` says whether the notes'
@@ -1359,7 +1363,7 @@ export function restoreFocus(root, was, scope) {
     try { ta.setSelectionRange(was.from, was.to, was.dir || 'none'); } catch { /* the caret stays at the end */ }
     ta.scrollTop = was.scroll || 0;
     const moved = (ta.getBoundingClientRect?.().top ?? 0) - (was.top ?? 0);
-    if (Math.abs(moved) > 1) doc.defaultView?.scrollBy?.(0, moved);
+    if (Math.abs(moved) > 1) scrollOwn(doc.defaultView, moved);
     return ta;
   }
   const sel = was.tag === 'A' ? 'a[href]' : 'button';
@@ -1449,7 +1453,7 @@ function keepPlace(root, strip, sec, bar) {
   if (anchor && anchorTop != null) {
     const now = anchor.isConnected ? anchor : Array.from(sec.querySelectorAll?.('li[data-key]') || []).find((li) => li.getAttribute('data-key') === anchorKey);
     const d = now ? now.getBoundingClientRect().top - anchorTop : 0;
-    if (Math.abs(d) >= 1) view?.scrollBy?.(0, d);
+    if (Math.abs(d) >= 1) scrollOwn(view, d);
   }
   const cards = strip.querySelector?.('.cards');
   if (cards && cards !== oldCards && scrollLeft) cards.scrollLeft = scrollLeft;
@@ -1693,6 +1697,23 @@ export async function start(root, win = globalThis) {
     const t = e?.target; if (t?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
     if (/^(?:Arrow(?:Up|Down)|Page(?:Up|Down)|Home|End)$/.test(String(e?.key)) || ((e?.key === ' ' || e?.key === 'Spacebar') && !t?.closest?.(OPENS))) endSettle();
   }, { capture: true });
+  // Tab moves focus; when that focus move scrolls the page (a control below or above the screen), the visitor has
+  // scrolled and the catch-up ends. Measured from the press to the frames after it (and on release, for a held Tab),
+  // leaving out the page's own scrolling (OWN_SCROLL); a Tab that only moves focus on screen keeps it open.
+  let tabAt = null;
+  const tabMoved = () => {
+    if (!tabAt) return;
+    const y = Number(win.scrollY ?? win.pageYOffset); const x = Number(win.scrollX ?? win.pageXOffset);
+    if (Number.isFinite(y) && Math.abs(y - tabAt.y - (OWN_SCROLL.y - tabAt.own)) >= 1) endSettle();
+    else if (Number.isFinite(x) && Math.abs(x - tabAt.x) >= 1) endSettle();
+  };
+  const later = (f) => (typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame(() => win.requestAnimationFrame(f)) : setTimeout(f, 50));
+  win.addEventListener?.('keydown', (e) => {
+    if (e?.key !== 'Tab') return;
+    if (!tabAt) tabAt = { y: Number(win.scrollY ?? win.pageYOffset) || 0, x: Number(win.scrollX ?? win.pageXOffset) || 0, own: OWN_SCROLL.y };
+    later(tabMoved);
+  }, { capture: true });
+  win.addEventListener?.('keyup', (e) => { if (e?.key !== 'Tab') return; tabMoved(); tabAt = null; }, { capture: true });
   // the row the visitor points at keeps its place on screen when rows are merged in that window
   // (only while the pointer is on it: leaving the row or the feed forgets it, and the merge checks :hover again)
   root.addEventListener?.('pointerover', (e) => { const li = e?.target?.closest?.('li[data-key]'); hoverKey = li ? li.getAttribute('data-key') : null; }, { passive: true });
@@ -1790,7 +1811,7 @@ export async function start(root, win = globalThis) {
       onOlder: () => { const f = win.fetch?.bind(win) || globalThis.fetch; Promise.all([loadNextPage(), loadOlderSwarm(state, f)]).then(() => { homeShown += STEP; draw(); }); } });
     if (anchor) {
       const li = rowByKey(anchor.key); const d = li ? li.getBoundingClientRect().top - anchor.top : 0;
-      if (Math.abs(d) >= 0.5 && typeof win.scrollBy === 'function') win.scrollBy(0, d);
+      if (Math.abs(d) >= 0.5) scrollOwn(win, d);
     }
   };
 

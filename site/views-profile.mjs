@@ -295,8 +295,9 @@ function pieceSubject(p) {
   return tokenSubject(p.c, String(p.id));
 }
 
-// pictures read live that this page has already loaded once: a redraw shows them at once, without the text first
-const LOADED = new Set();
+// pictures read live that this page has already loaded once, with the address that answered (a later gateway's when
+// the first failed): a redraw shows them at once from that address, without the text first
+const LOADED = new Map();
 /**
  * Puts a picture read live into a tile whose size is already set: the text stays until the image is loaded, then the
  * image takes its place. Its addresses are tried in the feed's order (pictureCandidates), each but the last for 8 s.
@@ -305,13 +306,19 @@ function putPicture(doc, frame, src) {
   const list = [...new Set(pictureCandidates(src).map(mintImageSrc).filter(Boolean))];
   if (!list.length) return;
   const im = h(doc, 'img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' });
-  const show = () => { LOADED.add(src); frame.className = 'tile-pic tile-late'; frame.replaceChildren(im); };
-  if (LOADED.has(src)) { im.setAttribute('src', list[0]); show(); return; }
+  // the frame keeps the aspect ratio it was given when the tile was made, so the image fills it and nothing moves
+  const show = (url) => { LOADED.set(src, url); frame.className = 'tile-pic tile-late'; frame.replaceChildren(im); };
+  const had = LOADED.get(src);
+  if (had) {
+    // the address that answered before; should it fail now, the addresses are tried again as on a first read
+    im.addEventListener?.('error', () => { LOADED.delete(src); putPicture(doc, frame, src); }, { once: true });
+    im.setAttribute('src', had); show(had); return;
+  }
   fadeIn(im);
   let at = 0; let timer = null; let done = false;
   const next = () => { if (timer) clearTimeout(timer); if (done || ++at >= list.length) { done = true; return; } ask(); };
   const ask = () => { im.setAttribute('src', list[at]); timer = at < list.length - 1 ? setTimeout(next, GATEWAY_WAIT_MS) : null; };
-  im.addEventListener?.('load', () => { if (done) return; done = true; if (timer) clearTimeout(timer); show(); });
+  im.addEventListener?.('load', () => { if (done) return; done = true; if (timer) clearTimeout(timer); show(list[at]); });
   im.addEventListener?.('error', next);
   ask();
 }
@@ -322,10 +329,11 @@ function tileOf(doc, c, p, onPress) {
   const src = p.src ? mintImageSrc(p.src) : null;
   const sized = p.w > 0 && p.h > 0 ? [p.w, p.h] : null;
   // the tile has its size from the start: the stored picture's, else its contract's stored picture size, else square
-  const z = sized || storedSize(p.c);
+  // (set on the frame itself, so it stays when a picture read live replaces the plain tile)
+  const z = sized || storedSize(p.c) || [1, 1];
   const frame = h(doc, 'span', { class: src && sized ? 'tile-pic' : 'tile-pic tile-plain' });
-  if (z) frame.style?.setProperty?.('aspect-ratio', `${z[0]} / ${z[1]}`);
-  const w = p.words ? COL.tileWords(p.words) : null;
+  frame.style?.setProperty?.('aspect-ratio', `${z[0]} / ${z[1]}`);
+  let w = p.words ? COL.tileWords(p.words) : null;
   // no picture, or one that does not load: the plain tile with the piece's own words (a wish), else its name
   const plain = () => {
     frame.className = `tile-pic tile-plain${w ? ' tile-words' : ''}`;
@@ -354,10 +362,18 @@ function tileOf(doc, c, p, onPress) {
   if (loader && typeof loader.watch === 'function') {
     const take = (got) => {
       if (!got || typeof got !== 'object' || got.failed === true) return false;
-      const nm = p.late ? COL.pieceName({ c: p.c, id: p.id, txt: p.txt }, { [`mint:${p.c}:${p.id}`]: got }, null, () => appNames(c, p.app)).name : p.name;
+      const r = p.late ? COL.pieceName({ c: p.c, id: p.id, txt: p.txt }, { [`mint:${p.c}:${p.id}`]: got }, null, () => appNames(c, p.app)) : null;
+      const nm = r ? r.name : p.name;
       if (nm !== p.name && nm !== `#${p.id}`) {
         p.name = nm; nameEl.textContent = nm; nameEl.setAttribute('title', nm); btn.setAttribute('aria-label', say());
         const t = frame.querySelector?.('.tile-plain-name'); if (t && !w) t.textContent = nm;
+      }
+      // a token with text and no image (a wish read from its tokenURI): its first 60 characters fill the plain tile now,
+      // in the frame's reserved size; the label under it stays "#id"
+      if (r?.words && !w) {
+        p.words = r.words; w = COL.tileWords(r.words);
+        if (frame.querySelector?.('.tile-plain-name')) plain();
+        btn.setAttribute('aria-label', say());
       }
       if (got.src && mintImageSrc(got.src)) putPicture(doc, frame, got.src);
       return true;
