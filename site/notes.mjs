@@ -1322,15 +1322,19 @@ export function aboutControl(doc, { label, options = [], current = null, search 
     }
     if (hint) hint.textContent = !field.value.trim() ? 'type a name to find an app or site' : rows.length ? '' : search.loading?.() ? 'reading the sites list…' : `no app or site called "${field.value.trim()}"`;
   };
+  // the press's own pointer is followed on the whole page (capture), so a release over the field or anywhere else ends it
+  let pressId = null;
+  const unwatch = () => { doc.removeEventListener('pointerup', onUp, true); doc.removeEventListener('pointercancel', onUp, true); pressId = null; };
   list.addEventListener('pointerdown', (e) => {
     const b = e.target?.closest?.('button[data-target]');
     if (!b || !list.contains(b)) return;
     pressed = b; if (pressTimer != null) { WIN.clearTimeout?.(pressTimer); pressTimer = null; }
+    pressId = e.pointerId ?? null;
+    doc.addEventListener('pointerup', onUp, true); doc.addEventListener('pointercancel', onUp, true);
   });
   // a click follows pointerup (on a phone, after the compatibility mouse events): the press ends then, or soon after
   const later = () => { if (!pressed) return; if (pressTimer != null) WIN.clearTimeout?.(pressTimer); pressTimer = WIN.setTimeout ? WIN.setTimeout(release, 700) : null; if (pressTimer == null) release(); };
-  list.addEventListener('pointerup', later);
-  list.addEventListener('pointercancel', later);
+  function onUp(e) { if (pressId != null && e?.pointerId != null && e.pointerId !== pressId) return; unwatch(); later(); }
   // one listener on the list (event delegation): the tapped option's data-target names the pick
   list.addEventListener('click', (e) => {
     const b = e.target?.closest?.('button[data-target]');
@@ -1349,6 +1353,8 @@ export function aboutControl(doc, { label, options = [], current = null, search 
     if (pop.hidden) return;
     pop.hidden = true; btn.setAttribute('aria-expanded', 'false');
     doc.removeEventListener('pointerdown', outside, true);
+    // a press that never became a pick ends with the list: the next open searches afresh
+    unwatch(); pressed = null; pending = false; if (pressTimer != null) { WIN.clearTimeout?.(pressTimer); pressTimer = null; }
     if (OPEN_ABOUT.close === close) OPEN_ABOUT.close = null;
     if (back) btn.focus({ preventScroll: true });
   }

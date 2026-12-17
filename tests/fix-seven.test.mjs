@@ -61,10 +61,10 @@ test('saved rows 23 hours old and 10 newer rows known at first draw: all join, t
   assert.equal(SETTLE_MS, 3000);
 });
 
-test('the first draw accepts known rows in its settling window; the window ends on a press, wheel, touch move or page change', () => {
+test('the first draw accepts known rows in its settling window; the window ends on a wheel, touch move, opening click or page change', () => {
   const src = read('home.mjs');
   assert.match(src, /if \(state\.cut && settling\(\)\) \{\n\s+acceptKnown\(\);/);
-  assert.match(src, /\['wheel', 'touchmove', 'pointerdown', 'click', 'hashchange'\]/);
+  assert.match(src, /\['wheel', 'touchmove', 'hashchange'\]/);
   assert.match(src, /picMemo, onShowNew: showNew/);
 });
 

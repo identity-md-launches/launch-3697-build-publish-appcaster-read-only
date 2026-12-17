@@ -62,7 +62,8 @@ test('the about chooser keeps each option by data-target and holds a fill while 
 
 test('the settling window stays open on Tab; a pointer that left the feed is not kept', () => {
   const src = read('home.mjs');
-  const line = src.split('\n').find((l) => l.includes("win.addEventListener?.('keydown'") && l.includes('endSettle'));
+  const at = src.indexOf("win.addEventListener?.('keydown', (e) => {\n    const t = e?.target;");
+  const line = at < 0 ? null : src.slice(at, src.indexOf('}, { capture: true });', at));
   assert.ok(line, 'the keydown rule is found');
   assert.doesNotMatch(line, /Tab/);
   assert.match(line, /Page\(\?:Up\|Down\)/);

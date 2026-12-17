@@ -1644,19 +1644,35 @@ export async function start(root, win = globalThis) {
   };
   // The first draw is not "new": rows known when the feed is first drawn, or read in its first SETTLE_MS before the
   // visitor scrolls or opens anything, go straight into the feed in time order (no "N new · show"). The window closes
-  // after SETTLE_MS or at the first wheel, touch move, scroll key, press or page change; later rows wait behind the bar.
+  // after SETTLE_MS or when the visitor scrolls (wheel, touch move, a scroll key, the scroll bar), opens something (a
+  // click on a link or button) or changes page; later rows wait behind the bar. The first feed draw takes every known
+  // row whatever happened before it, and a press or click on nothing (the page margin, a sentence) keeps the window open.
   let settleFrom = null; let settleDone = false; let hoverKey = null;
   const settling = () => {
-    if (settleDone) return false;
     const t = Date.now();
-    if (settleFrom == null) settleFrom = t;
+    if (settleFrom == null) { settleFrom = t; settleDone = false; return true; }
+    if (settleDone) return false;
     if (t - settleFrom >= SETTLE_MS) { settleDone = true; return false; }
     return true;
   };
-  const endSettle = () => { settleDone = true; };
-  for (const ev of ['wheel', 'touchmove', 'pointerdown', 'click', 'hashchange']) win.addEventListener?.(ev, endSettle, { once: true, passive: true, capture: true });
-  // a key that scrolls the page or opens what has focus ends it; Tab only moves focus (the skip link) and does not
-  win.addEventListener?.('keydown', (e) => { if (/^(?:Arrow(?:Up|Down)|Page(?:Up|Down)|Home|End| |Spacebar|Enter)$/.test(String(e?.key))) endSettle(); }, { capture: true });
+  // only once the feed is drawn: before it there is nothing to scroll or open
+  const endSettle = () => { if (settleFrom != null) settleDone = true; };
+  const settleOpts = { passive: true, capture: true };
+  for (const ev of ['wheel', 'touchmove', 'hashchange']) win.addEventListener?.(ev, endSettle, settleOpts);
+  // a click that opens something: a link, a button or a picture's full view (a text field, a label or plain text does not)
+  const OPENS = 'a[href], button, summary, [role="button"], [data-full]';
+  win.addEventListener?.('click', (e) => { if (e?.target?.closest?.(OPENS)) endSettle(); }, settleOpts);
+  // a press on the scroll bar (outside the page's client area) scrolls it
+  win.addEventListener?.('pointerdown', (e) => {
+    const w = win.document?.documentElement?.clientWidth; const hh = win.document?.documentElement?.clientHeight;
+    if ((Number.isFinite(w) && e?.clientX >= w) || (Number.isFinite(hh) && e?.clientY >= hh)) endSettle();
+  }, settleOpts);
+  // a key that scrolls the page ends it; in a text field keys type and do not scroll. Enter and Space on a link or
+  // button arrive as its click (above); Tab only moves focus (the skip link) and does not
+  win.addEventListener?.('keydown', (e) => {
+    const t = e?.target; if (t?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+    if (/^(?:Arrow(?:Up|Down)|Page(?:Up|Down)|Home|End)$/.test(String(e?.key)) || ((e?.key === ' ' || e?.key === 'Spacebar') && !t?.closest?.(OPENS))) endSettle();
+  }, { capture: true });
   // the row the visitor points at keeps its place on screen when rows are merged in that window
   // (only while the pointer is on it: leaving the row or the feed forgets it, and the merge checks :hover again)
   root.addEventListener?.('pointerover', (e) => { const li = e?.target?.closest?.('li[data-key]'); hoverKey = li ? li.getAttribute('data-key') : null; }, { passive: true });
