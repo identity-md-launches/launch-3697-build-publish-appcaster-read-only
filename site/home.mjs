@@ -903,7 +903,8 @@ export function renderHome(root, opts = {}) {
   const start = legacyStart(items, feed, opts.startPage);
   // the page as shown (a legacy "#/?page=N" slice too) keeps upkeep below its first three rows
   // which row shows each picture large is kept for the visit (opts.picMemo), so a redraw never moves it
-  const placed = placePictures(feed.slice(start, start + shown), feed, media, opts.picMemo || null);
+  // the owner of each picture is chosen from the unfiltered feed (all) and carried into every filtered view
+  const placed = placePictures(feed.slice(start, start + shown), all, media, opts.picMemo || null, { filtered: filter !== 'all' });
   const list = withHolds(filter === 'all' ? upkeepBelowHead(placed) : placed, start || cut ? null : opts.wait, opts.waitText, num(opts.snapTime));
   let sec = h(doc, 'section', { class: 'feed', 'aria-labelledby': 'feed-title' });
   const bar = statusBar(doc, opts.status, opts.onRetry);
@@ -1654,9 +1655,13 @@ export async function start(root, win = globalThis) {
   };
   const endSettle = () => { settleDone = true; };
   for (const ev of ['wheel', 'touchmove', 'pointerdown', 'click', 'hashchange']) win.addEventListener?.(ev, endSettle, { once: true, passive: true, capture: true });
-  win.addEventListener?.('keydown', (e) => { if (/^(?:Arrow(?:Up|Down)|Page(?:Up|Down)|Home|End| |Spacebar|Enter|Tab)$/.test(String(e?.key))) endSettle(); }, { capture: true });
+  // a key that scrolls the page or opens what has focus ends it; Tab only moves focus (the skip link) and does not
+  win.addEventListener?.('keydown', (e) => { if (/^(?:Arrow(?:Up|Down)|Page(?:Up|Down)|Home|End| |Spacebar|Enter)$/.test(String(e?.key))) endSettle(); }, { capture: true });
   // the row the visitor points at keeps its place on screen when rows are merged in that window
+  // (only while the pointer is on it: leaving the row or the feed forgets it, and the merge checks :hover again)
   root.addEventListener?.('pointerover', (e) => { const li = e?.target?.closest?.('li[data-key]'); hoverKey = li ? li.getAttribute('data-key') : null; }, { passive: true });
+  root.addEventListener?.('pointerout', (e) => { const to = e?.relatedTarget; if (!to || !root.contains?.(to) || !to.closest?.('li[data-key]')) hoverKey = null; }, { passive: true });
+  root.addEventListener?.('pointerleave', () => { hoverKey = null; }, { passive: true });
   const rowByKey = (k) => (k ? Array.from(root.querySelectorAll?.('li[data-key]') || []).find((x) => x.getAttribute('data-key') === k) || null : null);
   const picMemo = new Map(); // picture -> the row shown with it large, for the visit (placePictures)
   const showNew = () => {
@@ -1676,7 +1681,23 @@ export async function start(root, win = globalThis) {
   let engaged = !/^#?\/?(?:\?.*)?$/.test(String(win.location?.hash || ''));
   const engage = () => { if (engaged) return; engaged = true; try { namesOnPage(); } catch { /* names stay as built */ } };
   for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll', 'hashchange']) win.addEventListener?.(ev, engage, { once: true, passive: true });
-  const draw = () => { drawPage(); markNav(); namesOnPage(); };
+  // A press on the note box or an "about" chooser (pointerdown until its click) holds a redraw: a redraw that swaps the
+  // feed section moves the box, and a pressed button that is moved never gets its click (a late sites list landed
+  // during a tap and the pick was lost). The redraw runs right after the click, or soon after a release with none.
+  let pressAt = null; let drawLater = false; let pressTimer = null;
+  const pressed = () => pressAt != null && Date.now() - pressAt < 5000;
+  const unpress = (ms) => {
+    if (pressAt == null) return;
+    if (pressTimer != null) win.clearTimeout?.(pressTimer);
+    const go = () => { pressTimer = null; pressAt = null; if (drawLater) { drawLater = false; draw(); } };
+    pressTimer = typeof win.setTimeout === 'function' ? win.setTimeout(go, ms) : null;
+    if (pressTimer == null) go();
+  };
+  root.addEventListener?.('pointerdown', (e) => { if (e?.target?.closest?.('[data-compose], .about')) { if (pressTimer != null) { win.clearTimeout?.(pressTimer); pressTimer = null; } pressAt = Date.now(); } }, { capture: true, passive: true });
+  win.addEventListener?.('pointerup', () => unpress(500), { capture: true, passive: true });
+  win.addEventListener?.('pointercancel', () => unpress(0), { capture: true, passive: true });
+  win.addEventListener?.('click', () => unpress(0), { capture: true, passive: true });
+  const draw = () => { if (pressed()) { drawLater = true; return; } drawPage(); markNav(); namesOnPage(); };
   // the page code asks for a redraw when it registers: before the first draw that is the first draw's own work
   const redraw = () => { if (ready || !state.loaded) draw(); };
   const markNav = () => {
@@ -1721,7 +1742,9 @@ export async function start(root, win = globalThis) {
     let anchor = null;
     if (state.cut && settling()) {
       acceptKnown();
-      const li = rowByKey(hoverKey); const top = li?.getBoundingClientRect?.().top;
+      let li = rowByKey(hoverKey);
+      try { if (li && typeof li.matches === 'function' && !li.matches(':hover')) { li = null; hoverKey = null; } } catch { /* :hover not supported: keep it */ }
+      const top = li?.getBoundingClientRect?.().top;
       if (li && Number.isFinite(top)) anchor = { key: hoverKey, top };
     }
     renderHome(root, { ...state, ...partial, state, picMemo, onShowNew: showNew, filter: hashFilter(), onFilter: (k) => { homeShown = STEP; filterNav = true; win.location.hash = k === 'all' ? '#/' : `#/?filter=${k}`; },

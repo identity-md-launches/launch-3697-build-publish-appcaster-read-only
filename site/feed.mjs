@@ -466,38 +466,46 @@ export function drawsPicture(g) {
   return g.who === 'swarm' && Boolean(resultPic(g.tx));
 }
 /**
- * memo (optional, one per list kept for the visit): which row was given each picture large, so a row's picture mode
- * is the same on the first draw and every later draw (a filter, "show more" or a live read redraws the list). A
- * picture first given large stays on that row while it is on the page; any other row about it shows the thumbnail.
+ * memo (optional, one per list kept for the visit): which row owns each picture large, by picture key -> row key
+ * (groupKey), so a row's picture mode is the same on the first draw and every later draw (a filter, "show more" or a
+ * live read redraws the list). The owner is chosen from `all`, the unfiltered feed, once: the swarm's row if it draws
+ * the picture; if the swarm's row draws none, the newest row about it; else the oldest row that draws it. On an
+ * unfiltered page that does not reach that row yet, the newest row on the page that draws it is chosen instead.
+ * Every filtered or paginated view carries the same owner: it is large there, every other row about it is a thumbnail.
+ * The owner is chosen again only if it is gone from the feed or no longer draws that picture.
  */
-export function placePictures(page, all, media, memo = null) {
+export function placePictures(page, all, media, memo = null, { filtered = false } = {}) {
   const keys = new Map();
   const key = (g) => { if (!keys.has(g)) keys.set(g, picKeyOf(g, media)); return keys.get(g); };
   const swarm = (g) => g.who === 'swarm' || g.kind === 'swarmrow';
-  const maker = new Map();
+  const base = all || page || [];
+  const byKey = new Map(); for (const g of base) { const gk = groupKey(g); if (!byKey.has(gk)) byKey.set(gk, g); }
+  const maker = new Map(); const newest = new Map();
   const silent = new Set(); // pictures whose swarm row draws none: the newest row about it keeps it large
-  for (const g of all || []) {
+  for (const g of base) {
     const k = key(g); if (!k) continue;
     if (!drawsPicture(g)) { if (swarm(g)) silent.add(k); continue; }
+    if (!newest.has(k)) newest.set(k, g);
     const c = maker.get(k);
     // the swarm's row wins; otherwise the oldest row that shows it (the feed is newest first)
     if (!c || !swarm(c)) maker.set(k, g);
   }
   const onPage = new Map((page || []).map((g) => [groupKey(g), g]));
-  const big = new Map();
+  const owner = new Map(); // picture -> owner row key
   for (const g of page || []) {
-    const k = key(g); if (!k || big.has(k)) continue;
+    const k = key(g); if (!k || owner.has(k)) continue;
     const was = memo?.get(k);
-    if (was && onPage.has(was)) { big.set(k, onPage.get(was)); continue; }
+    const wasRow = was != null ? byKey.get(was) || onPage.get(was) : null;
+    if (wasRow && key(wasRow) === k && drawsPicture(wasRow)) { owner.set(k, was); continue; }
     const c = maker.get(k);
-    const pick = c && onPage.has(groupKey(c)) && !(silent.has(k) && !swarm(c)) ? onPage.get(groupKey(c))
-      : (page || []).find((x) => key(x) === k && drawsPicture(x)) || null;
+    let pick = !c ? null : silent.has(k) && !swarm(c) ? newest.get(k) : c;
+    // an unfiltered page that does not reach the chosen row yet: the newest row on it that draws the picture
+    if (pick && !onPage.has(groupKey(pick)) && !filtered) pick = (page || []).find((x) => key(x) === k && drawsPicture(x)) || pick;
     if (!pick) continue;
-    big.set(k, pick);
-    // remembered once, when the row given it is on the page; a filtered page that leaves that row out does not move it
-    if (memo && !was) memo.set(k, groupKey(pick));
+    owner.set(k, groupKey(pick));
+    memo?.set(k, groupKey(pick));
   }
-  for (const g of page || []) { const k = key(g); g.picMode = !k ? null : big.get(k) === g ? 'big' : 'thumb'; }
+  for (const g of page || []) { const k = key(g); g.picMode = !k ? null : owner.get(k) === groupKey(g) && drawsPicture(g) ? 'big' : 'thumb'; }
   return page;
 }
 

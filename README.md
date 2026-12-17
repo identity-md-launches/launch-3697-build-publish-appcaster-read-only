@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26646062, 2026-12-16 23:05 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26646222, 2026-12-16 23:37 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -234,3 +234,32 @@ Six points, nothing else changed (no layout, wording or data rules beyond these)
 - WebKit was not run: Playwright's WebKit build needs GTK 4 and other system libraries this machine lacks. The iPhone case is checked by dispatching the same event order in Chromium, not on a real iPhone.
 - With a stub wallet (`window.ethereum`, no real transaction), `tests/browser/review-six.check.mjs` passed 14 of 14 at 1280 and 390. These steps of `tests/browser/note-box.check.mjs` failed on this export: "a site can be found by name", "after choosing the job, the label names it", "after the chooser changed, it writes to the job", "box is the cards' width" (390, 366 vs 366), and console errors from the browser's direct reads of rpc.mevblocker.io (CORS). The same steps fail in the same way on the previous export (HEAD's dist, run the same way), so they are not caused by this pass. The check's fixed rows and site names no longer match the current data, and the RPC errors depend on this machine. Its other 55 steps passed, including "the wallet is asked only for posts (no signing, no approvals)".
 - Hosting is done by the publisher after this job; this job does not publish, so the "Hosted" row and the live site at appcaster.imd.site could not be checked here.
+
+## Review round of the fix pass (17 dec)
+
+Four findings from the review were reproduced or checked, then fixed. Nothing else changed.
+
+- **A late sites result lost a pressed About option** (high, reproduced). The reviewer blamed `fill()` replacing the buttons. That was part of it: `fill()` now keeps every option by `data-target`, removes only answers that are gone, inserts new ones in place, and waits while an option is pressed (pointerdown until its click, or 700 ms after pointerup). After that fix the pick was still lost in Chromium. A MutationObserver showed the real cause: the sites result also redraws the home feed, and that swap moved the whole note box (`div.compose`) into the new feed section, so the pressed button never got its click. `start()` in site/home.mjs now holds a redraw while the note box or a chooser is pressed, and runs it just after the click, or 500 ms after a release with no click.
+- **Pictures changed size between filters** (high, reproduced in the old logic). `placePictures` (site/feed.mjs) now picks each picture's owner from the unfiltered feed, remembers it for the visit by picture key and row key, and carries it into every filtered or paginated view. In a view without the owner, every row about that picture is a thumbnail. The owner is picked again only if it leaves the feed or stops drawing that picture. If the swarm's row draws no picture, the newest row about it owns it.
+- **Tab ended the 3 s window** (high). Tab only moves focus, so it was removed from the keys that end the window. Scroll keys, Space, Enter, wheel, touch move, pointerdown, click and page change still end it.
+- **A stale hovered row was used at an early merge** (medium). The remembered row is cleared on `pointerout` to outside a row and on `pointerleave` from the feed. Right before the merge, the row must still match `:hover`.
+
+### Checks run (17 dec, after the last source change)
+
+- `npm run build`: passed. It read the chain to block 26646222 (2026-12-16 23:37 UTC); 2,745 files in dist (limit 4,000).
+- `npm run typecheck`: passed.
+- `npm test`: 259 passed, 0 failed. New: `tests/review-seven.test.mjs` covers picture owners across filtered views, a late older row, an unfiltered first page, and source checks for the chooser, the Tab key, the hover reset and the redraw hold.
+- `tests/browser/review-seven.check.mjs` ran in Chromium headless shell on the served `dist/` at 1280×900 and 390×900, with no wallet: 26 of 26 passed.
+  - Picture modes of every row with a picture were the same in "everything", "with pictures", "sites & swarm" and back.
+  - With `./data/sites.json` held, "IMD Christmas Tree V3" was pressed and the sites result was released during the press. Then the mouse was released. The pressed button stayed connected, the line read "posting on IMD Christmas Tree V3" and the button read "about: IMD Christmas Tree V3".
+  - Changed answers kept the button already drawn.
+  - With the live reader's RPC held, then released, there was no "N new · show" with no input, and none after a focus-only Tab (scrollY 0). After the pointer moved from the first row to the header, the merge did not scroll the page (0 → 0).
+- `tests/browser/fix-seven.check.mjs` (the fix pass's own check): 19 of 19 passed at 1280 and 390.
+- `tests/browser/review-six.check.mjs` with a stub wallet: 14 of 14 passed.
+- Design probe `taste.mjs --out test/scratch/taste`: 15 of 16 pass. `casing` fails on the same uppercase side-box headings as before, which this brief does not allow changing. The 390 screenshot shows the app strip, "write a note", the filters and the first rows.
+
+### Not done or not checked
+
+- WebKit was not run, for the same missing system libraries as before.
+- The Tab and hover checks release the real chain's answers. Whether a newer row actually arrived inside the 3 s window depends on the chain at that moment. The feed did change in every run, but no hand-made door 17 event was injected.
+- Hosting is done by the publisher after this job, so the "Hosted" row and the live site were not checked here.

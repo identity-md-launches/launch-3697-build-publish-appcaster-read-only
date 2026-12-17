@@ -366,3 +366,16 @@ Coverage: the six domains were checked against the changed code (site/notes.mjs 
 - UI: one large picture per picture, on a row that draws it; modes are stable across redraws.
 
 Remaining: the probe's casing failure on the pre-existing uppercase side-box headings, left as is because this brief allows no layout changes. WebKit and wallet runs were not performed (see README).
+
+## Review round of the fix pass (17 dec): Better Interface review
+
+Coverage: all six domains, checked against the changed code. That is site/notes.mjs `aboutControl` (`fill`, the press guard), site/home.mjs `start` (the redraw hold, the settling keys, the hover reset) and site/feed.mjs `placePictures`. Checked in Chromium at 1280 and 390 px. Commands and results are in the README under "Review round of the fix pass (17 dec)".
+
+- Accessibility: focus-only Tab no longer changes what the feed shows (site/home.mjs keydown rule); fixed. A focused option that is still answered keeps focus across a refill, because the button is the same element (site/notes.mjs `fill`).
+- Layout: a merge no longer scrolls for a row the pointer has left (site/home.mjs `pointerout`/`pointerleave` and the `:hover` check); fixed. Picture sizes no longer change between filtered views (site/feed.mjs `placePictures`); fixed.
+- Writing: no wording changed.
+- Typography: no sizes changed; the probe reports 6 sizes.
+- Colors: unchanged; the probe's contrast check passes.
+- UI: a tap on an About option is kept when results change during the press (site/notes.mjs `fill`, site/home.mjs `draw` hold); fixed.
+
+Remaining: the probe's `casing` result (pre-existing headings), WebKit not run, and no real iPhone.

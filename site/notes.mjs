@@ -1280,9 +1280,18 @@ export function aboutControl(doc, { label, options = [], current = null, search 
   const hint = search ? h(doc, 'p', { class: 'about-hint', 'aria-live': 'polite' }) : null;
   // the answers drawn now, by target: one click listener on the list reads the tapped option's data-target
   let shown = null; const byTarget = new Map();
+  // an option being pressed (pointerdown until its click, or a moment after pointerup) stays mounted: a fill that lands
+  // then (a late sites list, a phone's blur committing a word) waits until the press is over
+  let pressed = null; let pending = false; let pressTimer = null;
+  const release = () => {
+    pressed = null; if (pressTimer != null) { WIN.clearTimeout?.(pressTimer); pressTimer = null; }
+    if (pending) { pending = false; if (!pop.hidden) fill(); }
+  };
   const fill = () => {
+    if (pressed && list.contains(pressed)) { pending = true; return; }
     const rows = search ? search(field.value) : options;
-    byTarget.clear(); for (const r of rows) byTarget.set(r[0], r);
+    // targets drawn before stay pickable until the redraw (the pressed one's click may still come)
+    for (const r of rows) byTarget.set(r[0], r);
     // the same targets in the same order: the buttons stay (on a phone, tapping an option blurs the field, which can
     // fire "input" between the touch and its click; a replaced button would never get the click)
     const same = shown != null && rows.length === shown.length && rows.every((r, i) => r[0] === shown[i]);
@@ -1292,23 +1301,44 @@ export function aboutControl(doc, { label, options = [], current = null, search 
     } else {
       // results can arrive while an option has focus (the sites list loads): keep focus on the same target, else the field
       const had = list.contains(doc.activeElement) ? doc.activeElement.getAttribute('data-target') : null;
+      // each option is kept by its data-target (a result added or moved never replaces the buttons already drawn):
+      // the ones no longer answered go first, new ones are put in their place, kept ones move only if the order changed
+      const old = new Map(Array.from(list.children).map((li) => [li.querySelector?.('button')?.getAttribute('data-target'), li]));
+      const want = new Set(rows.map((r) => r[0]));
+      for (const [t, li] of old) if (!want.has(t)) { li.remove(); old.delete(t); byTarget.delete(t); }
+      let at = list.firstChild;
+      for (const [t, words] of rows) {
+        let li = old.get(t);
+        if (li) { const b = li.querySelector('button'); if (b.textContent !== words) b.textContent = words; }
+        else li = h(doc, 'li', null, h(doc, 'button', { type: 'button', class: 'about-opt', 'aria-pressed': String(t === current), 'data-target': t }, words));
+        if (li === at) at = at.nextSibling; else list.insertBefore(li, at);
+      }
+      while (at) { const nx = at.nextSibling; at.remove(); at = nx; }
       shown = rows.map((r) => r[0]);
-      list.replaceChildren(...rows.map(([t, words]) => h(doc, 'li', null,
-        h(doc, 'button', { type: 'button', class: 'about-opt', 'aria-pressed': String(t === current), 'data-target': t }, words))));
-      if (had != null && !pop.hidden) {
+      if (had != null && !pop.hidden && !list.contains(doc.activeElement)) {
         const again = Array.from(list.querySelectorAll('button')).find((x) => x.getAttribute('data-target') === had);
         (again || field || btn).focus({ preventScroll: true });
       }
     }
     if (hint) hint.textContent = !field.value.trim() ? 'type a name to find an app or site' : rows.length ? '' : search.loading?.() ? 'reading the sites list…' : `no app or site called "${field.value.trim()}"`;
   };
+  list.addEventListener('pointerdown', (e) => {
+    const b = e.target?.closest?.('button[data-target]');
+    if (!b || !list.contains(b)) return;
+    pressed = b; if (pressTimer != null) { WIN.clearTimeout?.(pressTimer); pressTimer = null; }
+  });
+  // a click follows pointerup (on a phone, after the compatibility mouse events): the press ends then, or soon after
+  const later = () => { if (!pressed) return; if (pressTimer != null) WIN.clearTimeout?.(pressTimer); pressTimer = WIN.setTimeout ? WIN.setTimeout(release, 700) : null; if (pressTimer == null) release(); };
+  list.addEventListener('pointerup', later);
+  list.addEventListener('pointercancel', later);
   // one listener on the list (event delegation): the tapped option's data-target names the pick
   list.addEventListener('click', (e) => {
     const b = e.target?.closest?.('button[data-target]');
-    if (!b || !list.contains(b)) return;
+    if (!b || !list.contains(b)) { release(); return; }
     const r = byTarget.get(b.getAttribute('data-target'));
-    if (!r) return;
+    if (!r) { release(); return; }
     const [t, words, name] = r;
+    pending = false; release();
     close(false); onPick(t, words, name || words);
   });
   if (field) { field.addEventListener('input', fill); pop.appendChild(field); pop.appendChild(hint); }
