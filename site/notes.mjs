@@ -70,7 +70,7 @@ export function addNotes(list) {
 // Note carries prevGlobalBlock, the block of the note before it. Each read asks for one block, so a node that refuses
 // broad log ranges still answers. Stretches of that chain still to read are kept as gaps ({ from: next block to read,
 // stop: a block already read, 0 for the start }); a failed read leaves its gap where it was and the next pass retries it.
-const walk = { top: 0, gaps: [], running: null, installed: false };
+const walk = { top: 0, gaps: [], running: null, installed: false, failed: false };
 const hexBlock = (b) => `0x${b.toString(16)}`;
 /** One pass over the index: new notes since the last pass first, then anything an earlier pass left unread. Each block's notes are drawn as it answers. */
 export function readNotes(ask = call) {
@@ -91,10 +91,12 @@ export function readNotes(ask = call) {
         // the notes go to the page now; their times are filled in when the blocks answer (a slow one holds nothing back)
         if (addNotes(ns)) { changed(); readTimes(); }
       }
-      if (!walk.gaps.length) { if (store.state !== 'live') { store.state = 'live'; changed(); } await readCost(ask); }
+      if (!walk.gaps.length) { walk.failed = false; if (store.state !== 'live') { store.state = 'live'; changed(); } await readCost(ask); }
     } catch {
       // what was read stays; with nothing read yet the threads say so, and the kept gap is asked again soon
-      if (store.state === 'reading' && !store.notes.length) { store.state = 'error'; changed(); }
+      if (store.state === 'reading' && !store.notes.length) store.state = 'error';
+      // the first walk down to the build's notes did not finish: an empty-looking profile says so (NOTES.failed)
+      if (store.state !== 'live') { walk.failed = true; changed(); }
     } finally { walk.running = null; }
     if (walk.installed && walk.gaps.length) setTimeout(() => readNotes(), steps >= MAX_STEPS ? 500 : 10000);
   })();
@@ -1586,14 +1588,15 @@ export function install(win = globalThis, { built = 'file' } = {}) {
     if (x && Array.isArray(x.logs)) { store.builtFailed = false; loadBuilt(x); } else store.builtFailed = true;
     changed();
   });
-  // a wallet's notes are known once the build's notes are in, or the contract's index has been read to its end:
-  // an empty profile waits for this before it says "nothing yet" (views-profile.mjs)
-  NOTES.resolved = () => store.builtTo != null || store.state === 'live';
-  // both ways failed: the build's file did not load and the contract could not be read
-  NOTES.failed = () => !NOTES.resolved() && Boolean(store.builtFailed) && store.state === 'error';
+  // a wallet's notes are known once the contract's index has been walked down to the build's notes (or to its start,
+  // when the build's file did not load): a note newer than the build is then read too. An empty profile waits for
+  // this before it says "nothing yet" (views-profile.mjs); a profile with anything on it does not wait
+  NOTES.resolved = () => store.state === 'live';
+  // that walk failed (it is tried again on its own; "try again" asks now)
+  NOTES.failed = () => !NOTES.resolved() && (walk.failed || store.state === 'error');
   NOTES.retry = () => {
     if (store.state === 'error') store.state = 'reading';
-    store.builtFailed = false; changed();
+    walk.failed = false; store.builtFailed = false; changed();
     if (store.builtTo == null) readBuiltFile();
     readNotes();
   };

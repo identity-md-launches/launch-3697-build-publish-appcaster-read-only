@@ -64,7 +64,7 @@ export function renderProfile(root, state, addr, pageNo = 1, only = null, view =
     h(doc, 'a', { href: `#/app/${a}`, class: 'name nm' }, appIcon(doc, c.apps, a), h(doc, 'span', null, appName(c.apps, a))), extra);
   // what the wallet collected (every mint to it through an indexed app) and the days it did anything (UTC)
   const col = collectedData(c, addr);
-  const act = activityOf(c, addr, did, col.list, made);
+  const act = activityOf(c, addr, did, col.list, made, [...(ordered || []).map((o) => o?.time), ...jobsOf(c, addr).map((j) => j?.at)]);
   const nothing = !(total ?? did.length) && !did.length && !nb.events && !posts.length && !nb.rows.length && !made.length
     && !col.list.length && !(ordered && ordered.length) && !jobsOf(c, addr).length;
   // "nothing" is only said once the wallet's notes are known (the build's notes read, or the contract's index):
@@ -205,7 +205,8 @@ export function collectedData(c, addr) {
   const media = { ...(entry?.media || {}), ...(c.media || {}) };
   const list = COL.mergeCollected(entry?.collected, COL.collectedOf(c.events, who));
   const groups = COL.collectedGroups(list, { media, leadOf: (a) => leadOf(c.apps, a) || a, label: (x) => mintLabel(c.apps, { app: x.app, contract: x.c }, x.id, media),
-    setOf: (a) => (a === calendarOf(c) ? COL.SWARMVENT.doors : null) });
+    setOf: (a) => (a === calendarOf(c) ? COL.SWARMVENT.doors : null),
+    kindOf: (a) => (a === calendarOf(c) ? 'door' : isDaily(c, a) ? 'issue' : null) });
   return { list, groups, media };
 }
 
@@ -222,10 +223,14 @@ function launchTimes(c, made) {
     .filter((it) => it.kind === 'launch').map((it) => Number(it.time));
 }
 
-/** The UTC days the wallet did anything appcaster shows (its events, mints, app launches, its notes, posts and likes). */
-export function activityOf(c, addr, did, collected, made = []) {
+/**
+ * The UTC days the wallet did anything appcaster shows (its events, mints, app launches, its notes, posts and likes,
+ * and the dated requests its "built" tab lists: Intake orders and the explorer's jobs, `built` as unix times).
+ */
+export function activityOf(c, addr, did, collected, made = [], built = []) {
   const entry = c.pre?.wallet?.[lc(addr)] || null;
   const times = [...did.map((e) => Number(e.time)), ...collected.map((x) => x.t), ...launchTimes(c, made),
+    ...(built || []).map((t) => (t == null || t === '' ? NaN : Number(t))),
     ...(typeof NOTES.times === 'function' ? NOTES.times(addr) : [])].filter((t) => Number.isFinite(t) && t > 0);
   const days = new Set([...(entry?.activity?.days || []), ...times.map(COL.dayOf)]);
   const firsts = [entry?.activity?.first, ...times].filter((t) => Number.isFinite(t) && t > 0);
@@ -249,6 +254,12 @@ const SHOW_ALL = new Set();
 function appHref(c, a) {
   const site = safeUrl(c.apps?.[a]?.siteUrl);
   return site || `#/app/${a}`;
+}
+
+/** Whether an indexed app is The IMD Daily (its contract "IMDDaily", or its vault): it makes newspaper issues. */
+function isDaily(c, a) {
+  const app = c.apps?.[a];
+  return Boolean(app) && /^imd ?daily( ?vault)?$/i.test(String(app.name || '').trim());
 }
 
 /** Swarmvent Calendar's lead address among the indexed apps, or null. */
@@ -311,6 +322,33 @@ function collectedCard(doc, c, addr, g) {
     if (n > 0) return n;
     return win && typeof win.matchMedia === 'function' && win.matchMedia('(max-width: 680px)').matches ? 3 : 5;
   };
+  // the thread goes right after the last tile of the pressed tile's row, at the grid's current column count
+  let pressed = null;
+  const placeThread = (btn) => {
+    pressed = btn;
+    const items = [...grid.children].filter((li) => li !== thread);
+    const at = Math.max(0, items.findIndex((li) => li.contains?.(btn)));
+    const cols = columns();
+    const last = items[Math.min(items.length - 1, Math.floor(at / cols) * cols + cols - 1)];
+    const next = last ? last.nextSibling : null;
+    if (thread.parentNode === grid && (next === thread || (!next && grid.lastChild === thread))) return; // already there
+    // moving the thread keeps its contents; the element that had focus inside it gets it back
+    const active = doc.activeElement;
+    const keep = active && active !== doc.body && thread.contains?.(active) ? active : null;
+    if (next && next !== thread) grid.insertBefore(thread, next); else grid.appendChild(thread);
+    if (keep && doc.activeElement !== keep) keep.focus?.({ preventScroll: true });
+  };
+  // a width change that changes the column count (a phone turned, a window resized) moves an open thread to its row
+  const win0 = doc.defaultView;
+  if (win0 && typeof win0.ResizeObserver === 'function') {
+    let cols0 = 0;
+    const ro = new win0.ResizeObserver(() => {
+      if (!grid.isConnected) { if (cols0) ro.disconnect(); return; }
+      const n = columns();
+      if (n !== cols0) { const had = cols0; cols0 = n; if (had && thread.parentNode === grid && pressed) placeThread(pressed); }
+    });
+    ro.observe(grid);
+  }
   const open = (p, subject, btn) => {
     if (OPEN_TILE.get(cardKey) === p.key) { close(); btn.focus?.({ preventScroll: true }); return; }
     close();
@@ -318,11 +356,7 @@ function collectedCard(doc, c, addr, g) {
     btn.setAttribute('aria-expanded', 'true');
     thread.replaceChildren(h(doc, 'p', { class: 'note-meta col-thread-head' }, `notes on ${name} ${p.name}`),
       threadInPlace(doc, subject, `collected:${lc(addr)}:${p.key}`, { onEscape: () => { close(); btn.focus?.({ preventScroll: true }); } }));
-    const items = [...grid.children].filter((li) => li !== thread);
-    const at = Math.max(0, items.findIndex((li) => li.contains?.(btn)));
-    const cols = columns();
-    const last = items[Math.min(items.length - 1, Math.floor(at / cols) * cols + cols - 1)];
-    if (last && last.nextSibling) grid.insertBefore(thread, last.nextSibling); else grid.appendChild(thread);
+    placeThread(btn);
     const win = doc.defaultView;
     if (win && typeof thread.getBoundingClientRect === 'function' && thread.getBoundingClientRect().top > (win.innerHeight || 0) - 80) thread.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   };

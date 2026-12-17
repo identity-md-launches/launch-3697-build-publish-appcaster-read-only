@@ -20,6 +20,13 @@ async function pageAt(w) {
   const ctx = await browser.newContext({ viewport: { width: w, height: w > 500 ? 900 : 844 }, deviceScaleFactor: 1 });
   // the chain is not read in this check: the export's snapshot only
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
+  // the Sidenotes index has nothing newer than the build: lastGlobal() answers 0, so the first walk ends at once (an
+  // empty profile waits for that walk before its start box); every other chain call fails
+  await ctx.route(/^https:\/\/(rpc\.mevblocker\.io|ethereum-rpc\.publicnode\.com)/, (r) => {
+    let q; try { q = JSON.parse(r.request().postData() || 'null'); } catch { q = null; }
+    const one = (x) => (x?.method === 'eth_call' && x.params?.[0]?.data === '0x4313c30f' ? { jsonrpc: '2.0', id: x.id, result: `0x${'0'.repeat(64)}` } : { jsonrpc: '2.0', id: x?.id, error: { code: -32000, message: 'not in this check' } });
+    return q ? r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(Array.isArray(q) ? q.map(one) : one(q)) }) : r.abort();
+  });
   const page = await ctx.newPage(); const errs = [];
   page.on('pageerror', (e) => errs.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error' && !/net::ERR_FAILED|Failed to load resource/.test(m.text())) errs.push(m.text()); });

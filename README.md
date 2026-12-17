@@ -2,7 +2,7 @@
 
 A feed of what people make and mint in Ethereum imd apps, with public notes and the apps you can open and play with. Live at https://appcaster.imd.site. No balances or prices in its own text and no connect button. The one wallet moment is posting a sidenote (below).
 
-Snapshot in this build: <!-- snapshot -->block 26646730, 2026-12-17 01:20 UTC<!-- /snapshot -->. The build rewrites this line.
+Snapshot in this build: <!-- snapshot -->block 26646826, 2026-12-17 01:39 UTC<!-- /snapshot -->. The build rewrites this line.
 
 ## Commands
 
@@ -269,10 +269,10 @@ Four findings from the review were reproduced or checked, then fixed. Nothing el
 What a profile shows (site/views-profile.mjs, site/collected.mjs; the build writes each wallet's `collected` and `activity` into `data/wallet/{xx}.json` in scripts/split.mjs):
 
 - **Tabs**: latest, collected · N, by app, built, all four on every profile that has anything on it. A tab with no rows shows its own empty words. Under 680 px the tabs are one line that scrolls sideways.
-- **Collected**: every mint that appcaster already indexes (Transfer or TransferSingle from the zero address) that went to this wallet, or that appcaster attributes to it as minter (the event's `person`), deduplicated by transaction, log and contract. There are no contract calls, no balances and no values. One card per app, newest piece first (block, then log index, then address). The count uses the app's words: "16 doors of 24" (Swarmvent Calendar's fixed set of 24 comes from the app, not from one piece's metadata), "2 issues", "3 pieces". A grid shows 5 across at 1280 and 3 at 390. Copies of one piece show "×N", and a notes bubble shows its count. More than 30 pieces gives "show all N". One grey line closes the tab.
-- **Tiles**: a tile shows only the picture the build cached (event media). A piece with no cached picture, or one whose picture fails to load, shows a plain tile with its name. Names are shown in full and wrap. A tile opens the thread of its newest copy's token, which is the same subject the feed's mint row for that copy opens. The thread is placed right after the tile's grid row (`aria-controls` names it).
-- **Summary strip**: 30 UTC days, ink or `#E4E4E1`, with "active on N of the last 30 days". Days and "since" come from events, collected mints, the launches of apps the wallet made, and its sidenotes.
-- **Start box**: shown only on an empty wallet, and only once its notes are known (the build's notes from `data/home.json` or `data/notes.json`, or the contract's index read to its end). Until then the summary says "reading notes…". If both fail, it says "notes could not be read" with a "try again" button. "open today's door" appears only inside Swarmvent Calendar's one season (1–24 December 2026 UTC, per its own chain.mjs). At any other time the first row is the most active app this week.
+- **Collected**: every mint that appcaster already indexes (Transfer or TransferSingle from the zero address) that went to this wallet, or that appcaster attributes to it as minter (the event's `person`), deduplicated by transaction, log and contract. There are no contract calls, no balances and no values. One card per app, newest piece first (block, then log index, then address). The count uses the app's words: "16 doors of 24" (Swarmvent Calendar's fixed set of 24 comes from the app, not from one piece's metadata), "2 issues", "3 pieces". The noun follows the app: IMD Daily always counts issues, even when a token's title prints no issue number (that tile keeps its own title). A grid shows 5 across at 1280 and 3 at 390. Copies of one piece show "×N", and a notes bubble shows its count. More than 30 pieces gives "show all N". One grey line closes the tab.
+- **Tiles**: a tile shows only the picture the build cached (event media). A piece with no cached picture, or one whose picture fails to load, shows a plain tile with its name. Names are shown in full and wrap. A tile opens the thread of its newest copy's token, which is the same subject the feed's mint row for that copy opens. The thread is placed right after the tile's grid row (`aria-controls` names it). When the column count changes while it is open (a window resized, a phone turned), it moves to the end of that row again, keeping its contents and focus.
+- **Summary strip**: 30 UTC days, ink or `#E4E4E1`, with "active on N of the last 30 days". Days and "since" come from events, collected mints, the launches of apps the wallet made, its sidenotes, and the dated requests its "built" tab lists (Intake orders and explorer jobs). The event totals do not count orders.
+- **Start box**: shown only on an empty wallet, and only once the browser's first walk of the Sidenotes index has reached the build's notes (or the contract's first note, when the build's file did not load). A note newer than the build is read before the profile can be called empty. Until then the header shows and the summary says "reading notes…". If the walk fails, the page says "notes could not be read" with a "try again" button, and the walk is also retried on its own. A profile with anything on it renders at once. "open today's door" appears only inside Swarmvent Calendar's one season (1–24 December 2026 UTC, per its own chain.mjs). At any other time the first row is the most active app this week.
 
 Review round (9 findings and 3 advisories, all reproduced on the previous export; answers in `.imd-responses.json`): a minter-attributed mint is now collected; door tiles open the newest copy's token, as the feed row does; tiles make no tokenURI/uri calls; the start box waits for note data; the door is tied to the calendar's real season; app launches count in the strip and "since"; all four tabs are shown; the set of 24 comes from the app; same-block cards are ordered by log index; the thread sits under the tile's row; names wrap instead of being cut; a failed picture falls back to the named plain tile.
 
@@ -293,8 +293,25 @@ Review round (9 findings and 3 advisories, all reproduced on the previous export
   - Card names wrap with no overflow.
 - Design probe `taste.mjs --out test/scratch/taste`: 15 of 16 checks pass. `casing` fails on the same uppercase side-box headings as before, which the brief keeps as they are. The 390 screenshot shows the app strip, "write a note", the filters and the first rows.
 
+### Review round 2 (17 dec, revision)
+
+Three findings and one advisory, all four reproduced first. Answers are in `.imd-responses.json`.
+
+- **Start box flash for a wallet whose only note is newer than the build.** Reproduced on the previous export (`DIST=<previous dist> node tests/browser/revision-collected.check.mjs`). It showed "nothing yet" and the start box at 174 ms, and the note at 2,355 ms. Cause: `NOTES.resolved()` accepted the build's notes file alone. Fix (`site/notes.mjs`): resolved means the first index walk finished (`store.state === 'live'`), and a failed walk sets `walk.failed`, which shows "notes could not be read" and "try again".
+- **IMD Daily card said "2 pieces".** Reproduced on 0xe085…7f4e, whose titles carry dates and no issue numbers. Fix: `collectedGroups` takes `kindOf(app)` (`site/collected.mjs`), and `site/views-profile.mjs` gives "issue" for IMD Daily and "door" for Swarmvent Calendar. Numbered and unnumbered issues together also count as issues.
+- **Orders missing from the strip.** Reproduced on 0x0085…059e: "0 events", no "since", 0 of 30. Fix: `activityOf` also takes the times of `ordersOf` and `jobsOf`. The page now reads "0 events · since 11 oct" and "active on 30 of the last 30 days".
+- **Advisory: the open thread kept its 3-column place after a resize to 1280.** Reproduced. Fix: a `ResizeObserver` on the grid moves the thread when the column count changes. Contents and focus are kept.
+
+Checks run after the last source change:
+
+- `npm run build`: passed (2,745 files in dist). `npm run typecheck`: passed. `npm test`: 277 passed, 0 failed (`tests/revision-collected.test.mjs` adds the walk state, the IMD Daily noun and order days).
+- `tests/browser/revision-collected.check.mjs` stubs the chain RPC. It ran in Chromium headless shell at 390×844 and 1280×900 and passed all of its checks: no start box at any point while a newer note is read, "reading notes…" while checking, a failed walk with retry, then the start box when nothing is newer, "2 issues", ink order days with "since 11 oct", and the thread at child index 5 after 390 → 1280 with focus kept. On the previous export it fails the start-box checks.
+- `tests/browser/collected.check.mjs`: 46 of 46 passed. It now answers `lastGlobal()` with 0 ("nothing newer") instead of refusing it. With every chain read refused, an empty wallet now says "notes could not be read", as intended.
+- Design probe: 15 of 16, the same `casing` result as before.
+- The browser needed user-level copies of missing system libraries (libatk and others, unpacked from Ubuntu .debs into a temp folder through `LD_LIBRARY_PATH`). Nothing was installed system-wide.
+
 ### Not done or not checked
 
+- Offline, or with every RPC refusing, an empty wallet never shows the start box. It shows "notes could not be read" and a retry, because the brief forbids the start box on a profile that has a note, and that cannot be ruled out without reading the index.
 - Pieces whose pictures the build has not cached (for example the newest doors) show the named plain tile until a build caches them. Tiles no longer read the token for a picture, because the brief allows no new contract calls.
-- The open thread is placed by the grid's column count when it opens. A later change of width does not move an open thread.
 - WebKit and a real phone were not run. Hosting is done by the publisher after this job, so the "Hosted" row and the live site were not checked here.

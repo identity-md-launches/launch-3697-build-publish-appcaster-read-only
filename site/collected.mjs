@@ -94,9 +94,9 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /**
  * The collected pieces grouped by app (`leadOf(app)` gives the app a token belongs to), apps with the newest piece
  * first, pieces newest first. Copies of one piece (the same door, the same issue, the same token) are one piece
- * with n copies. A piece's picture is the stored one (media "mint:{contract}:{id}"), of its newest copy that has one.
+ * with n copies. `kindOf(app)` may name the app's own kind of piece ('door', 'issue'). A piece's picture is the stored one (media "mint:{contract}:{id}"), of its newest copy that has one.
  */
-export function collectedGroups(entries, { media = {}, leadOf = (a) => a, label = null, setOf = () => null } = {}) {
+export function collectedGroups(entries, { media = {}, leadOf = (a) => a, label = null, setOf = () => null, kindOf = () => null } = {}) {
   const byApp = new Map();
   const sorted = [...(entries || [])].sort((x, y) => (y.b - x.b) || (y.li - x.li));
   for (const x of sorted) {
@@ -117,7 +117,13 @@ export function collectedGroups(entries, { media = {}, leadOf = (a) => a, label 
   // the app with the newest piece first: its block, then its log index in that block, then the address
   return [...byApp.values()].sort((x, y) => (y.latest - x.latest) || (y.latestLi - x.latestLi) || (x.app < y.app ? -1 : 1)).map((g) => {
     const pieces = [...g.pieces.values()];
-    const kind = g.kinds.size === 1 ? [...g.kinds][0] : 'piece';
+    // the app's own word for what it makes when appcaster knows it (kindOf: IMD Daily's issues, Swarmvent Calendar's
+    // doors), whatever a single token's title prints; else the word every piece's name shares; issues with and
+    // without a printed number are still issues
+    const own0 = kindOf(g.app);
+    const ks = [...g.kinds];
+    const kind = own0 === 'door' || own0 === 'issue' ? own0
+      : ks.length === 1 ? ks[0] : ks.length === 2 && g.kinds.has('issue') && g.kinds.has('piece') ? 'issue' : 'piece';
     // a fixed set's size: the app's own (setOf, e.g. Swarmvent Calendar's 24 doors), else read from a piece's metadata
     const own = Number(setOf(g.app));
     if (Number.isInteger(own) && own > 0) g.set = own;
